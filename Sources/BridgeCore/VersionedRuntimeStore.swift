@@ -8,6 +8,7 @@ public enum VersionedRuntimeStoreError: Error, Equatable, Sendable {
   case unsafeStoreEntry
   case stagingCrossVolume
   case versionAlreadyExists(String)
+  case corruptExistingVersion(String)
   case publishFailed(Int32)
   case cleanupFailed
 }
@@ -26,9 +27,15 @@ public struct VersionedRuntimeInstallAndCleanupError: Error {
   public let cleanupError: any Error
 }
 
+public enum InstalledRuntimeDisposition: String, Equatable, Sendable {
+  case published
+  case reusedExisting
+}
+
 public struct InstalledRuntimeVersion: Equatable, Sendable {
   public let versionURL: URL
   public let record: RuntimeInstallRecord
+  public let disposition: InstalledRuntimeDisposition
 }
 
 public struct VersionedRuntimeStore {
@@ -190,10 +197,47 @@ public struct VersionedRuntimeStore {
         record.installID,
         UInt32(RENAME_EXCL)
       )
-      guard renameResult == 0 else {
+      if renameResult != 0 {
         let code = errno
         if code == EEXIST {
-          throw VersionedRuntimeStoreError.versionAlreadyExists(record.installID)
+          do {
+            try Self.verifyExistingVersion(
+              prefixDescriptor: prefix.descriptor,
+              installID: record.installID,
+              versionURL: versionURL,
+              rootDevice: rootMetadata.st_dev,
+              candidate: candidate,
+              receipt: receipt
+            )
+          } catch is CancellationError {
+            throw CancellationError()
+          } catch {
+            throw VersionedRuntimeStoreError.corruptExistingVersion(record.installID)
+          }
+          do {
+            try Self.cleanupWrapper(
+              descriptor: &wrapperDescriptor,
+              metadata: wrapperMetadata,
+              name: wrapperName,
+              stagingDescriptor: staging.descriptor,
+              rootDevice: rootMetadata.st_dev
+            )
+          } catch {
+            wrapperCreated = false
+            throw VersionedRuntimeInstallAndCleanupError(
+              installError: VersionedRuntimeStoreError.versionAlreadyExists(record.installID),
+              cleanupError: error
+            )
+          }
+          wrapperCreated = false
+          guard Self.rootPathMatches(rootURL, metadata: rootMetadata) else {
+            throw VersionedRuntimeStoreError.unsafeRuntimeRoot
+          }
+          return InstalledRuntimeVersion(
+            versionURL: versionURL,
+            record: record,
+            disposition: .reusedExisting
+          )
         }
         if code == EXDEV { throw VersionedRuntimeStoreError.stagingCrossVolume }
         throw VersionedRuntimeStoreError.publishFailed(code)
@@ -238,38 +282,33 @@ public struct VersionedRuntimeStore {
         }
         try postRenameHook?()
       } catch is CancellationError {
-        return InstalledRuntimeVersion(versionURL: versionURL, record: record)
+        return InstalledRuntimeVersion(
+          versionURL: versionURL,
+          record: record,
+          disposition: .published
+        )
       } catch {
         throw VersionedRuntimeCommittedError(
           state: .versionVisible(installID: record.installID, durabilityConfirmed: true),
           underlyingError: error
         )
       }
-      return InstalledRuntimeVersion(versionURL: versionURL, record: record)
+      return InstalledRuntimeVersion(
+        versionURL: versionURL,
+        record: record,
+        disposition: .published
+      )
     } catch {
       let installError = error
       guard wrapperCreated, !committed else { throw installError }
       do {
-        guard wrapperDescriptor >= 0 else { throw VersionedRuntimeStoreError.cleanupFailed }
-        try Self.removeTreeContents(wrapperDescriptor, rootDevice: rootMetadata.st_dev)
-        guard
-          Self.entryMatches(
-            parent: staging.descriptor,
-            name: wrapperName,
-            metadata: wrapperMetadata,
-            type: S_IFDIR
-          )
-        else {
-          throw VersionedRuntimeStoreError.cleanupFailed
-        }
-        let completedDescriptor = wrapperDescriptor
-        wrapperDescriptor = -1
-        guard close(completedDescriptor) == 0,
-          unlinkat(staging.descriptor, wrapperName, AT_REMOVEDIR) == 0
-        else {
-          throw Self.currentPOSIXError()
-        }
-        try Self.sync(staging.descriptor)
+        try Self.cleanupWrapper(
+          descriptor: &wrapperDescriptor,
+          metadata: wrapperMetadata,
+          name: wrapperName,
+          stagingDescriptor: staging.descriptor,
+          rootDevice: rootMetadata.st_dev
+        )
       } catch {
         throw VersionedRuntimeInstallAndCleanupError(
           installError: installError,
@@ -600,6 +639,112 @@ public struct VersionedRuntimeStore {
     else {
       throw VersionedRuntimeStoreError.unsafeStoreEntry
     }
+  }
+
+  private static func verifyExistingVersion(
+    prefixDescriptor: Int32,
+    installID: String,
+    versionURL: URL,
+    rootDevice: dev_t,
+    candidate: ExtractedStagingTree,
+    receipt: Data
+  ) throws {
+    var pathMetadata = stat()
+    guard fstatat(prefixDescriptor, installID, &pathMetadata, AT_SYMLINK_NOFOLLOW) == 0,
+      isPrivateDirectory(pathMetadata), pathMetadata.st_dev == rootDevice
+    else {
+      throw VersionedRuntimeStoreError.unsafeStoreEntry
+    }
+    var descriptor = openat(
+      prefixDescriptor,
+      installID,
+      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+    )
+    guard descriptor >= 0 else { throw currentPOSIXError() }
+    do {
+      var opened = stat()
+      guard fstat(descriptor, &opened) == 0,
+        isPrivateDirectory(opened), sameFile(opened, pathMetadata),
+        try directoryEntries(descriptor) == ["install.json", "payload"]
+      else {
+        throw VersionedRuntimeStoreError.unsafeStoreEntry
+      }
+      var payload = stat()
+      var receiptMetadata = stat()
+      guard fstatat(descriptor, "payload", &payload, AT_SYMLINK_NOFOLLOW) == 0,
+        isPrivateDirectory(payload), payload.st_dev == rootDevice,
+        fstatat(descriptor, "install.json", &receiptMetadata, AT_SYMLINK_NOFOLLOW) == 0,
+        let payloadDevice = UInt64(exactly: payload.st_dev),
+        let payloadInode = UInt64(exactly: payload.st_ino)
+      else {
+        throw VersionedRuntimeStoreError.unsafeStoreEntry
+      }
+      let existingCandidate = ExtractedStagingTree(
+        rootURL: versionURL.appendingPathComponent("payload", isDirectory: true),
+        regularFileCount: candidate.regularFileCount,
+        totalBytes: candidate.totalBytes,
+        artifactSHA256: candidate.artifactSHA256,
+        planSHA256: candidate.planSHA256,
+        planPolicyVersion: candidate.planPolicyVersion,
+        treeSealVersion: candidate.treeSealVersion,
+        rootDevice: payloadDevice,
+        rootInode: payloadInode,
+        entries: candidate.entries,
+        treeSHA256: candidate.treeSHA256
+      )
+      try SafeStagingExtractor.reverify(existingCandidate)
+      try verifyWrapper(
+        descriptor,
+        rootDevice: rootDevice,
+        candidate: existingCandidate,
+        receipt: receipt,
+        receiptIdentity: ReceiptIdentity(metadata: receiptMetadata)
+      )
+      var completed = stat()
+      var currentPath = stat()
+      guard fstat(descriptor, &completed) == 0,
+        fstatat(prefixDescriptor, installID, &currentPath, AT_SYMLINK_NOFOLLOW) == 0,
+        isPrivateDirectory(completed), isPrivateDirectory(currentPath),
+        sameFile(completed, opened), sameFile(currentPath, opened)
+      else {
+        throw VersionedRuntimeStoreError.unsafeStoreEntry
+      }
+      let completedDescriptor = descriptor
+      descriptor = -1
+      guard close(completedDescriptor) == 0 else { throw currentPOSIXError() }
+    } catch {
+      if descriptor >= 0 { _ = close(descriptor) }
+      throw error
+    }
+  }
+
+  private static func cleanupWrapper(
+    descriptor: inout Int32,
+    metadata: stat,
+    name: String,
+    stagingDescriptor: Int32,
+    rootDevice: dev_t
+  ) throws {
+    guard descriptor >= 0 else { throw VersionedRuntimeStoreError.cleanupFailed }
+    try removeTreeContents(descriptor, rootDevice: rootDevice)
+    guard
+      entryMatches(
+        parent: stagingDescriptor,
+        name: name,
+        metadata: metadata,
+        type: S_IFDIR
+      )
+    else {
+      throw VersionedRuntimeStoreError.cleanupFailed
+    }
+    let completedDescriptor = descriptor
+    descriptor = -1
+    guard close(completedDescriptor) == 0,
+      unlinkat(stagingDescriptor, name, AT_REMOVEDIR) == 0
+    else {
+      throw currentPOSIXError()
+    }
+    try sync(stagingDescriptor)
   }
 
   private static func removeTreeContents(_ descriptor: Int32, rootDevice: dev_t) throws {

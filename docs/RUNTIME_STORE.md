@@ -1,8 +1,8 @@
-# Fresh-only runtime store
+# Versioned runtime store
 
 `VersionedRuntimeStore` 把 managed-download runtime、`SafeArchivePlan` 和受控内容 source 组合成
-一个全新的版本目录。当前只实现 fresh install；它不读取已有版本作为可信输入，也不选择或
-启动 runtime。
+一个版本目录。正常路径发布全新版本；若相同 install ID 已存在，只在本次可信 expected receipt
+和 tree 与目标精确一致时复用。store 仍不提供独立已有版本读取，也不选择或启动 runtime。
 
 ## 目录布局
 
@@ -75,13 +75,27 @@ renameatx_np(staging, wrapper, prefix, installID, RENAME_EXCL)
 成功后版本立即可见。store 随后 `fsync` 目标 prefix 和源 `.staging`，再从最终版本路径重新
 reverify payload、逐字节检查 receipt、核对 wrapper/root 身份。
 
-## EEXIST 与 fresh-only 语义
+## EEXIST 与精确复用
 
-如果目标 install ID 已存在，当前一律返回 `versionAlreadyExists`。store 不打开目标 receipt、
-不复验目标 payload、不视为 cache hit，也不覆盖或修复它。本次未提交 wrapper 会被清理，已有
-目标保持不变。
+如果 `RENAME_EXCL` 返回 `EEXIST`，store 以本次安全输入重新构建出的 receipt 和 sealed candidate
+作为唯一 expected，不从已有 JSON 恢复信任：
 
-可信已有版本读取与安全复用必须作为独立 API 和测试批次实现，不能借用 fresh publish 路径。
+1. 目标必须是 root 同卷、owner、严格 `0700` 的真实目录，并通过 `O_NOFOLLOW` 打开。
+2. 目标 inventory 必须精确为 `install.json` 和 `payload`，不能有额外 entry。
+3. `install.json` 必须是 owner、`0600`、单链接普通文件，并与 expected sorted-key receipt 逐字节
+   一致；store 不 decode 它。
+4. store 使用目标 payload 的实际 device/inode 与 expected seal 构造复验 candidate，随后执行
+   `SafeStagingExtractor.reverify`，逐文件重哈希并拒绝缺失、额外、symlink 或元数据漂移。
+5. wrapper 复验会再次检查 receipt 和 payload 身份；结束前还要确认打开的目标目录与 prefix
+   中当前 install ID 仍是同一 device/inode。
+6. 全部通过后，只删除并同步本次 `.staging/<uuid>` wrapper，再复核 runtime root identity，返回
+   `InstalledRuntimeDisposition.reusedExisting`。
+
+任一步失败都返回 `corruptExistingVersion`，保留并且不修改、覆盖、删除或修复 existing target；
+清理范围只限本次本地 wrapper。receipt 或 payload 即使只是同大小内容变化也会失败关闭。
+
+这条路径仍不是独立 trusted reopen API：它先完整执行本次 extraction，才能得到 expected record
+和 seal。脱离 install 输入直接打开、验证和返回已有版本仍是后续能力。
 
 ## 取消与 commit state
 
@@ -96,7 +110,7 @@ reverify payload、逐字节检查 receipt、核对 wrapper/root 身份。
 ## 尚未完成
 
 - 固定版本 libarchive 和真实 ZIP/tar/7z 内容 source。
-- 已有版本的可信 reopen、复验与复用。
+- 脱离完整 install 事务的独立 trusted reopen。
 - `current` activation record、profile 绑定、回滚和启动授权。
 - 版本/失败 staging GC、保留策略和磁盘配额管理。
 - Wine prefix 创建、游戏启动、登录、持续运行和性能验收。

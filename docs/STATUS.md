@@ -18,7 +18,7 @@
 12. 归档计划与 staging tree 的稳定密封：plan canonical SHA-256、逐文件写入时 SHA-256、最终 FD 重哈希、确定性 tree seal，以及用于下一层接管复验的 root device/inode 交接。
 13. `SafeStagingExtractor.reverify` 只读复验：candidate seal 元数据自洽、root device/inode、精确 inventory、逐文件最终 FD 重哈希，以及 root/path 身份前后复核。
 14. `RuntimeInstallIdentityBuilder` 纯模型：以 `MGBINSTALL` v1 绑定 runtime definition、artifact、plan、tree、entry/file count 和展开字节，并拒绝 runtime artifact 大小与 planner 膨胀比分母不一致。
-15. `VersionedRuntimeStore` fresh-only 发布：预存在且安全的私有 root、持久非阻塞发布锁、store-owned extraction、canonical receipt 读回、二次 tree 复验、同卷 `RENAME_EXCL`、源/目标目录同步和显式 commit state。
+15. `VersionedRuntimeStore` 发布与精确复用：安全私有 root、持久非阻塞发布锁、store-owned extraction、receipt 读回、二次 tree 复验、同卷 `RENAME_EXCL`、显式 commit state，以及 `EEXIST` 下 exact receipt/tree/target identity 验证后的 `reusedExisting`。
 
 ## 真实状态
 
@@ -28,15 +28,15 @@
 - 网络下载核心只通过离线 `URLProtocol` 测试，尚未配置或访问任何真实运行时/游戏下载源。
 - 归档层可以把测试用受控 source 写入安全 staging tree，但尚无真实 ZIP/tar/7z parser 或固定版本 libarchive backend，因此还不能处理真实归档端到端链路。
 - sealed tree 现在可在 store 持锁的同一调用链中发布为 fresh version；它仍不构成持久启动授权。
-- 安装 identity/record 会写入新版本目录，但当前不解析或信任已有 receipt；`EEXIST` 一律失败，不提供复用、修复或覆盖。
-- 尚无 current record、回滚、版本 GC 或 trusted reopen；也尚未通过真实 libarchive 下载/解压运行时、创建 Wine prefix、启动或登录游戏。
+- 安装 identity/record 会写入新版本目录；已有目标只有与本次可信 expected receipt/tree 精确一致时才复用，不 decode、不修改或修复，损坏目标失败关闭。
+- 尚无脱离本次 install 事务的独立 trusted reopen、current record、回滚或版本 GC；也尚未通过真实 libarchive 下载/解压运行时、创建 Wine prefix、启动或登录游戏。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：15 个测试套件、125 项测试全部通过；除原有覆盖外，新增 fresh publish 布局/receipt/payload、busy lock、安全 root、失败与取消清理、`EEXIST` 不信任，以及 rename 后 commit-state 语义覆盖。
+- `swift test`：15 个测试套件、128 项测试全部通过；除原有覆盖外，新增 exact existing reuse，以及 receipt/payload 同大小篡改、多余 entry、symlink 和不安全目标的失败关闭与现场保留覆盖。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -46,6 +46,6 @@
 
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
-3. 为版本目录增加 trusted reopen、原子 current 指针、失败回滚与显式 GC；fresh-only store 不自动复用已有版本。
+3. 为版本目录增加独立 trusted reopen、原子 current 指针、失败回滚与显式 GC；现有复用只发生在完整 install 的 `EEXIST` 路径。
 4. 先用脱敏 fixture 实现国服 ManifestAdapter 的离线领域模型、decoder 和漂移测试；获得当前样本并审核 endpoint profile 后，才允许只读 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

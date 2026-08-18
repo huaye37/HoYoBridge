@@ -19,6 +19,7 @@ struct VersionedRuntimeStoreTests {
         source: fixture.source()
       )
 
+      #expect(result.disposition == .published)
       #expect(result.versionURL.lastPathComponent == result.record.installID)
       #expect(
         result.versionURL.deletingLastPathComponent().lastPathComponent
@@ -133,7 +134,7 @@ struct VersionedRuntimeStoreTests {
   }
 
   @Test
-  func existingVersionIsNeverTrustedOrModified() throws {
+  func exactExistingVersionIsReused() throws {
     try withPrivateRoot { root in
       let fixture = try makeFixture()
       let store = VersionedRuntimeStore(rootURL: root)
@@ -145,17 +146,100 @@ struct VersionedRuntimeStoreTests {
       let receiptURL = first.versionURL.appendingPathComponent("install.json")
       let originalReceipt = try Data(contentsOf: receiptURL)
 
-      #expect(throws: VersionedRuntimeStoreError.versionAlreadyExists(first.record.installID)) {
-        try store.install(
-          runtime: fixture.runtime,
-          plan: fixture.plan,
-          source: fixture.source()
-        )
-      }
+      let second = try store.install(
+        runtime: fixture.runtime,
+        plan: fixture.plan,
+        source: fixture.source()
+      )
+      #expect(second.disposition == .reusedExisting)
+      #expect(second.versionURL == first.versionURL)
       #expect(try Data(contentsOf: receiptURL) == originalReceipt)
       #expect(
         try Data(contentsOf: first.versionURL.appendingPathComponent("payload/bin/tool"))
           == Data("tool".utf8))
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+    }
+  }
+
+  @Test
+  func sameSizeReceiptAndPayloadTamperingFailClosed() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let first = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let receipt = first.versionURL.appendingPathComponent("install.json")
+      var damagedReceipt = try Data(contentsOf: receipt)
+      damagedReceipt[0] ^= 1
+      try overwriteStoreFile(receipt, with: damagedReceipt)
+
+      try expectCorrupt(store, fixture: fixture, installID: first.record.installID)
+      #expect(try Data(contentsOf: receipt) == damagedReceipt)
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+    }
+
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let first = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let payload = first.versionURL.appendingPathComponent("payload/bin/tool")
+      try overwriteStoreFile(payload, with: Data("evil".utf8))
+
+      try expectCorrupt(store, fixture: fixture, installID: first.record.installID)
+      #expect(try Data(contentsOf: payload) == Data("evil".utf8))
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+    }
+  }
+
+  @Test
+  func extraEntryAndSymlinkFailClosed() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let first = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let extra = first.versionURL.appendingPathComponent("extra")
+      try Data([1]).write(to: extra)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: extra.path)
+
+      try expectCorrupt(store, fixture: fixture, installID: first.record.installID)
+      #expect(FileManager.default.fileExists(atPath: extra.path))
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+    }
+
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let first = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let receipt = first.versionURL.appendingPathComponent("install.json")
+      let outside = root.appendingPathComponent("outside")
+      try Data("outside".utf8).write(to: outside)
+      guard unlink(receipt.path) == 0 else { throw currentStoreTestPOSIXError() }
+      try FileManager.default.createSymbolicLink(at: receipt, withDestinationURL: outside)
+
+      try expectCorrupt(store, fixture: fixture, installID: first.record.installID)
+      #expect(
+        try FileManager.default.destinationOfSymbolicLink(atPath: receipt.path) == outside.path)
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+    }
+  }
+
+  @Test
+  func unsafeExistingTargetFailsClosed() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let first = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o755],
+        ofItemAtPath: first.versionURL.path
+      )
+
+      try expectCorrupt(store, fixture: fixture, installID: first.record.installID)
+      #expect(try permissions(first.versionURL) == 0o755)
       #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
     }
   }
@@ -237,6 +321,20 @@ struct VersionedRuntimeStoreTests {
       descriptors: descriptors,
       artifactSHA256: artifactSHA256
     )
+  }
+
+  private func expectCorrupt(
+    _ store: VersionedRuntimeStore,
+    fixture: Fixture,
+    installID: String
+  ) throws {
+    #expect(throws: VersionedRuntimeStoreError.corruptExistingVersion(installID)) {
+      try store.install(
+        runtime: fixture.runtime,
+        plan: fixture.plan,
+        source: fixture.source()
+      )
+    }
   }
 
   private func withPrivateRoot<T>(_ body: (URL) throws -> T) throws -> T {
@@ -371,6 +469,26 @@ private enum StoreTestError: Error, Equatable {
 
 private func storeSHA256(_ data: Data) -> String {
   SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private func overwriteStoreFile(_ url: URL, with data: Data) throws {
+  let descriptor = open(url.path, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC)
+  guard descriptor >= 0 else { throw currentStoreTestPOSIXError() }
+  defer { _ = close(descriptor) }
+  try data.withUnsafeBytes { bytes in
+    var offset = 0
+    while offset < bytes.count {
+      let count = write(
+        descriptor,
+        bytes.baseAddress?.advanced(by: offset),
+        bytes.count - offset
+      )
+      if count < 0, errno == EINTR { continue }
+      guard count > 0 else { throw currentStoreTestPOSIXError() }
+      offset += count
+    }
+  }
+  guard fsync(descriptor) == 0 else { throw currentStoreTestPOSIXError() }
 }
 
 private func currentStoreTestPOSIXError() -> POSIXError {
