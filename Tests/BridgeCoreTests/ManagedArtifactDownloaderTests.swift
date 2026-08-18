@@ -211,7 +211,9 @@ struct ManagedArtifactDownloaderTests {
       let downloader = ManagedArtifactDownloader(
         downloadRootURL: directory.appendingPathComponent("downloads", isDirectory: true),
         allowedHosts: ["downloads.example.invalid"],
-        configuration: configuration
+        configuration: configuration,
+        capacitySafetyMarginBytes: 0,
+        capacityProvider: testCapacityProvider
       )
       let first = Task {
         try await downloader.download(
@@ -593,7 +595,9 @@ struct ManagedArtifactDownloaderTests {
       let downloader = ManagedArtifactDownloader(
         downloadRootURL: directory.appendingPathComponent("downloads", isDirectory: true),
         allowedHosts: ["downloads.example.invalid"],
-        configuration: configuration
+        configuration: configuration,
+        capacitySafetyMarginBytes: 0,
+        capacityProvider: testCapacityProvider
       )
       let task = Task {
         try await downloader.download(
@@ -628,8 +632,20 @@ struct ManagedArtifactDownloaderTests {
     return ManagedArtifactDownloader(
       downloadRootURL: directory.appendingPathComponent("downloads", isDirectory: true),
       allowedHosts: ["downloads.example.invalid"],
-      configuration: configuration
+      configuration: configuration,
+      capacitySafetyMarginBytes: 0,
+      capacityProvider: testCapacityProvider
     )
+  }
+
+  private var testCapacityProvider: DownloadCapacityProvider {
+    DownloadCapacityProvider { _ in
+      DownloadFileSystemCapacity(
+        deviceID: 1,
+        availableBlocks: 1_000_000_000_000,
+        blockSize: 1
+      )
+    }
   }
 
   private func resumableDownloader(

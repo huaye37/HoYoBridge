@@ -187,22 +187,28 @@ private final class ArtifactDownloadLease: @unchecked Sendable {
 }
 
 public struct ManagedArtifactDownloader: @unchecked Sendable {
+  public static let defaultCapacitySafetyMarginBytes: UInt64 = 1_073_741_824
+
   public let downloadRootURL: URL
   public let allowedHosts: Set<String>
   public let maximumRedirects: Int
+  public let capacitySafetyMarginBytes: UInt64
 
   private let configuration: URLSessionConfiguration
+  private let capacityProvider: DownloadCapacityProvider
 
   public init(
     downloadRootURL: URL,
     allowedHosts: Set<String>,
-    maximumRedirects: Int = 3
+    maximumRedirects: Int = 3,
+    capacitySafetyMarginBytes: UInt64 = Self.defaultCapacitySafetyMarginBytes
   ) {
     self.init(
       downloadRootURL: downloadRootURL,
       allowedHosts: allowedHosts,
       maximumRedirects: maximumRedirects,
-      configuration: .ephemeral
+      configuration: .ephemeral,
+      capacitySafetyMarginBytes: capacitySafetyMarginBytes
     )
   }
 
@@ -210,12 +216,16 @@ public struct ManagedArtifactDownloader: @unchecked Sendable {
     downloadRootURL: URL,
     allowedHosts: Set<String>,
     maximumRedirects: Int = 3,
-    configuration: URLSessionConfiguration
+    configuration: URLSessionConfiguration,
+    capacitySafetyMarginBytes: UInt64 = Self.defaultCapacitySafetyMarginBytes,
+    capacityProvider: DownloadCapacityProvider = .system
   ) {
     self.downloadRootURL = downloadRootURL
     self.allowedHosts = Set(allowedHosts.map { $0.lowercased() })
     self.maximumRedirects = maximumRedirects
+    self.capacitySafetyMarginBytes = capacitySafetyMarginBytes
     self.configuration = configuration.copy() as! URLSessionConfiguration
+    self.capacityProvider = capacityProvider
   }
 
   public func download(
@@ -269,6 +279,22 @@ public struct ManagedArtifactDownloader: @unchecked Sendable {
     defer {
       if descriptor >= 0 { _ = close(descriptor) }
       if cleanupResumeStateOnExit { try? Self.removeResumeState(paths: paths) }
+    }
+
+    do {
+      try Self.createPrivateDirectory(store.rootURL)
+      try DownloadCapacityPreflight(
+        safetyMarginBytes: capacitySafetyMarginBytes,
+        capacityProvider: capacityProvider
+      ).check(
+        downloadRootURL: downloadRootURL,
+        artifactStoreRootURL: store.rootURL,
+        expectedByteCount: expectedSize,
+        partialByteCount: transfer.byteCount
+      )
+    } catch {
+      if transfer.metadata != nil { cleanupResumeStateOnExit = false }
+      throw error
     }
 
     if transfer.byteCount == expectedSize {

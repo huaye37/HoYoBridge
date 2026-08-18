@@ -31,7 +31,7 @@
 3. `bridge-catalog`：只校验本地未签名开发目录，并明确标记其不受信任。
 4. Catalog 层：验证原始 payload 的 Ed25519 签名、有效期、revision、最低客户端版本、撤销清单和引用完整性；只有 `VerifiedCatalog` 能进入选择器。
 5. Manifest 层：后续按版本化证据 profile 解析官方资源清单、缓存和协议漂移；当前仅形成只读契约。
-6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持 fresh GET 与绑定强 validator、严格 Content-Range 的显式续传，尚未完成真实 CDN 集成。
+6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Runtime 层：后续负责安全解压、Wine、DXMT、D3DMetal 的安装、版本切换与完整性管理。
 9. Launcher 层：后续负责标准/实验模式、启动事务和异常恢复。

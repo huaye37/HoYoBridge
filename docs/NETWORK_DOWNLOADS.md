@@ -10,6 +10,7 @@
 ```text
 签名 RuntimeDefinition
   -> artifact SHA-256 对应的非阻塞 flock lease
+  -> 同卷/跨卷容量预检
   -> fresh GET，或 Range + If-Range
   -> 0600 partial + 脱敏 resume metadata
   -> 实际大小与 SHA-256
@@ -52,8 +53,19 @@
 - 完整 size 与 SHA-256 验证通过后，仍由 `ContentAddressedArtifactStore` 再次复制、校验并以
   `RENAME_EXCL` 原子发布，随后清除 resume state。本层不会把下载文件直接当成已安装运行时。
 
+## 容量与维护
+
+- 网络请求前读取 download root 与 artifact store root 的真实文件系统设备和可用块。同卷要求
+  `剩余 partial + 完整 store staging + 1 GiB 默认余量`；跨卷分别检查下载增量和完整 staging，
+  两侧各保留余量。所有块乘法和字节加法都检查溢出。
+- 有效 resume 在容量或 store 根准备失败时保持不变，不会为了预检失败删除已经验证的前缀。
+- `DownloadPartialGarbageCollector` 只由调用方显式运行。它仅识别规范 SHA-256 对应的 part、
+  metadata 和原子 metadata 临时文件；每个候选必须先取得持久 lease，再验证 uid、`0600`、
+  普通文件、单链接和过期时间。busy、符号链接、目录、FIFO 或硬链接均不删除。
+- 每个发生删除的候选立即同步 `.partial` 目录；lease 文件永久保留，避免 unlink 后新旧 inode
+  同时被不同进程锁住。
+
 ## 后续切片
 
-后续仍需加入磁盘双 staging 容量预检、速率限制、过期 partial GC 和真实 HTTPS 集成测试。
-GC 必须先取得对应持久 lease，不能直接 unlink 单个 lease 文件并重新引入新旧 inode 锁竞态。
-当前验证全部使用离线 `URLProtocol`，不代表真实 CDN 已通过。
+后续仍需加入速率限制和真实 HTTPS 集成测试。当前网络验证全部使用离线 `URLProtocol`，
+不代表真实 CDN 已通过。
