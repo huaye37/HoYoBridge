@@ -128,13 +128,13 @@ hook 前后都与 expected bytes/inode 精确一致；新 installed version 和�
 随后第二次 `fsync(root)` 并终检新 current/root。stale expected、同大小篡改或异常类型失败关闭。
 
 swap 前取消清理新 temp且旧 current 不变；swap 后不自动回换，错误以 committed state 报告。
-选择旧 installed/profile 再做更高 generation CAS 可作为回滚基础，但专用测试/API 尚未完成。
+`rollbackCurrent` 是同一 CAS 的薄包装：旧 installed/profile 加最新可信 catalog/request 会重新 selector/full verify，并以 trusted expected 生成 checked `generation + 1`。
+A→B→A 为 1→2→3 且产生新 activation ID；stale expected 失败。更多故障测试/产品流程仍待补充。
 
 ## 尚未完成
 
 - 固定版本 libarchive 和真实 ZIP/tar/7z 内容 source。
 - 脱离完整 install 事务的独立 trusted reopen。
-- current 的 trusted decode/resolve、重启恢复、专用 rollback API/测试和启动授权；见
-  [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
+- current 的 trusted decode/resolve、重启恢复、更多 rollback 测试/产品流程和启动授权；见 [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
 - 版本/失败 staging GC、保留策略和磁盘配额管理。
 - Wine prefix 创建、游戏启动、登录、持续运行和性能验收。

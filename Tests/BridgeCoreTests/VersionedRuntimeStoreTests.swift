@@ -606,6 +606,85 @@ struct VersionedRuntimeStoreTests {
     }
   }
 
+  @Test
+  func explicitRollbackReactivatesPriorProfileWithMonotonicGeneration() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime,
+        plan: fixture.plan,
+        source: fixture.source()
+      )
+      let profileA = CatalogTestFixtures.standardProfile(
+        id: "profile-a",
+        runtime: fixture.runtime
+      )
+      let profileB = CatalogTestFixtures.standardProfile(
+        id: "profile-b",
+        runtime: fixture.runtime
+      )
+      let catalog = CatalogTestFixtures.verifiedCatalog(
+        CatalogTestFixtures.catalog(
+          runtimes: [fixture.runtime],
+          profiles: [profileA, profileB]
+        )
+      )
+      let requestA = CatalogTestFixtures.request(
+        mode: .standard,
+        preferredProfileID: profileA.id
+      )
+      let requestB = CatalogTestFixtures.request(
+        mode: .standard,
+        preferredProfileID: profileB.id
+      )
+
+      let first = try store.activateFirst(
+        installed: installed,
+        verifiedCatalog: catalog,
+        request: requestA
+      )
+      let second = try store.activateReplacingCurrent(
+        installed: installed,
+        verifiedCatalog: catalog,
+        request: requestB,
+        expectedCurrent: first
+      )
+      let rolledBack = try store.rollbackCurrent(
+        to: installed,
+        verifiedCatalog: catalog,
+        request: requestA,
+        replacing: second
+      )
+
+      #expect(first.generation == 1)
+      #expect(second.generation == 2)
+      #expect(rolledBack.generation == 3)
+      #expect(first.profileID == profileA.id)
+      #expect(second.profileID == profileB.id)
+      #expect(rolledBack.profileID == profileA.id)
+      #expect(first.activationID != second.activationID)
+      #expect(first.activationID != rolledBack.activationID)
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.sortedKeys]
+      #expect(
+        try Data(contentsOf: root.appendingPathComponent("current.json"))
+          == encoder.encode(rolledBack)
+      )
+      #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.isEmpty)
+      #expect(FileManager.default.fileExists(atPath: installed.versionURL.path))
+
+      #expect(throws: VersionedRuntimeStoreError.currentChanged) {
+        try store.rollbackCurrent(
+          to: installed,
+          verifiedCatalog: catalog,
+          request: requestA,
+          replacing: second
+        )
+      }
+    }
+  }
+
   private struct Fixture {
     let runtime: RuntimeDefinition
     let plan: SafeArchivePlan

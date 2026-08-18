@@ -816,6 +816,20 @@ public struct VersionedRuntimeStore {
     }
   }
 
+  public func rollbackCurrent(
+    to installed: InstalledRuntimeVersion,
+    verifiedCatalog: VerifiedCatalog,
+    request: CompatibilityRequest,
+    replacing expectedCurrent: RuntimeActivationRecord
+  ) throws -> RuntimeActivationRecord {
+    try activateReplacingCurrent(
+      installed: installed,
+      verifiedCatalog: verifiedCatalog,
+      request: request,
+      expectedCurrent: expectedCurrent
+    )
+  }
+
   private struct OpenedDirectory {
     let descriptor: Int32
     let metadata: stat

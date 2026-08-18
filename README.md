@@ -2,7 +2,7 @@
 
 MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运行平台。首期目标是让《原神》国服在 Apple Silicon、macOS 26/27 上具备可持续更新、诊断、回滚和性能对比能力。
 
-当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 下载与续传、内容寻址缓存、安全归档/staging seal、版本化 runtime store，以及首次创建和 exact CAS 替换 `current.json` 的激活事务；尚未接入真实运行时下载源、固定版本 libarchive 后端、current decode/resolve、重启恢复、产品化回滚或游戏启动。
+当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 下载与续传、内容寻址缓存、安全归档/staging seal、版本化 runtime store，以及首次创建、exact CAS 替换和显式 rollback 的 current 事务；尚未接入真实运行时下载源、固定版本 libarchive 后端、current decode/resolve、重启恢复或游戏启动。
 
 ## 当前能力
 
@@ -36,7 +36,8 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - 标准 profile 在 activation digest 中写入 acknowledgement tag `0`；实验 profile 必须提交与 catalog payload、profile revision 和 disclosure 精确匹配的确认，并绑定其 `MGBACK` 摘要。
 - `activateFirst` 固定 generation `1`，与 install 共用 `.publish.lock`；它完整复验已安装版本，把 sorted-key activation 精确写入 `0600` 临时文件，并仅在 `current.json` 严格不存在时以 `RENAME_EXCL` 首次发布。
 - 任意类型的已有 `current.json` 都保留且不覆盖。后续激活必须持有 trusted expected `RuntimeActivationRecord`；store 在锁内逐字节匹配 current，并以 checked `generation + 1` 构建新记录。
-- CAS 替换只使用 `RENAME_SWAP`，不做非原子 fallback。交换后同时复验新/旧 bytes 与 inode，安全删除旧 temp 并再次同步 root；stale expected、同大小篡改或异常类型均失败关闭。当前仍无 current decode/resolve、重启恢复或专用 rollback API。
+- CAS 替换只使用 `RENAME_SWAP`，不做非原子 fallback。交换后同时复验新/旧 bytes 与 inode，安全删除旧 temp并再次同步 root；stale expected、同大小篡改或异常类型均失败关闭。
+- `rollbackCurrent` 是同一 CAS 的薄包装：调用方选择旧 installed/profile，提供当前最新可信 catalog/request 和 trusted expected，store 重新 selector/full verify 并发布 `generation + 1`。A→B→A 对应 1→2→3，第三个 activation ID 是新身份而非恢复旧记录。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
 
 ## 运行

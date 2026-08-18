@@ -22,6 +22,7 @@
 16. `RuntimeActivationIdentityBuilder` 纯模型：内部运行 `CompatibilitySelector`，以 `MGBCURRENT` v1 绑定 catalog、selection/ack、profile/game、runtime/install/artifact/plan/tree、tier 和 generation。
 17. `VersionedRuntimeStore.activateFirst`：generation 1、共用发布锁、确定性 installed full verify、`ENOENT` current 门槛、`0600` exact 临时文件、提交前二次复验、`RENAME_EXCL`、root `fsync` 和显式 current commit state。
 18. `activateReplacingCurrent` exact CAS：trusted expected bytes/inode、checked generation `+1`、新 installed/temp 二次验证、无 fallback 的 `RENAME_SWAP`、swap 后新旧双向复验、安全 unlink、二次 root `fsync` 和 committed state。
+19. `rollbackCurrent` 显式薄包装：选择目标旧 installed/profile，以最新可信 catalog/request 和 trusted expected 重新 selector/full verify，并通过同一 CAS 生成更高 generation 的新 activation。
 
 ## 真实状态
 
@@ -33,14 +34,14 @@
 - sealed tree 现在可在 store 持锁的同一调用链中发布为 fresh version；它仍不构成持久启动授权。
 - 安装 identity/record 会写入新版本目录；已有目标只有与本次可信 expected receipt/tree 精确一致时才复用，不 decode、不修改或修复，损坏目标失败关闭。
 - 尚无脱离本次 install 事务的独立 trusted reopen 或版本 GC；也尚未通过真实 libarchive 下载/解压运行时、创建 Wine prefix、启动或登录游戏。
-- activation 可首次创建或 exact CAS 替换 `current.json`，但 expected capability 必须由调用方持有；尚无 current decode/resolve、重启恢复或专用 rollback API。选择旧 installed/profile 进行新 generation CAS 的回滚路径仍待显式测试与产品封装。
+- activation 可首次创建、exact CAS 替换或显式 rollback `current.json`，但 expected capability 必须由调用方持有；尚无 current decode/resolve 或重启恢复。rollback 已覆盖 A→B→A 单路径，更多故障测试与产品流程仍待补充。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：16 个测试套件、142 项测试全部通过；除原有覆盖外，新增 generation 递增与 old-temp 清理、stale/tampered expected CAS 拒绝、异常 current、swap 前取消和 swap 后 committed state 覆盖。
+- `swift test`：16 个测试套件、143 项测试全部通过；除原有覆盖外，新增 A→B→A generation 1/2/3、新 activation ID、目标版本保留和 stale rollback expected 拒绝覆盖。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -50,6 +51,6 @@
 
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
-3. 为版本目录增加独立 trusted reopen，以及 current decode/resolve、重启恢复、显式 rollback 测试/API 与 GC；CAS replace 当前依赖内存中的 expected capability。
+3. 为版本目录增加独立 trusted reopen，以及 current decode/resolve、重启恢复、更多 rollback 故障测试/产品流程与 GC；CAS/rollback 当前依赖内存 expected capability。
 4. 先用脱敏 fixture 实现国服 ManifestAdapter 的离线领域模型、decoder 和漂移测试；获得当前样本并审核 endpoint profile 后，才允许只读 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

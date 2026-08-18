@@ -2,7 +2,8 @@
 
 `RuntimeActivationIdentityBuilder` 把一次经过兼容选择的 runtime/profile 决策和一个安装版本收敛
 为 `RuntimeActivationRecord`。store 可首次写入 generation 1，并以调用方持有的 trusted expected
-record 做 exact CAS 替换；当前仍不 decode/resolve current，也不支持重启恢复或专用回滚 API。
+record 做 exact CAS 替换；`rollbackCurrent` 复用同一 CAS 选择旧目标。当前仍不 decode/resolve
+current，也不支持重启恢复。
 
 ## 输入与选择
 
@@ -102,8 +103,10 @@ temp 名下；store 先 `fsync(root)`，再分别复验新/旧 bytes 与 inode�
 安全 unlink，随后第二次 `fsync(root)` 并终检新 current/root。
 
 swap 前取消保留旧 current并清理新 temp；swap 后不自动回换，任何后续错误以 committed state
-报告。通过选择旧 installed/profile 再执行更高 generation CAS 可以构成回滚基础，但显式测试和
-面向用户的 rollback API 仍待实现。
+报告。`rollbackCurrent` 是薄包装：调用方提供目标旧 installed/profile、最新可信 catalog/request
+和 trusted expected，builder 重新 selector，store 重新 full verify，并执行 checked generation
+`+1` CAS。A→B→A 的 generation 为 1/2/3，第三次 activation ID 必须不同于第一次；stale expected
+仍返回 `currentChanged`。更多故障测试和面向用户流程仍待补充。
 
 ## 编码与信任边界
 
@@ -114,6 +117,6 @@ swap 前取消保留旧 current并清理新 temp；swap 后不自动回换，任
 
 - `current.json` 的 trusted decode/resolve 和重启恢复。
 - 脱离激活事务的独立版本目录 trusted reopen API。
-- 显式 rollback 测试、产品 API 与恢复策略。
+- 更多 rollback 故障测试、面向用户流程与恢复策略。
 - 失败后的文件系统、版本目录或内容寻址缓存 rollback。
 - Wine prefix 切换、游戏启动、登录、持续运行或性能验收。

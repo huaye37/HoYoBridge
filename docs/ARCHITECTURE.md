@@ -35,7 +35,7 @@
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1 身份、sealed tree 原子发布，以及 `EEXIST` 下的精确已有版本复用；后续负责独立 trusted reopen、current/回滚、GC 和运行时版本管理。
-10. Launcher 层：当前完成 `MGBCURRENT` v1、generation 1 首次发布和基于 trusted expected record 的 exact CAS 替换；后续负责可信 decode/resolve、重启恢复、产品化回滚和启动。
+10. Launcher 层：当前完成 `MGBCURRENT` v1、首次发布、exact CAS 替换和选择旧目标的显式 rollback 薄包装；后续负责可信 decode/resolve、重启恢复和启动。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
 ## 兼容目录选择规则
@@ -180,8 +180,10 @@ temp 仅在身份仍匹配时 unlink，之后第二次 `fsync(root)` 并终检�
 同大小篡改或异常 current 类型均失败关闭。
 
 swap 前取消清理新 temp、保留旧 current；swap 后绝不自动回换，后续错误以 `currentVisible` 和
-durability 状态报告。选择旧 installed/profile 再执行更高 generation CAS 可作为回滚机制基础，
-但显式 rollback 测试和产品 API 仍属后续。当前无 decode/resolve 或重启恢复。
+durability 状态报告。`rollbackCurrent` 仅把目标旧 installed/profile、调用方提供的最新可信
+catalog/request 和 trusted expected 交给同一 CAS；selector 与 installed full verify 都重新执行，
+generation checked `+1`。A→B→A 生成 1→2→3 和新的 activation ID；stale expected 仍拒绝。
+当前无 decode/resolve 或重启恢复，更多回滚故障测试与面向用户流程仍属后续。
 
 ## 性能验证
 
