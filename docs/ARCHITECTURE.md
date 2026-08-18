@@ -35,7 +35,7 @@
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1 身份、sealed tree 原子发布，以及 `EEXIST` 下的精确已有版本复用；后续负责独立 trusted reopen、current/回滚、GC 和运行时版本管理。
-10. Launcher 层：后续负责标准/实验模式、启动事务和异常恢复。
+10. Launcher 层：当前完成通过 `CompatibilitySelector` 生成的 `MGBCURRENT` v1 激活身份纯模型；后续负责 current 文件系统事务、启动、回滚和异常恢复。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
 ## 兼容目录选择规则
@@ -133,6 +133,26 @@ receipt 与 seal 作为 expected：已有目录必须只含 `install.json`/`payl
 相同，payload 必须完整 reverify，并在返回前再次匹配 target 与 root inode。全部通过才清理本次
 wrapper 并返回 `reusedExisting`；任一异常都保留已有目标并失败关闭，不覆盖、不修复。完整边界
 见 [RUNTIME_STORE.md](RUNTIME_STORE.md)。
+
+## Runtime 激活身份
+
+`RuntimeActivationIdentityBuilder` 接受 `InstalledRuntimeVersion`、`VerifiedCatalog`、当前
+`CompatibilityRequest` 和非零 generation。它内部调用 `CompatibilitySelector.select`，因此不会
+绕过标准/实验模式、显式 profile 选择、撤销或实验确认门槛；随后再核对 selected runtime 与
+install record 的 runtime definition、artifact 和 install identity。
+
+`activationID` 使用 `MGBCURRENT` domain 与 schema version 1，绑定 generation、catalog
+revision/payload SHA-256/channel、selection mode、acknowledgement 分支、profile ID/revision/
+definition/disclosure、game ID/version/build fingerprint、runtime ID/definition、install ID、
+artifact、plan policy/SHA-256、tree seal version/SHA-256 和 compatibility tier。
+
+标准 profile 写入 acknowledgement tag `0` 且不带摘要；实验 profile 写入 tag `1`，并携带由
+精确 `ProfileAcknowledgement` 生成的 `MGBACK` v1 SHA-256。后者再次绑定 catalog revision、原始
+payload SHA-256、profile ID/revision 和 disclosure digest。
+
+`RuntimeActivationRecord` 只支持 `Encodable`。builder 不读取版本目录、不写 `current.json`、
+不保证 generation 相对旧记录单调，也不执行文件系统或 CAS rollback；它只是供未来 current
+事务使用的不可变身份模型。详见 [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
 
 ## 性能验证
 

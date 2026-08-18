@@ -2,7 +2,7 @@
 
 `VersionedRuntimeStore` 把 managed-download runtime、`SafeArchivePlan` 和受控内容 source 组合成
 一个版本目录。正常路径发布全新版本；若相同 install ID 已存在，只在本次可信 expected receipt
-和 tree 与目标精确一致时复用。store 仍不提供独立已有版本读取，也不选择或启动 runtime。
+和 tree 与目标精确一致时复用。store 仍不提供独立已有版本读取，也不写 current 或启动 runtime。
 
 ## 目录布局
 
@@ -111,6 +111,7 @@ reverify payload、逐字节检查 receipt、核对 wrapper/root 身份。
 
 - 固定版本 libarchive 和真实 ZIP/tar/7z 内容 source。
 - 脱离完整 install 事务的独立 trusted reopen。
-- `current` activation record、profile 绑定、回滚和启动授权。
+- `MGBCURRENT` activation identity 已有纯模型，但尚无 `current.json`、generation 存储、原子激活、
+  profile 状态恢复、回滚和启动授权；见 [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
 - 版本/失败 staging GC、保留策略和磁盘配额管理。
 - Wine prefix 创建、游戏启动、登录、持续运行和性能验收。

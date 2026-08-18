@@ -19,6 +19,7 @@
 13. `SafeStagingExtractor.reverify` 只读复验：candidate seal 元数据自洽、root device/inode、精确 inventory、逐文件最终 FD 重哈希，以及 root/path 身份前后复核。
 14. `RuntimeInstallIdentityBuilder` 纯模型：以 `MGBINSTALL` v1 绑定 runtime definition、artifact、plan、tree、entry/file count 和展开字节，并拒绝 runtime artifact 大小与 planner 膨胀比分母不一致。
 15. `VersionedRuntimeStore` 发布与精确复用：安全私有 root、持久非阻塞发布锁、store-owned extraction、receipt 读回、二次 tree 复验、同卷 `RENAME_EXCL`、显式 commit state，以及 `EEXIST` 下 exact receipt/tree/target identity 验证后的 `reusedExisting`。
+16. `RuntimeActivationIdentityBuilder` 纯模型：内部运行 `CompatibilitySelector`，以 `MGBCURRENT` v1 绑定 catalog、selection/ack、profile/game、runtime/install/artifact/plan/tree、tier 和 generation。
 
 ## 真实状态
 
@@ -30,13 +31,14 @@
 - sealed tree 现在可在 store 持锁的同一调用链中发布为 fresh version；它仍不构成持久启动授权。
 - 安装 identity/record 会写入新版本目录；已有目标只有与本次可信 expected receipt/tree 精确一致时才复用，不 decode、不修改或修复，损坏目标失败关闭。
 - 尚无脱离本次 install 事务的独立 trusted reopen、current record、回滚或版本 GC；也尚未通过真实 libarchive 下载/解压运行时、创建 Wine prefix、启动或登录游戏。
+- activation identity 可以在内存中经真实 selector 构建和编码，但尚无 `current.json` 读写、generation 单调递增存储、原子激活、文件系统/CAS 回滚或启动授权。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：15 个测试套件、128 项测试全部通过；除原有覆盖外，新增 exact existing reuse，以及 receipt/payload 同大小篡改、多余 entry、symlink 和不安全目标的失败关闭与现场保留覆盖。
+- `swift test`：16 个测试套件、132 项测试全部通过；除原有覆盖外，新增 `MGBCURRENT` 标准已知向量、实验 exact acknowledgement、generation/install mismatch 拒绝，以及全部 digest family 变化覆盖。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -46,6 +48,6 @@
 
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
-3. 为版本目录增加独立 trusted reopen、原子 current 指针、失败回滚与显式 GC；现有复用只发生在完整 install 的 `EEXIST` 路径。
+3. 为版本目录增加独立 trusted reopen，并把 activation identity 接入原子 `current.json`、generation policy、失败回滚与显式 GC；现有模型不修改文件系统。
 4. 先用脱敏 fixture 实现国服 ManifestAdapter 的离线领域模型、decoder 和漂移测试；获得当前样本并审核 endpoint profile 后，才允许只读 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。
