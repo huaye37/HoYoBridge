@@ -31,6 +31,7 @@ public enum SafeStagingExtractionError: Error, Equatable, Sendable {
   case entrySizeMismatch(expected: UInt64, actual: UInt64)
   case totalSizeExceeded(expected: UInt64)
   case totalSizeMismatch(expected: UInt64, actual: UInt64)
+  case fileContentChanged
   case cleanupFailed
 }
 
@@ -39,10 +40,56 @@ public struct SafeStagingExtractionAndCleanupError: Error {
   public let cleanupError: any Error
 }
 
-public struct ExtractedStagingTree: Equatable, Sendable {
+public struct StagingTreeSealEntry: Encodable, Equatable, Sendable {
+  public let relativePath: String
+  public let kind: ArchiveEntryKind
+  public let size: UInt64
+  public let mode: UInt16
+  public let contentSHA256: String?
+}
+
+enum SafeStagingTreeSealer {
+  static let currentVersion: UInt8 = 1
+
+  static func canonicalSHA256(for entries: [StagingTreeSealEntry]) -> String {
+    var digest = CanonicalSHA256Builder(domain: Array("MGBTREE".utf8))
+    digest.append(currentVersion)
+    let ordered = entries.sorted { utf8Less($0.relativePath, $1.relativePath) }
+    digest.append(UInt32(ordered.count))
+    for entry in ordered {
+      digest.append(entry.kind.sealTag)
+      digest.appendFramed(entry.relativePath.precomposedStringWithCanonicalMapping)
+      digest.append(entry.mode)
+      digest.append(entry.size)
+      if entry.kind == .regularFile {
+        guard let contentSHA256 = entry.contentSHA256 else {
+          preconditionFailure("Regular-file tree seals require a content digest")
+        }
+        digest.appendSHA256(contentSHA256)
+      } else {
+        precondition(entry.kind == .directory && entry.contentSHA256 == nil)
+      }
+    }
+    return digest.finalize()
+  }
+
+  private static func utf8Less(_ lhs: String, _ rhs: String) -> Bool {
+    lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
+  }
+}
+
+public struct ExtractedStagingTree: Encodable, Equatable, Sendable {
   public let rootURL: URL
   public let regularFileCount: Int
   public let totalBytes: UInt64
+  public let artifactSHA256: String
+  public let planSHA256: String
+  public let planPolicyVersion: Int
+  public let treeSealVersion: UInt8
+  public let rootDevice: UInt64
+  public let rootInode: UInt64
+  public let entries: [StagingTreeSealEntry]
+  public let treeSHA256: String
 }
 
 public enum SafeStagingExtractor {
@@ -56,6 +103,7 @@ public enum SafeStagingExtractor {
     guard plan.policyVersion == SafeArchivePlanner.currentPolicyVersion else {
       throw SafeStagingExtractionError.unsupportedPolicyVersion(plan.policyVersion)
     }
+    let planSHA256 = plan.canonicalSHA256
     guard isSHA256(expectedArtifactSHA256),
       source.artifactSHA256 == expectedArtifactSHA256,
       source.entryCount == plan.entries.count
@@ -163,7 +211,7 @@ public enum SafeStagingExtractor {
         inventory: &actualInventory
       )
       var finalRootMetadata = stat()
-      guard actualInventory == expectedInventory(for: plan),
+      guard actualInventory == expectedInventory(for: plan, files: createdFileIdentities),
         fstat(rootDescriptor, &finalRootMetadata) == 0,
         isPrivateDirectory(finalRootMetadata),
         finalRootMetadata.st_dev == rootMetadata.st_dev,
@@ -180,12 +228,36 @@ public enum SafeStagingExtractor {
         throw SafeStagingExtractionError.unsafeFilesystemEntry
       }
       try Task.checkCancellation()
+      let entrySeals = actualInventory.map { path, identity in
+        StagingTreeSealEntry(
+          relativePath: path,
+          kind: identity.kind,
+          size: identity.size,
+          mode: identity.permissions,
+          contentSHA256: identity.contentSHA256
+        )
+      }
+      .sorted { utf8Less($0.relativePath, $1.relativePath) }
+      let treeDigest = SafeStagingTreeSealer.canonicalSHA256(for: entrySeals)
+      guard let rootDevice = UInt64(exactly: finalRootMetadata.st_dev),
+        let rootInode = UInt64(exactly: finalRootMetadata.st_ino)
+      else {
+        throw SafeStagingExtractionError.unsafeFilesystemEntry
+      }
       _ = close(rootDescriptor)
       rootDescriptor = -1
       return ExtractedStagingTree(
         rootURL: location.rootURL,
         regularFileCount: regularFileCount,
-        totalBytes: totalBytes
+        totalBytes: totalBytes,
+        artifactSHA256: expectedArtifactSHA256,
+        planSHA256: planSHA256,
+        planPolicyVersion: plan.policyVersion,
+        treeSealVersion: SafeStagingTreeSealer.currentVersion,
+        rootDevice: rootDevice,
+        rootInode: rootInode,
+        entries: entrySeals,
+        treeSHA256: treeDigest
       )
     } catch {
       let extractionError = error
@@ -241,11 +313,15 @@ public enum SafeStagingExtractor {
     let kind: ArchiveEntryKind
     let size: UInt64
     let permissions: UInt16
+    let contentSHA256: String?
   }
 
   private struct CreatedFileIdentity: Equatable {
     let device: dev_t
     let inode: ino_t
+    let size: UInt64
+    let permissions: UInt16
+    let contentSHA256: String
   }
 
   private static func openParent(for rootURL: URL) throws -> StagingLocation {
@@ -414,6 +490,7 @@ public enum SafeStagingExtractor {
 
     var entryBytes: UInt64 = 0
     var buffer = [UInt8](repeating: 0, count: 1_048_576)
+    var contentHasher = SHA256()
     while true {
       try Task.checkCancellation()
       let readCount = try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }
@@ -430,6 +507,11 @@ public enum SafeStagingExtractor {
       let (newTotal, overflow) = totalBytes.addingReportingOverflow(chunkBytes)
       guard !overflow, newTotal <= expectedTotalBytes else {
         throw SafeStagingExtractionError.totalSizeExceeded(expected: expectedTotalBytes)
+      }
+      buffer.withUnsafeBytes {
+        contentHasher.update(
+          bufferPointer: UnsafeRawBufferPointer(start: $0.baseAddress, count: readCount)
+        )
       }
       try writeAll(buffer, count: readCount, descriptor: fileDescriptor)
       entryBytes += chunkBytes
@@ -469,7 +551,10 @@ public enum SafeStagingExtractor {
     guard fsync(parentDescriptor) == 0 else { throw currentPOSIXError() }
     return CreatedFileIdentity(
       device: completedMetadata.st_dev,
-      inode: completedMetadata.st_ino
+      inode: completedMetadata.st_ino,
+      size: entry.declaredSize,
+      permissions: entry.normalizedPermissions,
+      contentSHA256: hexDigest(contentHasher.finalize())
     )
   }
 
@@ -537,7 +622,11 @@ public enum SafeStagingExtractor {
   ) throws {
     let entries = try directoryEntries(descriptor)
     for name in entries {
-      let relativePath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
+      let observedPath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
+      let relativePath = observedPath.precomposedStringWithCanonicalMapping
+      guard inventory[relativePath] == nil else {
+        throw SafeStagingExtractionError.unsafeFilesystemEntry
+      }
       var metadata = stat()
       guard fstatat(descriptor, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
         throw currentPOSIXError()
@@ -564,7 +653,8 @@ public enum SafeStagingExtractor {
         inventory[relativePath] = StagedEntryIdentity(
           kind: .directory,
           size: 0,
-          permissions: UInt16(opened.st_mode & 0o777)
+          permissions: UInt16(opened.st_mode & 0o777),
+          contentSHA256: nil
         )
         do {
           try syncDirectoryTree(
@@ -599,24 +689,57 @@ public enum SafeStagingExtractor {
           opened.st_ino == metadata.st_ino,
           opened.st_dev == expectedIdentity.device,
           opened.st_ino == expectedIdentity.inode,
-          opened.st_size >= 0
+          opened.st_size >= 0,
+          UInt64(opened.st_size) == expectedIdentity.size,
+          UInt16(opened.st_mode & 0o777) == expectedIdentity.permissions
         else {
           _ = close(file)
           throw SafeStagingExtractionError.unsafeFilesystemEntry
         }
-        _ = close(file)
+        let contentSHA256: String
+        do {
+          contentSHA256 = try hashFile(file, expectedSize: expectedIdentity.size)
+        } catch {
+          _ = close(file)
+          throw error
+        }
+        var completed = stat()
+        var currentPath = stat()
+        guard contentSHA256 == expectedIdentity.contentSHA256,
+          fstat(file, &completed) == 0,
+          fstatat(descriptor, name, &currentPath, AT_SYMLINK_NOFOLLOW) == 0,
+          isPrivateRegularFile(completed, rootDevice: rootDevice),
+          isPrivateRegularFile(currentPath, rootDevice: rootDevice),
+          completed.st_dev == opened.st_dev,
+          completed.st_ino == opened.st_ino,
+          completed.st_size >= 0,
+          UInt64(completed.st_size) == expectedIdentity.size,
+          UInt16(completed.st_mode & 0o777) == expectedIdentity.permissions,
+          currentPath.st_dev == opened.st_dev,
+          currentPath.st_ino == opened.st_ino,
+          currentPath.st_mode & S_IFMT == S_IFREG,
+          currentPath.st_size == completed.st_size,
+          UInt16(currentPath.st_mode & 0o777) == expectedIdentity.permissions
+        else {
+          _ = close(file)
+          throw SafeStagingExtractionError.fileContentChanged
+        }
+        guard close(file) == 0 else { throw currentPOSIXError() }
         inventory[relativePath] = StagedEntryIdentity(
           kind: .regularFile,
-          size: UInt64(opened.st_size),
-          permissions: UInt16(opened.st_mode & 0o777)
+          size: UInt64(completed.st_size),
+          permissions: UInt16(completed.st_mode & 0o777),
+          contentSHA256: contentSHA256
         )
       }
     }
     guard fsync(descriptor) == 0 else { throw currentPOSIXError() }
   }
 
-  private static func expectedInventory(for plan: SafeArchivePlan) -> [String: StagedEntryIdentity]
-  {
+  private static func expectedInventory(
+    for plan: SafeArchivePlan,
+    files: [String: CreatedFileIdentity]
+  ) -> [String: StagedEntryIdentity] {
     var inventory: [String: StagedEntryIdentity] = [:]
     for entry in plan.entries {
       let components = entry.relativePath.split(separator: "/").map(String.init)
@@ -626,14 +749,16 @@ public enum SafeStagingExtractor {
           inventory[implicitDirectory] = StagedEntryIdentity(
             kind: .directory,
             size: 0,
-            permissions: 0o700
+            permissions: 0o700,
+            contentSHA256: nil
           )
         }
       }
       inventory[entry.relativePath] = StagedEntryIdentity(
         kind: entry.kind,
         size: entry.declaredSize,
-        permissions: entry.normalizedPermissions
+        permissions: entry.normalizedPermissions,
+        contentSHA256: files[entry.relativePath]?.contentSHA256
       )
     }
     return inventory
@@ -771,6 +896,46 @@ public enum SafeStagingExtractor {
       guard result > 0 else { throw POSIXError(.EIO) }
       written += result
     }
+  }
+
+  private static func hashFile(_ descriptor: Int32, expectedSize: UInt64) throws -> String {
+    var hasher = SHA256()
+    var buffer = [UInt8](repeating: 0, count: 1_048_576)
+    var totalBytes: UInt64 = 0
+    while true {
+      try Task.checkCancellation()
+      let count = buffer.withUnsafeMutableBytes {
+        read(descriptor, $0.baseAddress, $0.count)
+      }
+      if count == 0 {
+        guard totalBytes == expectedSize else {
+          throw SafeStagingExtractionError.fileContentChanged
+        }
+        return hexDigest(hasher.finalize())
+      }
+      if count < 0 {
+        if errno == EINTR { continue }
+        throw currentPOSIXError()
+      }
+      let (newTotal, overflow) = totalBytes.addingReportingOverflow(UInt64(count))
+      guard !overflow, newTotal <= expectedSize else {
+        throw SafeStagingExtractionError.fileContentChanged
+      }
+      buffer.withUnsafeBytes {
+        hasher.update(
+          bufferPointer: UnsafeRawBufferPointer(start: $0.baseAddress, count: count)
+        )
+      }
+      totalBytes = newTotal
+    }
+  }
+
+  private static func utf8Less(_ lhs: String, _ rhs: String) -> Bool {
+    lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
+  }
+
+  private static func hexDigest(_ digest: SHA256.Digest) -> String {
+    digest.map { String(format: "%02x", $0) }.joined()
   }
 
   private static func isSHA256(_ value: String) -> Bool {

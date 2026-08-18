@@ -116,10 +116,101 @@ public struct PlannedArchiveEntry: Encodable, Equatable, Sendable {
 }
 
 public struct SafeArchivePlan: Encodable, Equatable, Sendable {
+  public static let canonicalDigestSchemaVersion: UInt8 = 1
+
   public let policyVersion: Int
   public let entries: [PlannedArchiveEntry]
   public let archiveByteSize: UInt64
   public let totalRegularFileBytes: UInt64
+
+  /// Stable across JSON encoders and input descriptor permutations.
+  public var canonicalSHA256: String {
+    var digest = CanonicalSHA256Builder(domain: Array("MGBPLAN".utf8))
+    digest.append(Self.canonicalDigestSchemaVersion)
+    digest.append(UInt32(policyVersion))
+    digest.append(archiveByteSize)
+    digest.append(totalRegularFileBytes)
+    digest.append(UInt32(entries.count))
+    for entry in entries.sorted(by: { utf8Less($0.relativePath, $1.relativePath) }) {
+      digest.append(entry.kind.sealTag)
+      digest.appendFramed(entry.relativePath.precomposedStringWithCanonicalMapping)
+      digest.appendSHA256(entry.sourcePathSHA256)
+      digest.append(entry.declaredSize)
+      digest.append(entry.sourcePermissions)
+      digest.append(entry.normalizedPermissions)
+    }
+    return digest.finalize()
+  }
+}
+
+struct CanonicalSHA256Builder {
+  private var hasher = SHA256()
+
+  init(domain: [UInt8]) {
+    hasher.update(data: Data(domain))
+  }
+
+  mutating func appendFramed(_ value: String) {
+    let bytes = Data(value.utf8)
+    append(UInt32(bytes.count))
+    hasher.update(data: bytes)
+  }
+
+  mutating func appendSHA256(_ value: String) {
+    precondition(
+      value.utf8.count == 64
+        && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    )
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(32)
+    let characters = Array(value.utf8)
+    for index in stride(from: 0, to: characters.count, by: 2) {
+      bytes.append(hexNibble(characters[index]) << 4 | hexNibble(characters[index + 1]))
+    }
+    hasher.update(data: Data(bytes))
+  }
+
+  mutating func append(_ value: UInt8) {
+    var encoded = value
+    withUnsafeBytes(of: &encoded) { hasher.update(bufferPointer: $0) }
+  }
+
+  mutating func append(_ value: UInt16) {
+    var encoded = value.bigEndian
+    withUnsafeBytes(of: &encoded) { hasher.update(bufferPointer: $0) }
+  }
+
+  mutating func append(_ value: UInt32) {
+    var encoded = value.bigEndian
+    withUnsafeBytes(of: &encoded) { hasher.update(bufferPointer: $0) }
+  }
+
+  mutating func append(_ value: UInt64) {
+    var encoded = value.bigEndian
+    withUnsafeBytes(of: &encoded) { hasher.update(bufferPointer: $0) }
+  }
+
+  mutating func finalize() -> String {
+    hasher.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func hexNibble(_ byte: UInt8) -> UInt8 {
+    byte <= 57 ? byte - 48 : byte - 87
+  }
+}
+
+private func utf8Less(_ lhs: String, _ rhs: String) -> Bool {
+  lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
+}
+
+extension ArchiveEntryKind {
+  var sealTag: UInt8 {
+    switch self {
+    case .directory: 1
+    case .regularFile: 2
+    default: preconditionFailure("Only planned directory and regular-file kinds can be sealed")
+    }
+  }
 }
 
 public enum SafeArchivePlanner {

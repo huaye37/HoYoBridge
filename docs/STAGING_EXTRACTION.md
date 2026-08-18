@@ -9,6 +9,8 @@
 - 每个计划条目按原始路径 SHA-256 重新取得 descriptor，并复核 raw path digest、类型、声明
   大小、原权限和 linkTarget；目录不会请求内容 reader，普通文件恰好请求一次。
 - source 在全部条目后必须通过 `finish()`，未来 libarchive adapter 用它拒绝额外或遗漏 entry。
+- extraction 开始时固定 `SafeArchivePlan.canonicalSHA256`；成功结果同时携带 artifact SHA-256、
+  plan SHA-256 和 plan policy version，避免后续只凭可变路径判断来源。
 
 ## 文件系统边界
 
@@ -20,9 +22,26 @@
 - root、隐式目录和显式目录全部通过持有的 dirfd 使用 `mkdirat/openat(O_NOFOLLOW)` 创建并复验；
   文件使用 `O_CREAT|O_EXCL|O_NOFOLLOW` 和 `0600`，不覆盖任何已有对象。
 - reader 固定分块读取；每次写盘前同时检查条目剩余字节和计划总字节，EOF 必须精确等于声明。
-- 文件完成顺序为实际大小复核、`fchmod` 到 `0600/0700`、`fsync`、关闭；随后自底向上同步
-  目录树和 staging 父目录。
-- 当前批次只返回完整 staging tree，不执行最终 runtime rename 或 current 切换。
+- 写盘时同步计算每个普通文件的 SHA-256；文件完成顺序为实际大小复核、`fchmod` 到
+  `0600/0700`、`fsync`、关闭，并保存创建时 device/inode、大小、权限和内容摘要。
+- `source.finish()` 后，从最终目录 FD 重新枚举完整 tree。普通文件以 `O_NOFOLLOW` 重新打开，
+  在该最终 FD 上完整重哈希，并在哈希前后及路径侧复核 device/inode、大小和权限；同 inode、
+  同大小的原地内容替换也会被拒绝。
+- 随后自底向上同步目录树和 staging 父目录，并再次复核 root 的初始与最终身份。
+
+## Tree seal 与交接
+
+- 每个 seal entry 包含 NFC 相对路径、类型、权限、大小；普通文件还包含最终 FD 重哈希得到的
+  SHA-256，目录没有伪造的内容摘要。隐式父目录同样进入 seal。
+- 条目按 UTF-8 字节顺序排列，并使用独立 domain、seal version、定长整数和长度 framing 形成
+  deterministic tree SHA-256；相同 tree 不受 reader chunk 划分影响，任一文件内容变化都会改变
+  seal。
+- `ExtractedStagingTree` 返回 artifact SHA-256、canonical plan SHA-256、plan policy version、tree
+  seal version、完整 seal entries、tree SHA-256，以及最终 root FD 的 device/inode。
+- root device/inode 是交给下一层 publisher 的身份凭据。publisher 必须从可信 parent 重新以
+  `O_NOFOLLOW` 打开 root 并精确匹配，不能只相信 `rootURL`。身份匹配只固定 root，不证明
+  descendants 未变化；publisher 还必须在该 FD 下重新枚举、重哈希并比较完整 tree seal。
+- 当前批次只返回 sealed staging tree，不执行最终 runtime rename、current 切换或启动。
 
 ## 失败与取消
 

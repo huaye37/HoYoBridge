@@ -33,7 +33,7 @@
 5. Manifest 层：后续按版本化证据 profile 解析官方资源清单、缓存和协议漂移；当前仅形成只读契约。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
-8. Extraction 层：当前已完成后端无关的安全计划，以及目录 FD 驱动、身份重绑定、实际字节限额、最终清单复验和失败清理的私有 staging writer；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
+8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接和失败清理的私有 staging writer；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：后续负责 Wine、DXMT、D3DMetal 的安装、版本切换与完整性管理。
 10. Launcher 层：后续负责标准/实验模式、启动事务和异常恢复。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
@@ -79,9 +79,16 @@
 1. 调用方提供一个当前用户拥有、严格 `0700` 的可信私有 parent，以及其下尚不存在的直接子项。
 2. parent 必须是绝对规范路径，且从 `/` 开始的每一级祖先都不能是 symlink；macOS 的 `/var`
    是 `/private/var` 的别名，调用方必须先用 `realpath` 得到真实路径。
-3. root、目录和文件都通过持有的 dirfd 创建；文件按计划精确计数、归一化权限并 `fsync`。
-4. 返回前重新枚举整个 tree，复验完整清单、文件身份和 root 身份；失败时只清理本次新建的 root。
-5. 当前输出仍只是 staging tree，不执行版本化 runtime rename、current 指针切换或游戏启动。
+3. 计划以带 domain/schema 和长度 framing 的 canonical SHA-256 绑定策略、大小和全部规范条目，
+   不依赖 JSON key 顺序或归档输入顺序。
+4. root、目录和文件都通过持有的 dirfd 创建；文件按计划精确计数、归一化权限、计算写入时
+   SHA-256 并 `fsync`。
+5. 返回前重新枚举整个 tree；每个普通文件从最终只读 FD 重哈希，并复验创建时与扫描后的
+   device/inode、大小、权限和路径身份。
+6. 规范排序的路径、类型、权限、大小和逐文件 SHA-256 形成版本化 tree seal；交接对象还携带
+   artifact/plan SHA-256、策略/seal 版本和最终 root device/inode。
+7. 后续 publisher 必须重新打开 root、匹配交接身份并从该 FD 重算 tree seal；root device/inode
+   本身不能证明子项在交接间隙未变化。当前输出仍不执行 runtime rename、current 切换或启动。
 
 详见 [STAGING_EXTRACTION.md](STAGING_EXTRACTION.md)。
 

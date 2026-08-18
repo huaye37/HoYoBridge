@@ -15,6 +15,7 @@
 9. 国服只读 `ManifestAdapter` 领域与证据契约；在取得当前脱敏样本前，live transport 必须失败关闭。
 10. 后端无关的安全归档计划：仅普通文件/目录、稳定 NFC/case-fold 路径、祖先冲突检查、权限归一化及 entry/单文件/总量/膨胀比限制。
 11. 后端无关的 `SafeStagingExtractor`：对 source 与计划重新绑定身份，在全新私有 tree 中按目录 FD 写入，限制实际字节，复验最终清单与文件 inode，并在失败或取消时进行受限清理。
+12. 归档计划与 staging tree 的稳定密封：plan canonical SHA-256、逐文件写入时 SHA-256、最终 FD 重哈希、确定性 tree seal，以及用于下一层接管复验的 root device/inode 交接。
 
 ## 真实状态
 
@@ -30,7 +31,7 @@
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：11 个测试套件、106 项测试全部通过；除安全计划覆盖外，新增 staging 成功写入、身份/字节/清单复验、取消与失败清理、symlink/硬链接异常、最终注入和同形文件替换覆盖。
+- `swift test`：12 个测试套件、110 项测试全部通过；除原有覆盖外，新增 plan/tree 已知摘要向量、输入与 chunk 划分稳定性、全部 seal 字段绑定，以及同 inode/同大小原地内容替换的最终重哈希拒绝。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 

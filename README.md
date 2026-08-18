@@ -2,7 +2,7 @@
 
 MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运行平台。首期目标是让《原神》国服在 Apple Silicon、macOS 26/27 上具备可持续更新、诊断、回滚和性能对比能力。
 
-当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 下载与续传、内容寻址缓存，以及后端无关的安全归档计划器和 staging writer；尚未接入真实运行时下载源、固定版本 libarchive 后端、最终 runtime 发布/安装或游戏启动。
+当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 下载与续传、内容寻址缓存，以及后端无关的安全归档计划器和带确定性 tree seal 的 staging writer；尚未接入真实运行时下载源、固定版本 libarchive 后端、最终 runtime 发布/安装或游戏启动。
 
 ## 当前能力
 
@@ -24,7 +24,9 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - 下载前按同卷或跨卷分别检查 partial 增量、完整 CAS staging 和安全余量，容量不足时不会启动网络请求。
 - 过期 partial 只能通过显式 GC 清理；GC 必须先取得对应持久 lease，busy 或异常文件失败关闭，lease 文件不会被删除。
 - 解压前先拒绝路径逃逸、链接/设备条目、特殊权限、Unicode/大小写碰撞、文件祖先冲突和超过单项/总量/膨胀比限制的归档计划。
-- 按安全计划把受控 source 写入全新私有 staging tree，重新绑定条目身份，限制实际写入字节，并在完成前复验类型、权限、大小、inode 和完整目录清单。
+- 安全计划生成与 JSON encoder 和输入顺序无关的 canonical SHA-256，绑定策略版本、归档大小和全部规范条目字段。
+- 按安全计划把受控 source 写入全新私有 staging tree；逐文件计算写入时 SHA-256，并在最终目录 FD 扫描中重新打开、重哈希和复验类型、权限、大小、device/inode 及完整目录清单。
+- 返回确定性的 tree seal，以及 artifact/plan 摘要、seal 版本和最终 root device/inode；后续 runtime publisher 必须匹配 root 身份并从该 FD 重算 seal 后才能接管，publisher 当前尚未实现。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
 
 ## 运行

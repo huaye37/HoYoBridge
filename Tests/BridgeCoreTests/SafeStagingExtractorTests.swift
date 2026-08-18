@@ -36,7 +36,9 @@ struct SafeStagingExtractorTests {
         source: source
       )
 
-      #expect(result == .init(rootURL: root, regularFileCount: 2, totalBytes: 10))
+      #expect(result.rootURL == root)
+      #expect(result.regularFileCount == 2)
+      #expect(result.totalBytes == 10)
       #expect(
         try Data(contentsOf: root.appendingPathComponent("runtime/bin/tool")) == Data("tool".utf8))
       #expect(

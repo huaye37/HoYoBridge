@@ -38,6 +38,17 @@ parent。macOS 的 `/var` 是指向 `/private/var` 的别名，因此使用系�
 产物的 SHA-256 绑定，错误不回显原始路径。计划类型只支持编码输出，不支持直接解码构造；
 任何持久化计划都必须重新运行 planner，不能把 JSON 反序列化结果当成已验证能力。
 
+`SafeArchivePlan.canonicalSHA256` 使用独立 domain、digest schema 版本、定长大端整数和长度
+framing，按规范 UTF-8 路径顺序覆盖策略版本、归档/展开大小、条目数量，以及每项的类型、
+规范路径、原始路径摘要、声明大小、源权限和规范权限。它不对 JSON 编码结果求哈希，因此
+JSON encoder、key 顺序或原始条目枚举顺序变化不会改变同一计划的摘要；任一受绑定字段变化
+都会产生不同摘要。
+
+计划摘要只描述允许写出的结构，不包含文件内容。文件内容由 staging writer 在写入时逐文件
+计算 SHA-256，并在最终 FD 扫描中重新读取核对；最终 tree seal 再把规范路径、类型、权限、
+大小和普通文件内容摘要确定性聚合。tree seal 与交接对象仍不等于 runtime 已发布；未来
+publisher 必须在重新打开并匹配 root 身份后再次扫描、重算并比较 seal。
+
 ## 尚未完成
 
 - ZIP/tar/7z 等真实 parser 与固定版本解压后端。
