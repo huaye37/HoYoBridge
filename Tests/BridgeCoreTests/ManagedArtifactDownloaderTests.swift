@@ -52,6 +52,191 @@ struct ManagedArtifactDownloaderTests {
   }
 
   @Test
+  func interruptedTransferCheckpointsThenResumesWithStrict206() async throws {
+    try await withTemporaryDirectory { directory in
+      let data = Data(repeating: 0x41, count: 32_769)
+      let sourceURL = "https://downloads.example.invalid/runtime.bin?token=do-not-store"
+      let runtime = runtime(for: data, sourceURL: sourceURL)
+      let downloader = resumableDownloader(in: directory, data: data) {
+        request, prefixCount in
+        #expect(request.value(forHTTPHeaderField: "Range") == "bytes=\(prefixCount)-")
+        #expect(request.value(forHTTPHeaderField: "If-Range") == "\"v1\"")
+        let remaining = Data(data.dropFirst(prefixCount))
+        return self.response(
+          for: request,
+          status: 206,
+          data: remaining,
+          headers: [
+            "Content-Range": "bytes \(prefixCount)-\(data.count - 1)/\(data.count)",
+            "ETag": "\"v1\"",
+          ]
+        )
+      }
+
+      await expectInitialInterruption(
+        downloader: downloader,
+        runtime: runtime,
+        directory: directory
+      )
+      let entries = try partialEntries(in: directory).sorted()
+      #expect(entries == ["\(digest(data)).part", "\(digest(data)).resume.json"])
+      let metadata = try String(
+        contentsOf: directory.appendingPathComponent(
+          "downloads/.partial/\(digest(data)).resume.json"
+        ),
+        encoding: .utf8
+      )
+      #expect(!metadata.contains(sourceURL))
+      #expect(!metadata.contains("do-not-store"))
+
+      let result = try await downloader.download(
+        runtime: runtime,
+        into: .init(rootURL: directory.appendingPathComponent("cache"))
+      )
+      #expect(try Data(contentsOf: result.url) == data)
+      #expect((try? partialEntries(in: directory)) == [])
+    }
+  }
+
+  @Test
+  func resumeReceiving200TruncatesBeforeWritingFreshBody() async throws {
+    try await withTemporaryDirectory { directory in
+      let data = Data(repeating: 0x42, count: 32_769)
+      let runtime = runtime(for: data)
+      let downloader = resumableDownloader(in: directory, data: data) { request, _ in
+        #expect(request.value(forHTTPHeaderField: "Range") != nil)
+        return self.response(
+          for: request,
+          status: 200,
+          data: data,
+          headers: ["ETag": "\"v2\""]
+        )
+      }
+
+      await expectInitialInterruption(
+        downloader: downloader,
+        runtime: runtime,
+        directory: directory
+      )
+      let result = try await downloader.download(
+        runtime: runtime,
+        into: .init(rootURL: directory.appendingPathComponent("cache"))
+      )
+
+      #expect(try Data(contentsOf: result.url) == data)
+      #expect((try? partialEntries(in: directory)) == [])
+    }
+  }
+
+  @Test
+  func rejectsBadContentRangeAndDeletesResumeState() async throws {
+    try await withTemporaryDirectory { directory in
+      let data = Data(repeating: 0x43, count: 32_769)
+      let runtime = runtime(for: data)
+      let downloader = resumableDownloader(in: directory, data: data) {
+        request, prefixCount in
+        let remaining = Data(data.dropFirst(prefixCount))
+        return self.response(
+          for: request,
+          status: 206,
+          data: remaining,
+          headers: [
+            "Content-Range": "bytes \(prefixCount + 1)-\(data.count - 1)/\(data.count)",
+            "ETag": "\"v1\"",
+          ]
+        )
+      }
+      await expectInitialInterruption(
+        downloader: downloader,
+        runtime: runtime,
+        directory: directory
+      )
+
+      var rejectedBadRange = false
+      do {
+        _ = try await downloader.download(
+          runtime: runtime,
+          into: .init(rootURL: directory.appendingPathComponent("cache"))
+        )
+      } catch let error as ManagedArtifactDownloadError {
+        if case .invalidContentRange = error { rejectedBadRange = true }
+      }
+      #expect(rejectedBadRange)
+      #expect((try? partialEntries(in: directory)) == [])
+    }
+  }
+
+  @Test
+  func rejectsChangedResumeValidatorAndDeletesResumeState() async throws {
+    try await withTemporaryDirectory { directory in
+      let data = Data(repeating: 0x44, count: 32_769)
+      let runtime = runtime(for: data)
+      let downloader = resumableDownloader(in: directory, data: data) {
+        request, prefixCount in
+        let remaining = Data(data.dropFirst(prefixCount))
+        return self.response(
+          for: request,
+          status: 206,
+          data: remaining,
+          headers: [
+            "Content-Range": "bytes \(prefixCount)-\(data.count - 1)/\(data.count)",
+            "ETag": "\"v2\"",
+          ]
+        )
+      }
+      await expectInitialInterruption(
+        downloader: downloader,
+        runtime: runtime,
+        directory: directory
+      )
+
+      await #expect(throws: ManagedArtifactDownloadError.resumeValidatorChanged) {
+        try await downloader.download(
+          runtime: runtime,
+          into: .init(rootURL: directory.appendingPathComponent("cache"))
+        )
+      }
+      #expect((try? partialEntries(in: directory)) == [])
+    }
+  }
+
+  @Test
+  func concurrentSameArtifactFailsFastOnKernelLease() async throws {
+    try await withTemporaryDirectory { directory in
+      BlockingURLProtocol.reset()
+      let data = Data("one artifact one active transfer".utf8)
+      let runtime = runtime(for: data)
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [BlockingURLProtocol.self]
+      let downloader = ManagedArtifactDownloader(
+        downloadRootURL: directory.appendingPathComponent("downloads", isDirectory: true),
+        allowedHosts: ["downloads.example.invalid"],
+        configuration: configuration
+      )
+      let first = Task {
+        try await downloader.download(
+          runtime: runtime,
+          into: .init(rootURL: directory.appendingPathComponent("cache-a"))
+        )
+      }
+      for _ in 0..<1_000 where !BlockingURLProtocol.hasStarted {
+        try await Task.sleep(for: .milliseconds(1))
+      }
+      #expect(BlockingURLProtocol.hasStarted)
+
+      await #expect(throws: ManagedArtifactDownloadError.artifactBusy(digest(data))) {
+        try await downloader.download(
+          runtime: runtime,
+          into: .init(rootURL: directory.appendingPathComponent("cache-b"))
+        )
+      }
+      first.cancel()
+      await #expect(throws: CancellationError.self) { try await first.value }
+      #expect(try partialEntries(in: directory).isEmpty)
+    }
+  }
+
+  @Test
   func rejectsUnexpectedStatusAndCleansPartial() async throws {
     try await withTemporaryDirectory { directory in
       let data = Data("not found".utf8)
@@ -272,7 +457,11 @@ struct ManagedArtifactDownloaderTests {
       maximumRedirects: 3
     )
 
-    let allowedDelegate = RedirectDelegate(policy: policy)
+    let allowedDelegate = RedirectDelegate(
+      policy: policy,
+      rangeHeader: "bytes=4-",
+      ifRangeHeader: "\"v1\""
+    )
     let allowedBox = LockedRequestBox()
     var allowed = URLRequest(url: URL(string: "https://cdn.example.invalid/runtime.bin")!)
     allowed.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
@@ -283,6 +472,8 @@ struct ManagedArtifactDownloaderTests {
       newRequest: allowed
     ) { allowedBox.set($0) }
     #expect(allowedBox.value?.value(forHTTPHeaderField: "Accept-Encoding") == "identity")
+    #expect(allowedBox.value?.value(forHTTPHeaderField: "Range") == "bytes=4-")
+    #expect(allowedBox.value?.value(forHTTPHeaderField: "If-Range") == "\"v1\"")
     #expect(allowedDelegate.rejection == nil)
 
     let rejectedDelegate = RedirectDelegate(policy: policy)
@@ -329,6 +520,42 @@ struct ManagedArtifactDownloaderTests {
     #expect(throws: ManagedArtifactDownloadError.sizeExceeded(expected: 1)) {
       try full.consume()
     }
+  }
+
+  @Test
+  func rangeParserRejectsOverflowAndMultipleRanges() {
+    #expect(
+      ManagedArtifactDownloader.parseContentRange(
+        "bytes 0-1/18446744073709551616"
+      ) == nil
+    )
+    #expect(
+      ManagedArtifactDownloader.parseContentRange("bytes 0-1/4, 2-3/4") == nil
+    )
+  }
+
+  @Test
+  func weakETagAndWeakLastModifiedCannotCheckpoint() {
+    #expect(!ManagedArtifactDownloader.isStrongETag("W/\"v1\""))
+    #expect(ManagedArtifactDownloader.isStrongETag("\"v1\""))
+
+    let url = URL(string: "https://downloads.example.invalid/runtime.bin")!
+    let weakDate = HTTPURLResponse(
+      url: url,
+      statusCode: 200,
+      httpVersion: "HTTP/1.1",
+      headerFields: ["Date": "Wed, 19 Aug 2026 04:00:59 GMT"]
+    )!
+    let strongDate = HTTPURLResponse(
+      url: url,
+      statusCode: 200,
+      httpVersion: "HTTP/1.1",
+      headerFields: ["Date": "Wed, 19 Aug 2026 04:01:00 GMT"]
+    )!
+    let lastModified = "Wed, 19 Aug 2026 04:00:00 GMT"
+
+    #expect(!ManagedArtifactDownloader.isStrongLastModified(lastModified, in: weakDate))
+    #expect(ManagedArtifactDownloader.isStrongLastModified(lastModified, in: strongDate))
   }
 
   @Test
@@ -405,14 +632,74 @@ struct ManagedArtifactDownloaderTests {
     )
   }
 
-  private func runtime(for data: Data) -> RuntimeDefinition {
+  private func resumableDownloader(
+    in directory: URL,
+    data: Data,
+    resumeHandler:
+      @escaping @Sendable (URLRequest, Int) throws -> (
+        HTTPURLResponse, Data
+      )
+  ) -> ManagedArtifactDownloader {
+    let downloader = downloader(in: directory) { request in
+      if request.value(forHTTPHeaderField: "Range") == nil {
+        return self.response(
+          for: request,
+          status: 200,
+          data: data,
+          headers: [
+            "Content-Length": String(data.count),
+            "ETag": "\"v1\"",
+          ]
+        )
+      }
+      let range = request.value(forHTTPHeaderField: "Range")!
+      let prefixCount = Int(range.dropFirst("bytes=".count).dropLast())!
+      MockURLProtocol.chunkSize = nil
+      return try resumeHandler(request, prefixCount)
+    }
+    MockURLProtocol.chunkSize = 1
+    return downloader
+  }
+
+  private func expectInitialInterruption(
+    downloader: ManagedArtifactDownloader,
+    runtime: RuntimeDefinition,
+    directory: URL
+  ) async {
+    let task = Task {
+      try await downloader.download(
+        runtime: runtime,
+        into: .init(rootURL: directory.appendingPathComponent("cache-first"))
+      )
+    }
+    let partialURL = directory.appendingPathComponent(
+      "downloads/.partial/\(runtime.sha256!).part"
+    )
+    var partialSize: UInt64 = 0
+    for _ in 0..<2_000 where partialSize == 0 {
+      if let attributes = try? FileManager.default.attributesOfItem(atPath: partialURL.path),
+        let size = attributes[.size] as? NSNumber
+      {
+        partialSize = size.uint64Value
+      }
+      if partialSize == 0 { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+    #expect(partialSize > 0 && partialSize < runtime.byteSize!)
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+  }
+
+  private func runtime(
+    for data: Data,
+    sourceURL: String = "https://downloads.example.invalid/runtime.bin"
+  ) -> RuntimeDefinition {
     RuntimeDefinition(
       id: "download-runtime",
       backend: .dxmt,
       version: "1.0.0",
       verification: .candidate,
       acquisition: .managedDownload,
-      sourceURL: "https://downloads.example.invalid/runtime.bin",
+      sourceURL: sourceURL,
       byteSize: UInt64(data.count),
       sha256: digest(data),
       license: "MIT",

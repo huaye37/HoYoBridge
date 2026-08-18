@@ -2,15 +2,16 @@
 
 ## 当前切片
 
-`ManagedArtifactDownloader` 只实现新的托管产物全量下载。它不负责游戏资源协议、断点续传、
-限速、解压或安装；这些能力在各自边界验证后再接入。
+`ManagedArtifactDownloader` 实现托管运行时产物的全量下载和显式 HTTP Range 续传。它不使用
+`URLSession` 的 opaque `resumeData`，也不负责游戏资源协议、限速、解压或安装。
 
 流程为：
 
 ```text
 签名 RuntimeDefinition
-  -> HTTPS fresh GET
-  -> 唯一 0600 partial
+  -> artifact SHA-256 对应的非阻塞 flock lease
+  -> fresh GET，或 Range + If-Range
+  -> 0600 partial + 脱敏 resume metadata
   -> 实际大小与 SHA-256
   -> ContentAddressedArtifactStore 原子发布
 ```
@@ -24,22 +25,35 @@
 - 重定向数量有限；被拒绝的 URL 错误只记录 scheme/host/port，不记录可能含令牌的路径或查询。
 - 使用 ephemeral `URLSession`，关闭 cookie、URL cache 和 credential storage。请求声明
   `Accept-Encoding: identity`，响应若仍带其他 `Content-Encoding` 则拒绝。
+- 续传请求使用 `Range: bytes=<partial-size>-` 和强 ETag，或相对响应 `Date` 至少早 60 秒的
+  严格 HTTP-date `Last-Modified` 作为 `If-Range`；重定向后会重新附加这三个请求头。
+- 续传只接受精确覆盖剩余字节的 206：final URL 摘要、validator、`Content-Range`、
+  `Content-Length` 和总大小必须全部一致。服务器返回 200 时，在写入响应 body 前先将 partial
+  截断并 seek 到 0，再按 fresh 完整响应处理，绝不会把 200 body 追加到旧前缀。
 - 单次请求无进展超时为 60 秒，整个全量传输最多 24 小时；本层不会无限等待网络恢复。
 - 不实现 TLS challenge 放行逻辑，证书与主机名继续使用系统默认信任验证。
 
 ## 文件与提交边界
 
-- 下载根与 `.partial` 必须由当前用户拥有且严格为 `0700`；partial 使用随机本地名称、
-  `O_EXCL | O_NOFOLLOW` 和 `0600`，远端文件名不进入路径。
-- 响应必须是 HTTP 200 且 `Content-Length` 精确等于签名目录中的预期大小。
+- 下载根、`.partial` 和 `.leases` 必须由当前用户拥有且严格为 `0700`。partial、metadata 和
+  lease 都只由预期 artifact SHA-256 定位，远端文件名不进入路径。
+- 同一 artifact 的 `.leases/<sha>.lock` 使用内核 `flock(LOCK_EX | LOCK_NB)`；lease 文件保持
+  存在，避免 unlock/unlink 造成新旧 inode 并发锁竞态。
+- 已有 partial 和 metadata 均用 `O_NOFOLLOW` 打开，并通过 `fstat` 验证普通文件、当前用户、
+  `0600` 和单链接。metadata 有大小上限，只保存 source/final URL 的 SHA-256 摘要、预期
+  size/hash、durable byteCount 及 strong ETag 或 Last-Modified，不保存完整 URL、路径或 token。
+- checkpoint 先 `fsync` partial，再以相同目录的 0600 临时文件写入 metadata、`fsync`、原子
+  rename 并同步父目录；load 要求 metadata byteCount 与 partial 实际长度完全一致。
 - 读取过程中始终执行硬字节上限，结束时再次要求精确大小，并由 `ArtifactVerifier` 做完整
   SHA-256 校验。
-- 失败或取消删除本次唯一 partial；成功后仍需由 `ContentAddressedArtifactStore` 再次复制、
-  校验并以 `RENAME_EXCL` 原子发布。本层不会把下载文件直接当成已安装运行时。
+- 取消或明确列出的瞬时 `URLError`，只有在已取得有效 validator 且 partial 是非空未完成前缀时
+  才 checkpoint 保留。TLS、重定向、响应头、range、validator、哈希、写盘及 HTTP 状态失败
+  会删除 partial 和 metadata；416 同样失败关闭。
+- 完整 size 与 SHA-256 验证通过后，仍由 `ContentAddressedArtifactStore` 再次复制、校验并以
+  `RENAME_EXCL` 原子发布，随后清除 resume state。本层不会把下载文件直接当成已安装运行时。
 
 ## 后续切片
 
-断点续传将使用显式 Range，而不是不可审计的 opaque `resumeData`。需要持久化并原子绑定
-source/final URL、预期大小、SHA-256、strong ETag 或 Last-Modified；只接受严格匹配的 206
-和 Content-Range。还需加入磁盘双 staging 容量预检、速率限制、active lease、partial GC
-和真实 HTTPS 集成测试。
+后续仍需加入磁盘双 staging 容量预检、速率限制、过期 partial GC 和真实 HTTPS 集成测试。
+GC 必须先取得对应持久 lease，不能直接 unlink 单个 lease 文件并重新引入新旧 inode 锁竞态。
+当前验证全部使用离线 `URLProtocol`，不代表真实 CDN 已通过。

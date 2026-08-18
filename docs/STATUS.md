@@ -10,7 +10,7 @@
 4. 标准/实验模式选择器，以及绑定目录 revision、原始 payload SHA-256、配置 revision 和声明摘要的实验确认。
 5. 托管产物的流式字节数/SHA-256 验证、私有 staging、内容寻址缓存和并发独占原子提交。
 6. YAAGL `0.3.18`/`ca78abc` 的更新、运行时、启动补丁和供应链边界审查。
-7. 托管运行时产物的严格 HTTPS fresh GET：显式 host allowlist、有限重定向、identity 编码、精确大小、硬字节上限、SHA-256、取消清理和内容寻址提交。
+7. 托管运行时产物的严格 HTTPS fresh GET 与显式 Range/If-Range 续传：确定性 SHA 路径、非阻塞内核 lease、脱敏原子 metadata、强 validator、严格 206/Content-Range、200 写前归零、失败分类清理、精确大小、SHA-256 和内容寻址提交。
 8. 国服只读 `ManifestAdapter` 领域与证据契约；在取得当前脱敏样本前，live transport 必须失败关闭。
 
 ## 真实状态
@@ -26,7 +26,7 @@
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：7 个测试套件、55 项测试全部通过，其中网络传输使用离线 `URLProtocol`，不代表真实 CDN 集成通过。
+- `swift test`：7 个测试套件、62 项测试全部通过，其中下载器新增中断后 206、200 写前归零、坏/溢出 Content-Range、validator 强度与漂移和同产物 lease 冲突的离线覆盖；不代表真实 CDN 集成通过。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -34,7 +34,7 @@
 
 ## 下一阶段
 
-1. 为网络字节源加入显式 Range + If-Range 续传、validator 元数据、磁盘双 staging 容量预检、限速、active lease、partial GC 和真实 HTTPS 集成测试。
+1. 为网络字节源加入磁盘双 staging 容量预检、限速、取得持久 lease 后执行的过期 partial GC，以及真实 HTTPS 集成测试。
 2. 实现防路径穿越、符号链接、硬链接、设备文件和解压炸弹的安全解压层。
 3. 建立版本化 runtime 安装目录和原子 current 指针，并验证失败回滚。
 4. 先用脱敏 fixture 实现国服 ManifestAdapter 的离线领域模型、decoder 和漂移测试；获得当前样本并审核 endpoint profile 后，才允许只读 live 查询。
