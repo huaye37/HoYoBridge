@@ -28,6 +28,8 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - 按安全计划把受控 source 写入全新私有 staging tree；逐文件计算写入时 SHA-256，并在最终目录 FD 扫描中重新打开、重哈希和复验类型、权限、大小、device/inode 及完整目录清单。
 - 返回确定性的 tree seal，以及 artifact/plan 摘要、seal 版本和最终 root device/inode；`SafeStagingExtractor.reverify` 可重新检查 candidate 自洽性、root 身份、精确清单和逐文件内容。
 - `reverify` 只是调用期间的瞬时快照，不是持久启动授权。后续 runtime publisher 必须持独占锁完成复验与 rename，在 rename 前再次核对 root 身份，并按事务边界在提交后复验；publisher 当前尚未实现。
+- `RuntimeInstallIdentityBuilder` 可生成 domain-separated 的 `MGBINSTALL` v1 安装身份，绑定 runtime definition、artifact、plan、tree、条目/文件数量和展开字节；它目前只是 `Encodable` 纯模型，不会落盘、发布或切换 current。
+- 安装身份要求 `runtime.byteSize == plan.archiveByteSize`，确保解压膨胀比使用的压缩包大小分母就是目录中绑定并验证的产物大小，拒绝通过放大计划分母绕过限制。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
 
 ## 运行

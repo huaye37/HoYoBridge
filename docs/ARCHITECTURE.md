@@ -34,7 +34,7 @@
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
-9. Runtime 层：后续负责 Wine、DXMT、D3DMetal 的安装、版本切换与完整性管理。
+9. Runtime 层：当前只有 `MGBINSTALL` v1 安装身份纯模型；后续负责安装 record 落盘、sealed tree 原子发布、Wine/DXMT/D3DMetal 版本切换与完整性管理。
 10. Launcher 层：后续负责标准/实验模式、启动事务和异常恢复。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
@@ -94,6 +94,23 @@
    路径复验；当前仍不执行 runtime rename、current 切换或启动。
 
 详见 [STAGING_EXTRACTION.md](STAGING_EXTRACTION.md)。
+
+## Runtime 安装身份
+
+`RuntimeInstallIdentityBuilder` 把已验证的 managed-download runtime 定义、安全计划和 sealed
+staging candidate 收敛为 `RuntimeInstallRecord`。`installID` 使用 `MGBINSTALL` domain 与 schema
+version 1，依次绑定 runtime ID、runtime definition SHA-256、规范 artifact SHA-256、plan policy
+version 与 SHA-256、tree seal version 与 SHA-256、entry count、regular-file count 和展开总字节。
+record 同时保留规范 seal entries，便于后续审计与复验。
+
+builder 还要求 runtime 的 artifact SHA-256 与 candidate 一致，candidate 的 plan/tree 与输入计划
+自洽，并强制 `runtime.byteSize == plan.archiveByteSize`。后者把 `SafeArchivePlanner` 膨胀比计算的
+分母固定到目录中声明的真实产物大小，拒绝使用虚增 archive size 生成更宽松计划后再绑定较小
+产物。
+
+`RuntimeInstallRecord` 只支持 `Encodable`，不能把磁盘 JSON 直接 decode 成可信安装能力；记录
+必须从受信 runtime、plan 和 candidate 重新构建。当前没有安装目录布局、record 原子落盘、
+runtime publisher、current 状态或启动授权。
 
 ## 性能验证
 

@@ -65,6 +65,27 @@
 source parent 核对 root device/inode。若提交后还会释放锁、跨调用链写 install/current record，
 或最终目标经历任何可能改变 tree 的步骤，则应从目标 parent 重新打开并复验后再继续。
 
+## Runtime install identity（纯模型）
+
+`RuntimeInstallIdentityBuilder.build(runtime:plan:candidate:)` 只构建安装身份，不访问或修改文件
+系统。它只接受 managed-download runtime，并重新核对 runtime definition、artifact、plan、tree
+和 candidate entries：
+
+- `MGBINSTALL` v1 `installID` 绑定 runtime ID、`runtime.definitionDigest`、小写 artifact SHA-256、
+  plan policy version/canonical SHA-256、tree seal version/SHA-256、entry count、regular-file count
+  和展开总字节。seal entries 也进入 `RuntimeInstallRecord`；其内容由 tree SHA-256 间接绑定。
+- runtime artifact SHA-256 必须等于 candidate artifact SHA-256；candidate 的 plan 摘要、policy、
+  total bytes、tree seal、规范 entry 顺序/祖先/类型/权限/大小必须与输入 plan 精确一致。
+- `runtime.byteSize` 必须严格等于 `plan.archiveByteSize`。planner 的膨胀比上限以
+  `archiveByteSize` 为分母，这项检查防止调用方用虚增分母通过 planner，再把结果绑定到更小的
+  已验证 artifact。
+- root URL/device/inode 是发布事务的瞬时文件系统 handoff，不进入稳定 install identity；builder
+  也不会代替紧邻发布前、持锁执行的 `SafeStagingExtractor.reverify`。
+
+`RuntimeInstallRecord` 和 entry record 都是 `Encodable` 而非 `Decodable`。编码结果只用于未来
+审计/落盘格式，不能从 JSON 直接恢复可信能力；必须重新运行 builder。当前尚无 record 写盘、
+版本目录原子 rename、current record、回滚或启动流程。
+
 ## 失败与取消
 
 取消、source 错误、短/长内容、身份不符、路径冲突或写盘错误都会进入同一清理路径。清理只从

@@ -17,6 +17,7 @@
 11. 后端无关的 `SafeStagingExtractor`：对 source 与计划重新绑定身份，在全新私有 tree 中按目录 FD 写入，限制实际字节，复验最终清单与文件 inode，并在失败或取消时进行受限清理。
 12. 归档计划与 staging tree 的稳定密封：plan canonical SHA-256、逐文件写入时 SHA-256、最终 FD 重哈希、确定性 tree seal，以及用于下一层接管复验的 root device/inode 交接。
 13. `SafeStagingExtractor.reverify` 只读复验：candidate seal 元数据自洽、root device/inode、精确 inventory、逐文件最终 FD 重哈希，以及 root/path 身份前后复核。
+14. `RuntimeInstallIdentityBuilder` 纯模型：以 `MGBINSTALL` v1 绑定 runtime definition、artifact、plan、tree、entry/file count 和展开字节，并拒绝 runtime artifact 大小与 planner 膨胀比分母不一致。
 
 ## 真实状态
 
@@ -26,6 +27,7 @@
 - 网络下载核心只通过离线 `URLProtocol` 测试，尚未配置或访问任何真实运行时/游戏下载源。
 - 归档层可以把测试用受控 source 写入安全 staging tree，但尚无真实 ZIP/tar/7z parser 或固定版本 libarchive backend，因此还不能处理真实归档端到端链路。
 - sealed tree 可以被重新复验，但结果只是瞬时 snapshot；尚无持独占锁完成复验、rename 和提交后检查的 runtime publisher，也不构成持久启动授权。
+- 安装 identity/record 可以在内存中构建和编码，但尚未定义或写入版本目录，未执行原子发布，也没有 current record；编码 JSON 不能直接解码为可信安装状态。
 - 尚未下载游戏或运行时、尚未对真实归档执行解压、尚未把 staging 发布为版本化 runtime、尚未创建 Wine prefix，也未启动或登录游戏。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
@@ -33,7 +35,7 @@
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：13 个测试套件、115 项测试全部通过；除原有覆盖外，新增未变 sealed tree 复验，以及对同大小内容变更、root 替换、多余/缺失 entry 和 symlink 替换的失败关闭覆盖。
+- `swift test`：14 个测试套件、119 项测试全部通过；除原有覆盖外，新增 `MGBINSTALL` 已知向量、全部身份字段变化、runtime/artifact/plan/tree 错配拒绝，以及只编码不提供可信 decode 的覆盖。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
