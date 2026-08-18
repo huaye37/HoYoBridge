@@ -2,7 +2,7 @@
 
 MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运行平台。首期目标是让《原神》国服在 Apple Silicon、macOS 26/27 上具备可持续更新、诊断、回滚和性能对比能力。
 
-当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 下载与续传、内容寻址缓存，以及后端无关的安全归档计划器和带确定性 tree seal 的 staging writer；尚未接入真实运行时下载源、固定版本 libarchive 后端、最终 runtime 发布/安装或游戏启动。
+当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 下载与续传、内容寻址缓存、安全归档/staging seal，以及 fresh-only 版本化 runtime store；尚未接入真实运行时下载源、固定版本 libarchive 后端、current/回滚或游戏启动。
 
 ## 当前能力
 
@@ -27,9 +27,10 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - 安全计划生成与 JSON encoder 和输入顺序无关的 canonical SHA-256，绑定策略版本、归档大小和全部规范条目字段。
 - 按安全计划把受控 source 写入全新私有 staging tree；逐文件计算写入时 SHA-256，并在最终目录 FD 扫描中重新打开、重哈希和复验类型、权限、大小、device/inode 及完整目录清单。
 - 返回确定性的 tree seal，以及 artifact/plan 摘要、seal 版本和最终 root device/inode；`SafeStagingExtractor.reverify` 可重新检查 candidate 自洽性、root 身份、精确清单和逐文件内容。
-- `reverify` 只是调用期间的瞬时快照，不是持久启动授权。后续 runtime publisher 必须持独占锁完成复验与 rename，在 rename 前再次核对 root 身份，并按事务边界在提交后复验；publisher 当前尚未实现。
-- `RuntimeInstallIdentityBuilder` 可生成 domain-separated 的 `MGBINSTALL` v1 安装身份，绑定 runtime definition、artifact、plan、tree、条目/文件数量和展开字节；它目前只是 `Encodable` 纯模型，不会落盘、发布或切换 current。
+- `reverify` 只是调用期间的瞬时快照，不是持久启动授权。`VersionedRuntimeStore` 在持久非阻塞发布锁下把 store-owned extraction、二次复验、receipt 校验和独占 rename 保持在同一调用链。
+- `RuntimeInstallIdentityBuilder` 生成 domain-separated 的 `MGBINSTALL` v1 安装身份，绑定 runtime definition、artifact、plan、tree、条目/文件数量和展开字节；fresh install 会把其 sorted-key receipt 与 payload 一起发布。
 - 安装身份要求 `runtime.byteSize == plan.archiveByteSize`，确保解压膨胀比使用的压缩包大小分母就是目录中绑定并验证的产物大小，拒绝通过放大计划分母绕过限制。
+- fresh-only store 使用同卷 `RENAME_EXCL` 发布到 `versions/<prefix>/<installID>`；已存在目标当前一律失败，不信任、不复用也不覆盖。rename 前取消会清理唯一 staging，rename 后取消不会删除已可见版本。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
 
 ## 运行
@@ -42,6 +43,6 @@ swift run bridge-probe --json
 swift run bridge-catalog validate Catalogs/development-catalog.json
 ```
 
-项目需求边界见 [docs/PRODUCT_BOUNDARIES.md](docs/PRODUCT_BOUNDARIES.md)，架构方向见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，当前进度见 [docs/STATUS.md](docs/STATUS.md)。网络下载边界见 [docs/NETWORK_DOWNLOADS.md](docs/NETWORK_DOWNLOADS.md)，安全解压策略见 [docs/SAFE_EXTRACTION.md](docs/SAFE_EXTRACTION.md)，staging 写入事务见 [docs/STAGING_EXTRACTION.md](docs/STAGING_EXTRACTION.md)，归档后端决策见 [docs/ARCHIVE_BACKEND.md](docs/ARCHIVE_BACKEND.md)，国服只读资源协议契约见 [docs/MANIFEST_ADAPTER.md](docs/MANIFEST_ADAPTER.md)。
+项目需求边界见 [docs/PRODUCT_BOUNDARIES.md](docs/PRODUCT_BOUNDARIES.md)，架构方向见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，当前进度见 [docs/STATUS.md](docs/STATUS.md)。网络下载边界见 [docs/NETWORK_DOWNLOADS.md](docs/NETWORK_DOWNLOADS.md)，安全解压策略见 [docs/SAFE_EXTRACTION.md](docs/SAFE_EXTRACTION.md)，staging 写入事务见 [docs/STAGING_EXTRACTION.md](docs/STAGING_EXTRACTION.md)，fresh-only runtime store 见 [docs/RUNTIME_STORE.md](docs/RUNTIME_STORE.md)，归档后端决策见 [docs/ARCHIVE_BACKEND.md](docs/ARCHIVE_BACKEND.md)，国服只读资源协议契约见 [docs/MANIFEST_ADAPTER.md](docs/MANIFEST_ADAPTER.md)。
 
 `Catalogs/development-catalog.json` 是未签名开发样例，故意不包含任何游戏版本配置。它通过结构校验不代表受信任，也不会让启动器宣称当前版本可运行。

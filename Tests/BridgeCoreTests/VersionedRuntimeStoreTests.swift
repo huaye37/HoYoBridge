@@ -1,0 +1,378 @@
+import CryptoKit
+import Darwin
+import Foundation
+import Testing
+
+@testable import BridgeCore
+
+@Suite(.serialized)
+struct VersionedRuntimeStoreTests {
+  private let artifactSHA256 = String(repeating: "a", count: 64)
+
+  @Test
+  func freshInstallPublishesVersionReceiptAndPayload() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let result = try VersionedRuntimeStore(rootURL: root).install(
+        runtime: fixture.runtime,
+        plan: fixture.plan,
+        source: fixture.source()
+      )
+
+      #expect(result.versionURL.lastPathComponent == result.record.installID)
+      #expect(
+        result.versionURL.deletingLastPathComponent().lastPathComponent
+          == String(result.record.installID.prefix(2)))
+      #expect(
+        try Data(contentsOf: result.versionURL.appendingPathComponent("payload/bin/tool"))
+          == Data("tool".utf8))
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.sortedKeys]
+      #expect(
+        try Data(contentsOf: result.versionURL.appendingPathComponent("install.json"))
+          == encoder.encode(result.record))
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+      #expect(try permissions(root.appendingPathComponent(".publish.lock")) == 0o600)
+      #expect(
+        !FileManager.default.fileExists(atPath: root.appendingPathComponent("current.json").path))
+
+      let rootDevice = try device(root)
+      #expect(try device(root.appendingPathComponent(".staging")) == rootDevice)
+      #expect(try device(result.versionURL) == rootDevice)
+    }
+  }
+
+  @Test
+  func persistentBusyLockFailsBeforeCreatingTransaction() throws {
+    try withPrivateRoot { root in
+      let lockURL = root.appendingPathComponent(".publish.lock")
+      let lockDescriptor = open(
+        lockURL.path,
+        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+        S_IRUSR | S_IWUSR
+      )
+      guard lockDescriptor >= 0 else { throw currentStoreTestPOSIXError() }
+      defer {
+        _ = flock(lockDescriptor, LOCK_UN)
+        _ = close(lockDescriptor)
+      }
+      guard fchmod(lockDescriptor, S_IRUSR | S_IWUSR) == 0,
+        flock(lockDescriptor, LOCK_EX | LOCK_NB) == 0
+      else {
+        throw currentStoreTestPOSIXError()
+      }
+      let fixture = try makeFixture()
+
+      #expect(throws: VersionedRuntimeStoreError.publisherBusy) {
+        try VersionedRuntimeStore(rootURL: root).install(
+          runtime: fixture.runtime,
+          plan: fixture.plan,
+          source: fixture.source()
+        )
+      }
+      #expect(FileManager.default.fileExists(atPath: lockURL.path))
+      #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(".staging").path))
+    }
+  }
+
+  @Test
+  func rejectsUnsafeAndSymlinkRuntimeRoots() throws {
+    let fixture = try makeFixture()
+    try withPrivateRoot { root in
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+      #expect(throws: VersionedRuntimeStoreError.unsafeRuntimeRoot) {
+        try VersionedRuntimeStore(rootURL: root).install(
+          runtime: fixture.runtime,
+          plan: fixture.plan,
+          source: fixture.source()
+        )
+      }
+    }
+    try withPrivateRoot { parent in
+      let actual = parent.appendingPathComponent("actual")
+      try FileManager.default.createDirectory(at: actual, withIntermediateDirectories: false)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: actual.path)
+      let link = parent.appendingPathComponent("linked-root")
+      try FileManager.default.createSymbolicLink(at: link, withDestinationURL: actual)
+      #expect(throws: VersionedRuntimeStoreError.unsafeRuntimeRoot) {
+        try VersionedRuntimeStore(rootURL: link).install(
+          runtime: fixture.runtime,
+          plan: fixture.plan,
+          source: fixture.source()
+        )
+      }
+    }
+  }
+
+  @Test
+  func extractionFailureAndCancellationCleanOnlyTransactionWrapper() async throws {
+    try await withPrivateRootAsync { root in
+      let fixture = try makeFixture()
+      let failing = fixture.source(readerFactory: { StoreThrowingReader() })
+      #expect(throws: StoreTestError.readerFailed) {
+        try VersionedRuntimeStore(rootURL: root).install(
+          runtime: fixture.runtime,
+          plan: fixture.plan,
+          source: failing
+        )
+      }
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+      #expect(
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(".publish.lock").path))
+
+      let task = Task {
+        try VersionedRuntimeStore(rootURL: root).install(
+          runtime: fixture.runtime,
+          plan: fixture.plan,
+          source: fixture.source(readerFactory: { StoreCancellingReader() })
+        )
+      }
+      await #expect(throws: CancellationError.self) { try await task.value }
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+    }
+  }
+
+  @Test
+  func existingVersionIsNeverTrustedOrModified() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let first = try store.install(
+        runtime: fixture.runtime,
+        plan: fixture.plan,
+        source: fixture.source()
+      )
+      let receiptURL = first.versionURL.appendingPathComponent("install.json")
+      let originalReceipt = try Data(contentsOf: receiptURL)
+
+      #expect(throws: VersionedRuntimeStoreError.versionAlreadyExists(first.record.installID)) {
+        try store.install(
+          runtime: fixture.runtime,
+          plan: fixture.plan,
+          source: fixture.source()
+        )
+      }
+      #expect(try Data(contentsOf: receiptURL) == originalReceipt)
+      #expect(
+        try Data(contentsOf: first.versionURL.appendingPathComponent("payload/bin/tool"))
+          == Data("tool".utf8))
+      #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+    }
+  }
+
+  @Test
+  func postRenameFailureReportsVisibleVersionAndDoesNotCleanIt() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root) {
+        throw StoreTestError.postRenameFailed
+      }
+
+      do {
+        _ = try store.install(
+          runtime: fixture.runtime,
+          plan: fixture.plan,
+          source: fixture.source()
+        )
+        Issue.record("Expected post-rename failure")
+      } catch let error as VersionedRuntimeCommittedError {
+        guard case .versionVisible(let installID, let durabilityConfirmed) = error.state else {
+          Issue.record("Unexpected commit state")
+          return
+        }
+        #expect(durabilityConfirmed)
+        #expect(error.underlyingError as? StoreTestError == .postRenameFailed)
+        let version =
+          root
+          .appendingPathComponent("versions")
+          .appendingPathComponent(String(installID.prefix(2)))
+          .appendingPathComponent(installID)
+        #expect(FileManager.default.fileExists(atPath: version.path))
+        #expect(try directoryNames(root.appendingPathComponent(".staging")).isEmpty)
+      } catch {
+        Issue.record("Unexpected error: \(error)")
+      }
+    }
+  }
+
+  private struct Fixture {
+    let runtime: RuntimeDefinition
+    let plan: SafeArchivePlan
+    let descriptors: [ArchiveEntryDescriptor]
+    let artifactSHA256: String
+
+    func source(
+      readerFactory: (() -> any ArchiveEntryContentReading)? = nil
+    ) -> StoreArchiveSource {
+      StoreArchiveSource(
+        artifactSHA256: artifactSHA256,
+        descriptors: descriptors,
+        contents: [storeSHA256(Data("bin/tool".utf8)): Data("tool".utf8)],
+        readerFactory: readerFactory
+      )
+    }
+  }
+
+  private func makeFixture() throws -> Fixture {
+    let descriptors = [
+      ArchiveEntryDescriptor(
+        path: "bin/", kind: .directory, declaredSize: 0, permissions: 0o755),
+      ArchiveEntryDescriptor(
+        path: "bin/tool", kind: .regularFile, declaredSize: 4, permissions: 0o755),
+    ]
+    return Fixture(
+      runtime: RuntimeDefinition(
+        id: "runtime.test",
+        backend: .dxmt,
+        version: "1.2.3",
+        verification: .candidate,
+        acquisition: .managedDownload,
+        sourceURL: "https://example.invalid/runtime.zip",
+        byteSize: 20,
+        sha256: artifactSHA256,
+        license: "MIT",
+        redistributable: true
+      ),
+      plan: try SafeArchivePlanner.plan(entries: descriptors, archiveByteSize: 20),
+      descriptors: descriptors,
+      artifactSHA256: artifactSHA256
+    )
+  }
+
+  private func withPrivateRoot<T>(_ body: (URL) throws -> T) throws -> T {
+    let root = try makePrivateRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    return try body(root)
+  }
+
+  private func withPrivateRootAsync<T>(_ body: (URL) async throws -> T) async throws -> T {
+    let root = try makePrivateRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    return try await body(root)
+  }
+
+  private func makePrivateRoot() throws -> URL {
+    var canonicalPath = [CChar](repeating: 0, count: Int(PATH_MAX))
+    guard realpath(FileManager.default.temporaryDirectory.path, &canonicalPath) != nil else {
+      throw currentStoreTestPOSIXError()
+    }
+    let terminator = canonicalPath.firstIndex(of: 0) ?? canonicalPath.endIndex
+    let root = URL(
+      fileURLWithPath: String(
+        decoding: canonicalPath[..<terminator].map { UInt8(bitPattern: $0) },
+        as: UTF8.self
+      ),
+      isDirectory: true
+    )
+    .appendingPathComponent("MacGameBridgeRuntimeStoreTests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+    return root
+  }
+
+  private func directoryNames(_ url: URL) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
+  }
+
+  private func permissions(_ url: URL) throws -> mode_t {
+    var metadata = stat()
+    guard lstat(url.path, &metadata) == 0 else { throw currentStoreTestPOSIXError() }
+    return metadata.st_mode & 0o777
+  }
+
+  private func device(_ url: URL) throws -> dev_t {
+    var metadata = stat()
+    guard lstat(url.path, &metadata) == 0 else { throw currentStoreTestPOSIXError() }
+    return metadata.st_dev
+  }
+}
+
+private final class StoreArchiveSource: ArchivePlannedContentSource {
+  let artifactSHA256: String
+  let entryCount: Int
+  private let descriptors: [String: ArchiveEntryDescriptor]
+  private let contents: [String: Data]
+  private let readerFactory: (() -> any ArchiveEntryContentReading)?
+  private var requested = Set<String>()
+
+  init(
+    artifactSHA256: String,
+    descriptors: [ArchiveEntryDescriptor],
+    contents: [String: Data],
+    readerFactory: (() -> any ArchiveEntryContentReading)? = nil
+  ) {
+    self.artifactSHA256 = artifactSHA256
+    entryCount = descriptors.count
+    self.descriptors = Dictionary(
+      uniqueKeysWithValues: descriptors.map { (storeSHA256(Data($0.path.utf8)), $0) }
+    )
+    self.contents = contents
+    self.readerFactory = readerFactory
+  }
+
+  func descriptor(forSourcePathSHA256 digest: String) throws -> ArchiveEntryDescriptor {
+    requested.insert(digest)
+    guard let descriptor = descriptors[digest] else { throw StoreTestError.missing }
+    return descriptor
+  }
+
+  func reader(for entry: PlannedArchiveEntry) throws -> any ArchiveEntryContentReading {
+    if let readerFactory { return readerFactory() }
+    guard let data = contents[entry.sourcePathSHA256] else { throw StoreTestError.missing }
+    return StoreDataReader(data)
+  }
+
+  func finish() throws {
+    guard requested.count == entryCount else { throw StoreTestError.missing }
+  }
+}
+
+private final class StoreDataReader: ArchiveEntryContentReading {
+  private let data: Data
+  private var offset = 0
+
+  init(_ data: Data) {
+    self.data = data
+  }
+
+  func read(into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
+    guard offset < data.count else { return 0 }
+    let count = min(buffer.count, data.count - offset)
+    data.copyBytes(to: buffer.bindMemory(to: UInt8.self), from: offset..<(offset + count))
+    offset += count
+    return count
+  }
+}
+
+private final class StoreThrowingReader: ArchiveEntryContentReading {
+  func read(into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
+    throw StoreTestError.readerFailed
+  }
+}
+
+private final class StoreCancellingReader: ArchiveEntryContentReading {
+  private var emitted = false
+
+  func read(into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
+    guard !emitted else { return 0 }
+    emitted = true
+    withUnsafeCurrentTask { $0?.cancel() }
+    let bytes = Data("tool".utf8)
+    _ = bytes.copyBytes(to: buffer.bindMemory(to: UInt8.self))
+    return bytes.count
+  }
+}
+
+private enum StoreTestError: Error, Equatable {
+  case missing
+  case readerFailed
+  case postRenameFailed
+}
+
+private func storeSHA256(_ data: Data) -> String {
+  SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private func currentStoreTestPOSIXError() -> POSIXError {
+  POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+}

@@ -34,7 +34,7 @@
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
-9. Runtime 层：当前只有 `MGBINSTALL` v1 安装身份纯模型；后续负责安装 record 落盘、sealed tree 原子发布、Wine/DXMT/D3DMetal 版本切换与完整性管理。
+9. Runtime 层：当前完成 `MGBINSTALL` v1 身份和 fresh-only sealed tree 原子发布；后续负责可信已有版本读取、current/回滚、GC，以及 Wine/DXMT/D3DMetal 版本切换与完整性管理。
 10. Launcher 层：后续负责标准/实验模式、启动事务和异常恢复。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
@@ -109,8 +109,24 @@ builder 还要求 runtime 的 artifact SHA-256 与 candidate 一致，candidate 
 产物。
 
 `RuntimeInstallRecord` 只支持 `Encodable`，不能把磁盘 JSON 直接 decode 成可信安装能力；记录
-必须从受信 runtime、plan 和 candidate 重新构建。当前没有安装目录布局、record 原子落盘、
-runtime publisher、current 状态或启动授权。
+必须从受信 runtime、plan 和 candidate 重新构建。`VersionedRuntimeStore` 当前可在自己拥有的
+staging 中执行 extraction，把 receipt 与 payload 作为一个 fresh version 原子发布；它没有把
+已有 receipt 解码为可信状态，也没有 current、回滚或启动授权。
+
+## Fresh-only runtime 发布
+
+runtime root 必须预先存在、路径规范、祖先无 symlink、由当前用户拥有且严格 `0700`。store
+取得持久 `.publish.lock` 的非阻塞独占 `flock` 后，才创建 `.staging`/`versions` 和本次 UUID
+wrapper。输入大小、plan policy 和 artifact identity 在事务前预检，extractor 只由 store 调用。
+
+wrapper 仅允许 `payload` 与 sorted-key `install.json`。receipt 写入、`fsync` 后按原字节重新读取；
+payload 在 receipt 前后复验，并在 rename 前再次完整复验。staging 与目标 prefix 必须同卷，唯一
+提交点为 `renameatx_np(..., RENAME_EXCL)`；成功后依次同步目标 prefix 和源 staging，再从新路径
+复验 payload、receipt 和 root 身份。
+
+rename 前失败或取消会受限清理本次 wrapper；rename 成功后版本已经可见，不能因迟到取消删除。
+提交后失败携带 `versionVisible` 和 durability 状态。目标已存在当前严格报错，不读取、复用或
+覆盖。完整边界见 [RUNTIME_STORE.md](RUNTIME_STORE.md)。
 
 ## 性能验证
 
