@@ -33,9 +33,10 @@
 5. Manifest 层：后续按版本化证据 profile 解析官方资源清单、缓存和协议漂移；当前仅形成只读契约。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
-8. Runtime 层：后续负责安全解压、Wine、DXMT、D3DMetal 的安装、版本切换与完整性管理。
-9. Launcher 层：后续负责标准/实验模式、启动事务和异常恢复。
-10. UI 层：核心稳定后再引入原生 macOS 图形界面。
+8. Extraction 层：当前完成后端无关的条目、路径、权限、冲突和膨胀限制计划；后续由固定版本 libarchive 窄包装在私有 staging 中执行并复验。
+9. Runtime 层：后续负责 Wine、DXMT、D3DMetal 的安装、版本切换与完整性管理。
+10. Launcher 层：后续负责标准/实验模式、启动事务和异常恢复。
+11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
 ## 兼容目录选择规则
 

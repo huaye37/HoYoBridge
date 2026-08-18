@@ -13,6 +13,7 @@
 7. 托管运行时产物的严格 HTTPS fresh GET 与显式 Range/If-Range 续传：确定性 SHA 路径、非阻塞内核 lease、脱敏原子 metadata、强 validator、严格 206/Content-Range、200 写前归零、失败分类清理、精确大小、SHA-256 和内容寻址提交。
 8. 同卷/跨卷下载与 CAS 双 staging 容量预检，以及持久 lease 保护、失败关闭的显式过期 partial GC。
 9. 国服只读 `ManifestAdapter` 领域与证据契约；在取得当前脱敏样本前，live transport 必须失败关闭。
+10. 后端无关的安全归档计划：仅普通文件/目录、稳定 NFC/case-fold 路径、祖先冲突检查、权限归一化及 entry/单文件/总量/膨胀比限制。
 
 ## 真实状态
 
@@ -20,6 +21,7 @@
 - 本机没有检测到 GPTK/D3DMetal。
 - 当前程序不会宣称《原神》任何版本已经适配。
 - 网络下载核心只通过离线 `URLProtocol` 测试，尚未配置或访问任何真实运行时/游戏下载源。
+- 归档层只生成安全计划，尚无真实 ZIP/tar/7z parser，也没有向 staging 写出任何归档内容。
 - 尚未下载游戏或运行时、尚未解压、尚未创建 Wine prefix、尚未启动或登录游戏。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
@@ -27,7 +29,7 @@
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：9 个测试套件、79 项测试全部通过；新增容量同/跨卷与溢出、请求前拦截、断点保留，以及 GC 的过期/新鲜/busy/unsafe/orphan/临时文件覆盖。
+- `swift test`：10 个测试套件、94 项测试全部通过；新增归档 traversal、类型、Unicode/case-fold、祖先冲突、权限、所有零值限制、大小/膨胀比溢出和稳定计划覆盖。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -36,7 +38,7 @@
 ## 下一阶段
 
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
-2. 实现防路径穿越、符号链接、硬链接、设备文件和解压炸弹的安全解压层。
+2. 固定并纳入构建的 libarchive 窄包装，实现只读 entry 枚举和目录 FD 驱动的 staging 解压；继续拒绝链接、设备和特殊元数据。
 3. 建立版本化 runtime 安装目录和原子 current 指针，并验证失败回滚。
 4. 先用脱敏 fixture 实现国服 ManifestAdapter 的离线领域模型、decoder 和漂移测试；获得当前样本并审核 endpoint profile 后，才允许只读 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。
