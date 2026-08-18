@@ -1,0 +1,37 @@
+# MacGameBridge
+
+MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运行平台。首期目标是让《原神》国服在 Apple Silicon、macOS 26/27 上具备可持续更新、诊断、回滚和性能对比能力。
+
+当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 的托管产物全量下载核心，以及经过完整性验证的内容寻址缓存；尚未接入真实运行时下载源、断点续传、安全解压、运行时安装或游戏启动。
+
+## 当前能力
+
+- 检测 macOS、CPU 架构、硬件型号和内存。
+- 检测 Metal GPU 能力。
+- 检测 Rosetta、Xcode 和 GPTK/D3DMetal。
+- 报告 Gatekeeper 状态和可用磁盘空间。
+- 输出适合人工阅读或自动化处理的 JSON 报告。
+- 校验版本固定、来源、大小、SHA-256、许可证和再分发边界。
+- 验证 Ed25519 签名目录，并拒绝过期、回退和不兼容客户端版本。
+- 标准模式只选择有完整验证记录的配置。
+- 实验配置必须明确选择，并确认绑定目录版本、原始签名 payload SHA-256、配置版本和风险声明的凭据。
+- 流式验证运行时产物的实际字节数和 SHA-256，不把整个大文件读入内存。
+- 在私有 staging 中验证后，用独占原子 rename 提交到 SHA-256 内容寻址缓存。
+- 缓存目录严格限制为当前用户的 `0700`，复制、校验和提交前阶段支持任务取消与 staging 清理。
+- 已有缓存损坏、类型异常或符号链接时失败关闭，不覆盖现场。
+- 只向显式允许的公开 HTTPS host 发起托管产物 fresh GET，限制重定向并拒绝压缩响应、大小漂移和本地目标。
+- 下载支持在途取消和唯一 partial 清理，完整大小与 SHA-256 通过后才进入内容寻址缓存。
+
+## 运行
+
+```bash
+swift build
+swift test
+swift run bridge-probe
+swift run bridge-probe --json
+swift run bridge-catalog validate Catalogs/development-catalog.json
+```
+
+项目需求边界见 [docs/PRODUCT_BOUNDARIES.md](docs/PRODUCT_BOUNDARIES.md)，架构方向见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，当前进度见 [docs/STATUS.md](docs/STATUS.md)。网络下载边界见 [docs/NETWORK_DOWNLOADS.md](docs/NETWORK_DOWNLOADS.md)，国服只读资源协议契约见 [docs/MANIFEST_ADAPTER.md](docs/MANIFEST_ADAPTER.md)。
+
+`Catalogs/development-catalog.json` 是未签名开发样例，故意不包含任何游戏版本配置。它通过结构校验不代表受信任，也不会让启动器宣称当前版本可运行。

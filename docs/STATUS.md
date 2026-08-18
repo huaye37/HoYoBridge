@@ -1,0 +1,41 @@
+# 当前研发状态
+
+更新时间：2026-08-19
+
+## 已完成
+
+1. SwiftPM 项目、MIT 许可证与项目级工作规则。
+2. macOS、Apple Silicon、Metal、Rosetta、Xcode、GPTK/D3DMetal、Gatekeeper 和磁盘只读探针。
+3. 版本化兼容目录模型、语义校验、Ed25519 签名验证、channel key 权限、有效期、客户端版本和 revision 回退保护。
+4. 标准/实验模式选择器，以及绑定目录 revision、原始 payload SHA-256、配置 revision 和声明摘要的实验确认。
+5. 托管产物的流式字节数/SHA-256 验证、私有 staging、内容寻址缓存和并发独占原子提交。
+6. YAAGL `0.3.18`/`ca78abc` 的更新、运行时、启动补丁和供应链边界审查。
+7. 托管运行时产物的严格 HTTPS fresh GET：显式 host allowlist、有限重定向、identity 编码、精确大小、硬字节上限、SHA-256、取消清理和内容寻址提交。
+8. 国服只读 `ManifestAdapter` 领域与证据契约；在取得当前脱敏样本前，live transport 必须失败关闭。
+
+## 真实状态
+
+- 开发目录有 1 个 GPTK 4 `detectOnly` 候选定义，但没有任何游戏版本 profile。
+- 本机没有检测到 GPTK/D3DMetal。
+- 当前程序不会宣称《原神》任何版本已经适配。
+- 网络下载核心只通过离线 `URLProtocol` 测试，尚未配置或访问任何真实运行时/游戏下载源。
+- 尚未下载游戏或运行时、尚未解压、尚未创建 Wine prefix、尚未启动或登录游戏。
+- Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
+
+## 本轮验证
+
+- `swift format lint --recursive --strict Sources Tests`：通过。
+- `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
+- `swift test`：7 个测试套件、55 项测试全部通过，其中网络传输使用离线 `URLProtocol`，不代表真实 CDN 集成通过。
+- `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
+- `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
+
+以上不代表已完成联网、安装、游戏启动、登录、持续运行或性能验收。
+
+## 下一阶段
+
+1. 为网络字节源加入显式 Range + If-Range 续传、validator 元数据、磁盘双 staging 容量预检、限速、active lease、partial GC 和真实 HTTPS 集成测试。
+2. 实现防路径穿越、符号链接、硬链接、设备文件和解压炸弹的安全解压层。
+3. 建立版本化 runtime 安装目录和原子 current 指针，并验证失败回滚。
+4. 先用脱敏 fixture 实现国服 ManifestAdapter 的离线领域模型、decoder 和漂移测试；获得当前样本并审核 endpoint profile 后，才允许只读 live 查询。
+5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。
