@@ -35,7 +35,7 @@
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1 身份、sealed tree 原子发布，以及 `EEXIST` 下的精确已有版本复用；后续负责独立 trusted reopen、current/回滚、GC 和运行时版本管理。
-10. Launcher 层：当前完成通过 `CompatibilitySelector` 生成的 `MGBCURRENT` v1 激活身份纯模型；后续负责 current 文件系统事务、启动、回滚和异常恢复。
+10. Launcher 层：当前完成 `MGBCURRENT` v1 身份和 generation 1 的首次 `current.json` 原子发布；后续负责可信读取、CAS 替换、启动、回滚和异常恢复。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
 ## 兼容目录选择规则
@@ -150,9 +150,24 @@ artifact、plan policy/SHA-256、tree seal version/SHA-256 和 compatibility tie
 精确 `ProfileAcknowledgement` 生成的 `MGBACK` v1 SHA-256。后者再次绑定 catalog revision、原始
 payload SHA-256、profile ID/revision 和 disclosure digest。
 
-`RuntimeActivationRecord` 只支持 `Encodable`。builder 不读取版本目录、不写 `current.json`、
-不保证 generation 相对旧记录单调，也不执行文件系统或 CAS rollback；它只是供未来 current
-事务使用的不可变身份模型。详见 [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
+`RuntimeActivationRecord` 只支持 `Encodable`。builder 本身不读取版本目录，也不保证 generation
+相对旧记录单调；`VersionedRuntimeStore.activateFirst` 只实现 generation 1 的首次落盘。详见
+[RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
+
+## 首次 current 事务
+
+`activateFirst` 先构建 generation `1` activation，再要求版本位于确定性的
+`versions/<prefix>/<installID>`。它取得与 install 共用的 `.publish.lock`，用 expected install
+record 对磁盘版本执行 receipt、inventory 和逐文件重哈希完整复验。
+
+`current.json` 必须严格得到 `ENOENT`；普通文件、symlink、目录或其他已有类型都不读取、不覆盖。
+store 创建唯一 `.current.<uuid>.tmp`，以 `0600` 写入 sorted-key bytes，`fsync` 后逐字节读回并
+固定 device/inode。pre-commit hook 返回后，再次检查 current 缺失、installed、temp 和 root，
+然后检查取消并以同目录 `RENAME_EXCL` 提交。
+
+rename 成功后 current 已可见；store `fsync(root)` 并复验最终字节/inode/root。提交前错误或取消
+清理 temp；提交后迟到取消不回滚。同步失败返回 `currentVisible` 且 durability 未确认，同步后的
+错误返回 durable 状态。当前无 current read/decode、generation CAS 替换、rollback 或 resolve。
 
 ## 性能验证
 

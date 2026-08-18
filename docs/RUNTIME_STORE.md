@@ -2,13 +2,16 @@
 
 `VersionedRuntimeStore` 把 managed-download runtime、`SafeArchivePlan` 和受控内容 source 组合成
 一个版本目录。正常路径发布全新版本；若相同 install ID 已存在，只在本次可信 expected receipt
-和 tree 与目标精确一致时复用。store 仍不提供独立已有版本读取，也不写 current 或启动 runtime。
+和 tree 与目标精确一致时复用。store 可首次创建 current，但仍不提供独立已有版本读取、current
+读取/替换、resolve 或 runtime 启动。
 
 ## 目录布局
 
 ```text
 runtime-root/                         # 调用方预先创建，owner，0700
   .publish.lock                      # 持久普通文件，0600，不删除
+  current.json                       # activateFirst 成功后才存在，0600
+  .current.<uuid>.tmp                # 首次激活提交前的唯一临时文件
   .staging/                          # owner，0700
     <uuid>/
       payload/                       # store-owned SafeStagingExtractor 输出
@@ -107,11 +110,28 @@ reverify payload、逐字节检查 receipt、核对 wrapper/root 身份。
 
 调用方必须按 commit state 决定恢复动作，不能看到 error 就删除版本目录。
 
+## 首次 current 激活
+
+`activateFirst` 与 install 使用同一把持久 `.publish.lock`，固定构建 generation `1` 的
+`MGBCURRENT` record，并从 install record 重建 expected receipt/tree，对确定性版本路径执行完整
+receipt、inventory 和 payload reverify。
+
+首次激活要求 `current.json` 严格为 `ENOENT`。任何普通文件、symlink、目录或其他已有对象都返回
+`currentAlreadyExists` 且保持不变。store 将 sorted-key activation bytes 写入同卷、owner、`0600`
+的唯一 `.current.<uuid>.tmp`，`fsync` 后逐字节读回并固定 device/inode。
+
+pre-commit hook 返回后，store 再次检查 current 缺失、installed full verify、temp 精确字节/身份
+和 root identity，再检查取消并用同目录 `RENAME_EXCL` 提交。成功后 `fsync(root)`，复验最终
+current 字节、继承的 temp inode 和 root identity。
+
+rename 前错误/取消会删除并同步 temp；rename 后迟到取消返回成功。提交后错误用
+`currentVisible(activationID:durabilityConfirmed:)` 区分 root 同步前后的状态。
+
 ## 尚未完成
 
 - 固定版本 libarchive 和真实 ZIP/tar/7z 内容 source。
 - 脱离完整 install 事务的独立 trusted reopen。
-- `MGBCURRENT` activation identity 已有纯模型，但尚无 `current.json`、generation 存储、原子激活、
-  profile 状态恢复、回滚和启动授权；见 [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
+- current 的 trusted read/decode、generation compare-and-swap 替换、resolve、profile 状态恢复、
+  rollback 和启动授权；见 [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
 - 版本/失败 staging GC、保留策略和磁盘配额管理。
 - Wine prefix 创建、游戏启动、登录、持续运行和性能验收。

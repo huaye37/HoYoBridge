@@ -248,9 +248,11 @@ struct VersionedRuntimeStoreTests {
   func postRenameFailureReportsVisibleVersionAndDoesNotCleanIt() throws {
     try withPrivateRoot { root in
       let fixture = try makeFixture()
-      let store = VersionedRuntimeStore(rootURL: root) {
-        throw StoreTestError.postRenameFailed
-      }
+      let store = VersionedRuntimeStore(
+        rootURL: root,
+        postRenameHook: {
+          throw StoreTestError.postRenameFailed
+        })
 
       do {
         _ = try store.install(
@@ -279,6 +281,191 @@ struct VersionedRuntimeStoreTests {
     }
   }
 
+  @Test
+  func firstActivationPublishesExactCurrentRecord() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let activation = try activationInputs(for: fixture.runtime)
+
+      let record = try store.activateFirst(
+        installed: installed,
+        verifiedCatalog: activation.catalog,
+        request: activation.request
+      )
+      let current = root.appendingPathComponent("current.json")
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.sortedKeys]
+      #expect(record.generation == 1)
+      #expect(record.selectionMode == .standard)
+      #expect(try Data(contentsOf: current) == encoder.encode(record))
+      #expect(try permissions(current) == 0o600)
+      #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.isEmpty)
+    }
+  }
+
+  @Test
+  func activationRejectsTamperedOrArbitraryInstalledVersion() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let activation = try activationInputs(for: fixture.runtime)
+      try overwriteStoreFile(
+        installed.versionURL.appendingPathComponent("payload/bin/tool"),
+        with: Data("evil".utf8)
+      )
+      #expect(throws: VersionedRuntimeStoreError.corruptExistingVersion(installed.record.installID))
+      {
+        try store.activateFirst(
+          installed: installed,
+          verifiedCatalog: activation.catalog,
+          request: activation.request
+        )
+      }
+      #expect(
+        !FileManager.default.fileExists(atPath: root.appendingPathComponent("current.json").path))
+    }
+
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let arbitrary = InstalledRuntimeVersion(
+        versionURL:
+          root
+          .appendingPathComponent("elsewhere")
+          .appendingPathComponent(installed.record.installID),
+        record: installed.record,
+        disposition: installed.disposition
+      )
+      let activation = try activationInputs(for: fixture.runtime)
+      #expect(throws: VersionedRuntimeStoreError.corruptExistingVersion(installed.record.installID))
+      {
+        try store.activateFirst(
+          installed: arbitrary,
+          verifiedCatalog: activation.catalog,
+          request: activation.request
+        )
+      }
+    }
+  }
+
+  @Test
+  func existingCurrentFileSymlinkOrDirectoryIsNeverReplaced() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let activation = try activationInputs(for: fixture.runtime)
+      let current = root.appendingPathComponent("current.json")
+      try Data("keep".utf8).write(to: current)
+      #expect(throws: VersionedRuntimeStoreError.currentAlreadyExists) {
+        try store.activateFirst(
+          installed: installed, verifiedCatalog: activation.catalog, request: activation.request)
+      }
+      #expect(try Data(contentsOf: current) == Data("keep".utf8))
+    }
+
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let activation = try activationInputs(for: fixture.runtime)
+      let outside = root.appendingPathComponent("outside")
+      try Data("keep".utf8).write(to: outside)
+      let current = root.appendingPathComponent("current.json")
+      try FileManager.default.createSymbolicLink(at: current, withDestinationURL: outside)
+      #expect(throws: VersionedRuntimeStoreError.currentAlreadyExists) {
+        try store.activateFirst(
+          installed: installed, verifiedCatalog: activation.catalog, request: activation.request)
+      }
+      #expect(
+        try FileManager.default.destinationOfSymbolicLink(atPath: current.path) == outside.path)
+    }
+
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let activation = try activationInputs(for: fixture.runtime)
+      let current = root.appendingPathComponent("current.json")
+      try FileManager.default.createDirectory(at: current, withIntermediateDirectories: false)
+      #expect(throws: VersionedRuntimeStoreError.currentAlreadyExists) {
+        try store.activateFirst(
+          installed: installed, verifiedCatalog: activation.catalog, request: activation.request)
+      }
+      #expect(
+        try FileManager.default.attributesOfItem(atPath: current.path)[.type] as? FileAttributeType
+          == .typeDirectory)
+    }
+  }
+
+  @Test
+  func cancelledFirstActivationCleansTemporaryFile() async throws {
+    try await withPrivateRootAsync { root in
+      let fixture = try makeFixture()
+      let installed = try VersionedRuntimeStore(rootURL: root).install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let activation = try activationInputs(for: fixture.runtime)
+      let store = VersionedRuntimeStore(
+        rootURL: root,
+        preCurrentCommitHook: {
+          withUnsafeCurrentTask { $0?.cancel() }
+        })
+      let task = Task {
+        try store.activateFirst(
+          installed: installed,
+          verifiedCatalog: activation.catalog,
+          request: activation.request
+        )
+      }
+      await #expect(throws: CancellationError.self) { try await task.value }
+      #expect(
+        !FileManager.default.fileExists(atPath: root.appendingPathComponent("current.json").path))
+      #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.isEmpty)
+    }
+  }
+
+  @Test
+  func postCommitActivationFailureReportsDurableCurrent() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let installed = try VersionedRuntimeStore(rootURL: root).install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let activation = try activationInputs(for: fixture.runtime)
+      let store = VersionedRuntimeStore(
+        rootURL: root,
+        postRenameHook: {
+          throw StoreTestError.postRenameFailed
+        })
+      do {
+        _ = try store.activateFirst(
+          installed: installed,
+          verifiedCatalog: activation.catalog,
+          request: activation.request
+        )
+        Issue.record("Expected committed activation error")
+      } catch let error as VersionedRuntimeCommittedError {
+        guard case .currentVisible(let activationID, let durable) = error.state else {
+          Issue.record("Unexpected state")
+          return
+        }
+        #expect(durable)
+        #expect(
+          FileManager.default.fileExists(atPath: root.appendingPathComponent("current.json").path))
+        #expect(activationID.count == 64)
+      }
+    }
+  }
+
   private struct Fixture {
     let runtime: RuntimeDefinition
     let plan: SafeArchivePlan
@@ -295,6 +482,20 @@ struct VersionedRuntimeStoreTests {
         readerFactory: readerFactory
       )
     }
+  }
+
+  private struct ActivationInputs {
+    let catalog: VerifiedCatalog
+    let request: CompatibilityRequest
+  }
+
+  private func activationInputs(for runtime: RuntimeDefinition) throws -> ActivationInputs {
+    let profile = CatalogTestFixtures.standardProfile(runtime: runtime)
+    let catalog = CatalogTestFixtures.catalog(runtimes: [runtime], profiles: [profile])
+    return ActivationInputs(
+      catalog: CatalogTestFixtures.verifiedCatalog(catalog),
+      request: CatalogTestFixtures.request(mode: .standard)
+    )
   }
 
   private func makeFixture() throws -> Fixture {

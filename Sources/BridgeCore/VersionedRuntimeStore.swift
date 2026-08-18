@@ -9,12 +9,14 @@ public enum VersionedRuntimeStoreError: Error, Equatable, Sendable {
   case stagingCrossVolume
   case versionAlreadyExists(String)
   case corruptExistingVersion(String)
+  case currentAlreadyExists
   case publishFailed(Int32)
   case cleanupFailed
 }
 
 public enum VersionedRuntimeCommitState: Equatable, Sendable {
   case versionVisible(installID: String, durabilityConfirmed: Bool)
+  case currentVisible(activationID: String, durabilityConfirmed: Bool)
 }
 
 public struct VersionedRuntimeCommittedError: Error {
@@ -41,15 +43,24 @@ public struct InstalledRuntimeVersion: Equatable, Sendable {
 public struct VersionedRuntimeStore {
   public let rootURL: URL
   private let postRenameHook: (@Sendable () throws -> Void)?
+  private let preCurrentCommitHook: (@Sendable () throws -> Void)?
 
   public init(rootURL: URL) {
     self.rootURL = rootURL
     postRenameHook = nil
+    preCurrentCommitHook = nil
   }
 
   init(rootURL: URL, postRenameHook: @escaping @Sendable () throws -> Void) {
     self.rootURL = rootURL
     self.postRenameHook = postRenameHook
+    preCurrentCommitHook = nil
+  }
+
+  init(rootURL: URL, preCurrentCommitHook: @escaping @Sendable () throws -> Void) {
+    self.rootURL = rootURL
+    postRenameHook = nil
+    self.preCurrentCommitHook = preCurrentCommitHook
   }
 
   public func install(
@@ -319,6 +330,219 @@ public struct VersionedRuntimeStore {
     }
   }
 
+  public func activateFirst(
+    installed: InstalledRuntimeVersion,
+    verifiedCatalog: VerifiedCatalog,
+    request: CompatibilityRequest
+  ) throws -> RuntimeActivationRecord {
+    let activation = try RuntimeActivationIdentityBuilder.build(
+      installed: installed,
+      verifiedCatalog: verifiedCatalog,
+      request: request,
+      generation: 1
+    )
+    let installID = installed.record.installID
+    let prefixName = String(installID.prefix(2))
+    let expectedVersionURL =
+      rootURL
+      .appendingPathComponent("versions", isDirectory: true)
+      .appendingPathComponent(prefixName, isDirectory: true)
+      .appendingPathComponent(installID, isDirectory: true)
+    guard installed.versionURL == expectedVersionURL else {
+      throw VersionedRuntimeStoreError.corruptExistingVersion(installID)
+    }
+
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let installReceipt = try encoder.encode(installed.record)
+    let activationData = try encoder.encode(activation)
+    let expectedCandidate = Self.candidate(
+      from: installed.record,
+      rootURL: expectedVersionURL.appendingPathComponent("payload", isDirectory: true)
+    )
+    let rootDescriptor = try Self.openRoot(rootURL)
+    defer { _ = close(rootDescriptor) }
+    var rootMetadata = stat()
+    guard fstat(rootDescriptor, &rootMetadata) == 0,
+      Self.rootPathMatches(rootURL, metadata: rootMetadata)
+    else {
+      throw VersionedRuntimeStoreError.unsafeRuntimeRoot
+    }
+    let lockDescriptor = try Self.acquirePublishLock(
+      rootDescriptor: rootDescriptor,
+      rootDevice: rootMetadata.st_dev
+    )
+    defer {
+      _ = flock(lockDescriptor, LOCK_UN)
+      _ = close(lockDescriptor)
+    }
+    let versions = try Self.openExistingDirectory(
+      named: "versions", parent: rootDescriptor, rootDevice: rootMetadata.st_dev)
+    defer { _ = close(versions.descriptor) }
+    let prefix = try Self.openExistingDirectory(
+      named: prefixName, parent: versions.descriptor, rootDevice: rootMetadata.st_dev)
+    defer { _ = close(prefix.descriptor) }
+    do {
+      try Self.verifyExistingVersion(
+        prefixDescriptor: prefix.descriptor,
+        installID: installID,
+        versionURL: expectedVersionURL,
+        rootDevice: rootMetadata.st_dev,
+        candidate: expectedCandidate,
+        receipt: installReceipt
+      )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw VersionedRuntimeStoreError.corruptExistingVersion(installID)
+    }
+    try Self.requireMissingCurrent(rootDescriptor)
+
+    let temporaryName = ".current.\(UUID().uuidString.lowercased()).tmp"
+    var temporaryDescriptor: Int32 = -1
+    var temporaryMetadata = stat()
+    var temporaryCreated = false
+    var committed = false
+    defer { if temporaryDescriptor >= 0 { _ = close(temporaryDescriptor) } }
+    do {
+      temporaryDescriptor = openat(
+        rootDescriptor,
+        temporaryName,
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+        S_IRUSR | S_IWUSR
+      )
+      guard temporaryDescriptor >= 0 else { throw Self.currentPOSIXError() }
+      temporaryCreated = true
+      guard fchmod(temporaryDescriptor, S_IRUSR | S_IWUSR) == 0,
+        fstat(temporaryDescriptor, &temporaryMetadata) == 0,
+        Self.isPrivateRegularFile(temporaryMetadata, rootDevice: rootMetadata.st_dev),
+        Self.entryMatches(
+          parent: rootDescriptor, name: temporaryName,
+          metadata: temporaryMetadata, type: S_IFREG)
+      else {
+        throw VersionedRuntimeStoreError.unsafeStoreEntry
+      }
+      try Self.writeAll(activationData, descriptor: temporaryDescriptor)
+      var completedMetadata = stat()
+      guard fsync(temporaryDescriptor) == 0,
+        fstat(temporaryDescriptor, &completedMetadata) == 0,
+        Self.isPrivateRegularFile(completedMetadata, rootDevice: rootMetadata.st_dev),
+        Self.sameFile(completedMetadata, temporaryMetadata),
+        completedMetadata.st_size >= 0,
+        UInt64(completedMetadata.st_size) == UInt64(activationData.count),
+        Self.entryMatches(
+          parent: rootDescriptor, name: temporaryName,
+          metadata: completedMetadata, type: S_IFREG)
+      else {
+        throw Self.currentPOSIXError()
+      }
+      temporaryMetadata = completedMetadata
+      let completedDescriptor = temporaryDescriptor
+      temporaryDescriptor = -1
+      guard close(completedDescriptor) == 0 else { throw Self.currentPOSIXError() }
+      let temporaryIdentity = ReceiptIdentity(metadata: temporaryMetadata)
+      try Self.verifyExactFile(
+        parentDescriptor: rootDescriptor,
+        name: temporaryName,
+        expected: activationData,
+        identity: temporaryIdentity,
+        rootDevice: rootMetadata.st_dev
+      )
+      try preCurrentCommitHook?()
+      try Self.requireMissingCurrent(rootDescriptor)
+      do {
+        try Self.verifyExistingVersion(
+          prefixDescriptor: prefix.descriptor,
+          installID: installID,
+          versionURL: expectedVersionURL,
+          rootDevice: rootMetadata.st_dev,
+          candidate: expectedCandidate,
+          receipt: installReceipt
+        )
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        throw VersionedRuntimeStoreError.corruptExistingVersion(installID)
+      }
+      try Self.verifyExactFile(
+        parentDescriptor: rootDescriptor,
+        name: temporaryName,
+        expected: activationData,
+        identity: temporaryIdentity,
+        rootDevice: rootMetadata.st_dev
+      )
+      guard Self.rootPathMatches(rootURL, metadata: rootMetadata) else {
+        throw VersionedRuntimeStoreError.unsafeRuntimeRoot
+      }
+      try Task.checkCancellation()
+      let renameResult = renameatx_np(
+        rootDescriptor, temporaryName, rootDescriptor, "current.json", UInt32(RENAME_EXCL))
+      guard renameResult == 0 else {
+        if errno == EEXIST { throw VersionedRuntimeStoreError.currentAlreadyExists }
+        throw VersionedRuntimeStoreError.publishFailed(errno)
+      }
+      committed = true
+      do { try Self.sync(rootDescriptor) } catch {
+        throw VersionedRuntimeCommittedError(
+          state: .currentVisible(
+            activationID: activation.activationID,
+            durabilityConfirmed: false
+          ),
+          underlyingError: error
+        )
+      }
+      do {
+        try Self.verifyExactFile(
+          parentDescriptor: rootDescriptor,
+          name: "current.json",
+          expected: activationData,
+          identity: temporaryIdentity,
+          rootDevice: rootMetadata.st_dev
+        )
+        guard Self.rootPathMatches(rootURL, metadata: rootMetadata) else {
+          throw VersionedRuntimeStoreError.unsafeRuntimeRoot
+        }
+        try postRenameHook?()
+      } catch is CancellationError {
+        return activation
+      } catch {
+        throw VersionedRuntimeCommittedError(
+          state: .currentVisible(
+            activationID: activation.activationID,
+            durabilityConfirmed: true
+          ),
+          underlyingError: error
+        )
+      }
+      return activation
+    } catch {
+      let activationError = error
+      guard temporaryCreated, !committed else { throw activationError }
+      do {
+        if temporaryDescriptor >= 0 {
+          let completedDescriptor = temporaryDescriptor
+          temporaryDescriptor = -1
+          guard close(completedDescriptor) == 0 else { throw Self.currentPOSIXError() }
+        }
+        guard
+          Self.entryMatches(
+            parent: rootDescriptor, name: temporaryName,
+            metadata: temporaryMetadata, type: S_IFREG
+          ), unlinkat(rootDescriptor, temporaryName, 0) == 0
+        else {
+          throw VersionedRuntimeStoreError.cleanupFailed
+        }
+        try Self.sync(rootDescriptor)
+      } catch {
+        throw VersionedRuntimeInstallAndCleanupError(
+          installError: activationError,
+          cleanupError: error
+        )
+      }
+      throw activationError
+    }
+  }
+
   private struct OpenedDirectory {
     let descriptor: Int32
     let metadata: stat
@@ -460,6 +684,33 @@ public struct VersionedRuntimeStore {
     }
   }
 
+  private static func openExistingDirectory(
+    named name: String,
+    parent: Int32,
+    rootDevice: dev_t
+  ) throws -> OpenedDirectory {
+    var pathMetadata = stat()
+    guard fstatat(parent, name, &pathMetadata, AT_SYMLINK_NOFOLLOW) == 0,
+      isPrivateDirectory(pathMetadata), pathMetadata.st_dev == rootDevice
+    else {
+      throw VersionedRuntimeStoreError.unsafeStoreEntry
+    }
+    let descriptor = openat(
+      parent,
+      name,
+      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+    )
+    guard descriptor >= 0 else { throw currentPOSIXError() }
+    var opened = stat()
+    guard fstat(descriptor, &opened) == 0,
+      isPrivateDirectory(opened), sameFile(opened, pathMetadata)
+    else {
+      _ = close(descriptor)
+      throw VersionedRuntimeStoreError.unsafeStoreEntry
+    }
+    return OpenedDirectory(descriptor: descriptor, metadata: opened)
+  }
+
   private static func createUniqueDirectory(
     named name: String,
     parent: Int32,
@@ -508,9 +759,22 @@ public struct VersionedRuntimeStore {
     wrapperDescriptor: Int32,
     rootDevice: dev_t
   ) throws -> ReceiptIdentity {
-    let name = "install.json"
+    try writeExactFile(
+      data,
+      name: "install.json",
+      parentDescriptor: wrapperDescriptor,
+      rootDevice: rootDevice
+    )
+  }
+
+  private static func writeExactFile(
+    _ data: Data,
+    name: String,
+    parentDescriptor: Int32,
+    rootDevice: dev_t
+  ) throws -> ReceiptIdentity {
     var descriptor = openat(
-      wrapperDescriptor,
+      parentDescriptor,
       name,
       O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
       S_IRUSR | S_IWUSR
@@ -527,14 +791,14 @@ public struct VersionedRuntimeStore {
       guard fstat(descriptor, &metadata) == 0,
         isPrivateRegularFile(metadata, rootDevice: rootDevice),
         metadata.st_size >= 0, UInt64(metadata.st_size) == UInt64(data.count),
-        entryMatches(parent: wrapperDescriptor, name: name, metadata: metadata, type: S_IFREG)
+        entryMatches(parent: parentDescriptor, name: name, metadata: metadata, type: S_IFREG)
       else {
         throw VersionedRuntimeStoreError.unsafeStoreEntry
       }
       let completedDescriptor = descriptor
       descriptor = -1
       guard close(completedDescriptor) == 0 else { throw currentPOSIXError() }
-      try sync(wrapperDescriptor)
+      try sync(parentDescriptor)
       return ReceiptIdentity(metadata: metadata)
     } catch {
       if descriptor >= 0 { _ = close(descriptor) }
@@ -567,8 +831,24 @@ public struct VersionedRuntimeStore {
     identity: ReceiptIdentity,
     rootDevice: dev_t
   ) throws {
+    try verifyExactFile(
+      parentDescriptor: wrapperDescriptor,
+      name: "install.json",
+      expected: expected,
+      identity: identity,
+      rootDevice: rootDevice
+    )
+  }
+
+  private static func verifyExactFile(
+    parentDescriptor: Int32,
+    name: String,
+    expected: Data,
+    identity: ReceiptIdentity,
+    rootDevice: dev_t
+  ) throws {
     var pathMetadata = stat()
-    guard fstatat(wrapperDescriptor, "install.json", &pathMetadata, AT_SYMLINK_NOFOLLOW) == 0,
+    guard fstatat(parentDescriptor, name, &pathMetadata, AT_SYMLINK_NOFOLLOW) == 0,
       isPrivateRegularFile(pathMetadata, rootDevice: rootDevice),
       sameFile(pathMetadata, identity.metadata),
       pathMetadata.st_size >= 0,
@@ -577,8 +857,8 @@ public struct VersionedRuntimeStore {
       throw VersionedRuntimeStoreError.unsafeStoreEntry
     }
     var descriptor = openat(
-      wrapperDescriptor,
-      "install.json",
+      parentDescriptor,
+      name,
       O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
     )
     guard descriptor >= 0 else { throw currentPOSIXError() }
@@ -594,7 +874,7 @@ public struct VersionedRuntimeStore {
       var completed = stat()
       var currentPath = stat()
       guard fstat(descriptor, &completed) == 0,
-        fstatat(wrapperDescriptor, "install.json", &currentPath, AT_SYMLINK_NOFOLLOW) == 0,
+        fstatat(parentDescriptor, name, &currentPath, AT_SYMLINK_NOFOLLOW) == 0,
         isPrivateRegularFile(completed, rootDevice: rootDevice),
         isPrivateRegularFile(currentPath, rootDevice: rootDevice),
         sameFile(completed, opened), sameFile(currentPath, opened),
@@ -893,6 +1173,14 @@ public struct VersionedRuntimeStore {
     return components.map(String.init)
   }
 
+  private static func requireMissingCurrent(_ rootDescriptor: Int32) throws {
+    var metadata = stat()
+    if fstatat(rootDescriptor, "current.json", &metadata, AT_SYMLINK_NOFOLLOW) == 0 {
+      throw VersionedRuntimeStoreError.currentAlreadyExists
+    }
+    guard errno == ENOENT else { throw currentPOSIXError() }
+  }
+
   private static func rootPathMatches(_ url: URL, metadata: stat) -> Bool {
     var current = stat()
     return lstat(url.path, &current) == 0
@@ -916,6 +1204,34 @@ public struct VersionedRuntimeStore {
       rootInode: candidate.rootInode,
       entries: candidate.entries,
       treeSHA256: candidate.treeSHA256
+    )
+  }
+
+  private static func candidate(
+    from record: RuntimeInstallRecord,
+    rootURL: URL
+  ) -> ExtractedStagingTree {
+    let entries = record.entries.map {
+      StagingTreeSealEntry(
+        relativePath: $0.relativePath,
+        kind: $0.kind,
+        size: $0.size,
+        mode: $0.mode,
+        contentSHA256: $0.contentSHA256
+      )
+    }
+    return ExtractedStagingTree(
+      rootURL: rootURL,
+      regularFileCount: record.regularFileCount,
+      totalBytes: record.totalBytes,
+      artifactSHA256: record.artifactSHA256,
+      planSHA256: record.planSHA256,
+      planPolicyVersion: record.planPolicyVersion,
+      treeSealVersion: record.treeSealVersion,
+      rootDevice: 0,
+      rootInode: 0,
+      entries: entries,
+      treeSHA256: record.treeSHA256
     )
   }
 

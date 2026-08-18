@@ -1,7 +1,8 @@
 # Runtime activation identity
 
 `RuntimeActivationIdentityBuilder` 把一次经过兼容选择的 runtime/profile 决策和一个安装版本收敛
-为 `RuntimeActivationRecord`。当前只实现身份模型，不写 `current.json`，也不执行启动或回滚。
+为 `RuntimeActivationRecord`。`VersionedRuntimeStore.activateFirst` 可把 generation 1 record 首次
+原子写入 `current.json`；当前仍不读取、替换或 resolve current，也不执行启动或回滚。
 
 ## 输入与选择
 
@@ -75,18 +76,31 @@ catalog，并按当前机器能力和确认状态重新授权。
 ## Generation
 
 generation 必须大于零并进入 `activationID`，相同选择在不同 generation 下产生不同身份。但
-当前 builder 不读取旧 current，也不保证递增、无回退或唯一性；单调 policy 必须由未来持久化
-current store 在锁内执行。
+当前 builder 不读取旧 current，也不保证递增或无回退；`activateFirst` 只允许 current 不存在并
+固定 generation 1。后续 generation 的单调 policy 必须由 compare-and-swap current 更新实现。
+
+## 首次落盘
+
+`activateFirst` 与 install 共用 `.publish.lock`，先对确定性版本路径执行 receipt、inventory 和
+payload full verify。`current.json` 必须严格为 `ENOENT`；任何已有 file、symlink、directory 或
+其他类型都保持不变。
+
+store 将 sorted-key record 写入 `0600` 的 `.current.<uuid>.tmp`，`fsync` 并逐字节读回。pre-commit
+hook 后再次复验 installed、temp、root 和 current 缺失，再检查取消并以 `RENAME_EXCL` 提交。
+成功后 `fsync(root)` 并复验最终 current 字节与 inode。
+
+rename 前取消会清理 temp；rename 后 current 已可见，迟到取消不回滚。提交后错误通过
+`currentVisible` 的 durability 标志区分 root 同步前后状态。
 
 ## 编码与信任边界
 
 `RuntimeActivationRecord` 是 `Encodable`、`Equatable`、`Sendable`，不是 `Decodable`。编码输出
-用于未来 receipt/current 格式设计，不能把任意磁盘 JSON 直接恢复成可信启动能力。
+可由 `activateFirst` 首次写入 current，但不能把任意磁盘 JSON 直接恢复成可信启动能力。
 
 当前没有：
 
-- `current.json` 文件布局、原子写入、读取或恢复。
-- current lock、generation CAS/单调递增或并发切换。
+- `current.json` 的可信读取、decode、恢复或 resolve。
+- generation compare-and-swap 替换、单调递增或后续并发切换。
 - 激活前的版本目录 trusted reopen 和 payload reverify。
 - 失败后的文件系统、版本目录或内容寻址缓存 rollback。
 - Wine prefix 切换、游戏启动、登录、持续运行或性能验收。
