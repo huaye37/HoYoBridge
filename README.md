@@ -26,7 +26,8 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - 解压前先拒绝路径逃逸、链接/设备条目、特殊权限、Unicode/大小写碰撞、文件祖先冲突和超过单项/总量/膨胀比限制的归档计划。
 - 安全计划生成与 JSON encoder 和输入顺序无关的 canonical SHA-256，绑定策略版本、归档大小和全部规范条目字段。
 - 按安全计划把受控 source 写入全新私有 staging tree；逐文件计算写入时 SHA-256，并在最终目录 FD 扫描中重新打开、重哈希和复验类型、权限、大小、device/inode 及完整目录清单。
-- 返回确定性的 tree seal，以及 artifact/plan 摘要、seal 版本和最终 root device/inode；后续 runtime publisher 必须匹配 root 身份并从该 FD 重算 seal 后才能接管，publisher 当前尚未实现。
+- 返回确定性的 tree seal，以及 artifact/plan 摘要、seal 版本和最终 root device/inode；`SafeStagingExtractor.reverify` 可重新检查 candidate 自洽性、root 身份、精确清单和逐文件内容。
+- `reverify` 只是调用期间的瞬时快照，不是持久启动授权。后续 runtime publisher 必须持独占锁完成复验与 rename，在 rename 前再次核对 root 身份，并按事务边界在提交后复验；publisher 当前尚未实现。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
 
 ## 运行

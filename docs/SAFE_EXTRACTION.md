@@ -48,6 +48,8 @@ JSON encoder、key 顺序或原始条目枚举顺序变化不会改变同一计�
 计算 SHA-256，并在最终 FD 扫描中重新读取核对；最终 tree seal 再把规范路径、类型、权限、
 大小和普通文件内容摘要确定性聚合。tree seal 与交接对象仍不等于 runtime 已发布；未来
 publisher 必须在重新打开并匹配 root 身份后再次扫描、重算并比较 seal。
+当前 `SafeStagingExtractor.reverify` 提供这项只读检查，但它关闭 FD 后即结束，只是瞬时
+snapshot；publisher 仍必须以独占锁把复验、rename 和必要的提交后复验包在同一事务边界内。
 
 ## 尚未完成
 

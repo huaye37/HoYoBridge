@@ -33,7 +33,7 @@
 5. Manifest 层：后续按版本化证据 profile 解析官方资源清单、缓存和协议漂移；当前仅形成只读契约。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
-8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接和失败清理的私有 staging writer；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
+8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：后续负责 Wine、DXMT、D3DMetal 的安装、版本切换与完整性管理。
 10. Launcher 层：后续负责标准/实验模式、启动事务和异常恢复。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
@@ -87,8 +87,11 @@
    device/inode、大小、权限和路径身份。
 6. 规范排序的路径、类型、权限、大小和逐文件 SHA-256 形成版本化 tree seal；交接对象还携带
    artifact/plan SHA-256、策略/seal 版本和最终 root device/inode。
-7. 后续 publisher 必须重新打开 root、匹配交接身份并从该 FD 重算 tree seal；root device/inode
-   本身不能证明子项在交接间隙未变化。当前输出仍不执行 runtime rename、current 切换或启动。
+7. `SafeStagingExtractor.reverify` 会先验证 candidate 的版本、计数、规范 entry 顺序、祖先结构和
+   tree seal 自洽，再匹配 root device/inode、精确 inventory，并从最终 FD 逐文件重哈希。
+8. 该调用返回后会关闭 FD，只代表完成瞬间的 snapshot。未来 publisher 必须从复验前开始持有
+   对同一 staging 事务的独占锁，在 rename 前再次匹配 root 身份，并在提交后按事务需要从最终
+   路径复验；当前仍不执行 runtime rename、current 切换或启动。
 
 详见 [STAGING_EXTRACTION.md](STAGING_EXTRACTION.md)。
 

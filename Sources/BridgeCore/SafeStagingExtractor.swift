@@ -303,6 +303,59 @@ public enum SafeStagingExtractor {
     }
   }
 
+  public static func reverify(_ candidate: ExtractedStagingTree) throws {
+    try Task.checkCancellation()
+    let expected = try validatedEntries(for: candidate)
+    let location = try openParent(for: candidate.rootURL)
+    defer { _ = close(location.parentDescriptor) }
+    let rootDescriptor = openat(
+      location.parentDescriptor,
+      location.rootName,
+      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+    )
+    guard rootDescriptor >= 0 else { throw currentPOSIXError() }
+    defer { _ = close(rootDescriptor) }
+
+    var rootMetadata = stat()
+    guard fstat(rootDescriptor, &rootMetadata) == 0,
+      isPrivateDirectory(rootMetadata),
+      UInt64(exactly: rootMetadata.st_dev) == candidate.rootDevice,
+      UInt64(exactly: rootMetadata.st_ino) == candidate.rootInode,
+      entryMatches(
+        parentDescriptor: location.parentDescriptor,
+        name: location.rootName,
+        metadata: rootMetadata,
+        requireDirectory: true
+      )
+    else {
+      throw SafeStagingExtractionError.unsafeFilesystemEntry
+    }
+
+    var seen = Set<String>()
+    try reverifyDirectoryTree(
+      rootDescriptor,
+      rootDevice: rootMetadata.st_dev,
+      relativePrefix: "",
+      expected: expected,
+      seen: &seen
+    )
+    var completedRoot = stat()
+    guard seen.count == expected.count,
+      fstat(rootDescriptor, &completedRoot) == 0,
+      isPrivateDirectory(completedRoot),
+      completedRoot.st_dev == rootMetadata.st_dev,
+      completedRoot.st_ino == rootMetadata.st_ino,
+      entryMatches(
+        parentDescriptor: location.parentDescriptor,
+        name: location.rootName,
+        metadata: rootMetadata,
+        requireDirectory: true
+      )
+    else {
+      throw SafeStagingExtractionError.unsafeFilesystemEntry
+    }
+  }
+
   private struct StagingLocation {
     let parentDescriptor: Int32
     let rootName: String
@@ -610,6 +663,199 @@ public enum SafeStagingExtractor {
     } catch {
       _ = close(current)
       throw error
+    }
+  }
+
+  private static func validatedEntries(
+    for candidate: ExtractedStagingTree
+  ) throws -> [String: StagingTreeSealEntry] {
+    guard isSHA256(candidate.artifactSHA256),
+      isSHA256(candidate.planSHA256),
+      isSHA256(candidate.treeSHA256),
+      candidate.planPolicyVersion == SafeArchivePlanner.currentPolicyVersion,
+      candidate.treeSealVersion == SafeStagingTreeSealer.currentVersion,
+      candidate.regularFileCount >= 0
+    else {
+      throw SafeStagingExtractionError.unsafeFilesystemEntry
+    }
+
+    var expected: [String: StagingTreeSealEntry] = [:]
+    var previousPath: String?
+    var regularFileCount = 0
+    var totalBytes: UInt64 = 0
+    for entry in candidate.entries {
+      try Task.checkCancellation()
+      guard entry.relativePath == entry.relativePath.precomposedStringWithCanonicalMapping,
+        (try? components(of: entry.relativePath)) != nil,
+        previousPath.map({ utf8Less($0, entry.relativePath) }) != false,
+        expected[entry.relativePath] == nil
+      else {
+        throw SafeStagingExtractionError.unsafeFilesystemEntry
+      }
+      switch entry.kind {
+      case .directory:
+        guard entry.size == 0, entry.mode == 0o700, entry.contentSHA256 == nil else {
+          throw SafeStagingExtractionError.unsafeFilesystemEntry
+        }
+      case .regularFile:
+        guard entry.mode == 0o600 || entry.mode == 0o700,
+          let contentSHA256 = entry.contentSHA256,
+          isSHA256(contentSHA256)
+        else {
+          throw SafeStagingExtractionError.unsafeFilesystemEntry
+        }
+        let (newTotal, overflow) = totalBytes.addingReportingOverflow(entry.size)
+        guard !overflow else { throw SafeStagingExtractionError.unsafeFilesystemEntry }
+        totalBytes = newTotal
+        regularFileCount += 1
+      default:
+        throw SafeStagingExtractionError.unsafeFilesystemEntry
+      }
+      expected[entry.relativePath] = entry
+      previousPath = entry.relativePath
+    }
+
+    for entry in candidate.entries {
+      let pathComponents = entry.relativePath.split(separator: "/").map(String.init)
+      guard pathComponents.count > 1 else { continue }
+      for end in 1..<pathComponents.count {
+        let ancestor = pathComponents[..<end].joined(separator: "/")
+        guard expected[ancestor]?.kind == .directory else {
+          throw SafeStagingExtractionError.unsafeFilesystemEntry
+        }
+      }
+    }
+    guard regularFileCount == candidate.regularFileCount,
+      totalBytes == candidate.totalBytes,
+      SafeStagingTreeSealer.canonicalSHA256(for: candidate.entries) == candidate.treeSHA256
+    else {
+      throw SafeStagingExtractionError.unsafeFilesystemEntry
+    }
+    return expected
+  }
+
+  private static func reverifyDirectoryTree(
+    _ descriptor: Int32,
+    rootDevice: dev_t,
+    relativePrefix: String,
+    expected: [String: StagingTreeSealEntry],
+    seen: inout Set<String>
+  ) throws {
+    for name in try directoryEntries(descriptor) {
+      try Task.checkCancellation()
+      let observedPath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
+      let relativePath = observedPath.precomposedStringWithCanonicalMapping
+      guard let expectedEntry = expected[relativePath], seen.insert(relativePath).inserted else {
+        throw SafeStagingExtractionError.unsafeFilesystemEntry
+      }
+      var pathMetadata = stat()
+      guard fstatat(descriptor, name, &pathMetadata, AT_SYMLINK_NOFOLLOW) == 0 else {
+        throw currentPOSIXError()
+      }
+
+      switch expectedEntry.kind {
+      case .directory:
+        guard pathMetadata.st_mode & S_IFMT == S_IFDIR,
+          pathMetadata.st_dev == rootDevice,
+          isPrivateDirectory(pathMetadata)
+        else {
+          throw SafeStagingExtractionError.unsafeFilesystemEntry
+        }
+        var child = openat(
+          descriptor,
+          name,
+          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+        )
+        guard child >= 0 else { throw currentPOSIXError() }
+        do {
+          var opened = stat()
+          guard fstat(child, &opened) == 0,
+            isPrivateDirectory(opened),
+            opened.st_dev == pathMetadata.st_dev,
+            opened.st_ino == pathMetadata.st_ino
+          else {
+            throw SafeStagingExtractionError.unsafeFilesystemEntry
+          }
+          try reverifyDirectoryTree(
+            child,
+            rootDevice: rootDevice,
+            relativePrefix: relativePath,
+            expected: expected,
+            seen: &seen
+          )
+          var completed = stat()
+          var currentPath = stat()
+          guard fstat(child, &completed) == 0,
+            fstatat(descriptor, name, &currentPath, AT_SYMLINK_NOFOLLOW) == 0,
+            isPrivateDirectory(completed),
+            isPrivateDirectory(currentPath),
+            completed.st_dev == opened.st_dev,
+            completed.st_ino == opened.st_ino,
+            currentPath.st_dev == opened.st_dev,
+            currentPath.st_ino == opened.st_ino
+          else {
+            throw SafeStagingExtractionError.unsafeFilesystemEntry
+          }
+          let completedDescriptor = child
+          child = -1
+          guard close(completedDescriptor) == 0 else { throw currentPOSIXError() }
+        } catch {
+          if child >= 0 { _ = close(child) }
+          throw error
+        }
+      case .regularFile:
+        guard isPrivateRegularFile(pathMetadata, rootDevice: rootDevice),
+          pathMetadata.st_size >= 0,
+          UInt64(pathMetadata.st_size) == expectedEntry.size,
+          UInt16(pathMetadata.st_mode & 0o777) == expectedEntry.mode
+        else {
+          throw SafeStagingExtractionError.unsafeFilesystemEntry
+        }
+        var file = openat(
+          descriptor,
+          name,
+          O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+        )
+        guard file >= 0 else { throw currentPOSIXError() }
+        do {
+          var opened = stat()
+          guard fstat(file, &opened) == 0,
+            isPrivateRegularFile(opened, rootDevice: rootDevice),
+            opened.st_dev == pathMetadata.st_dev,
+            opened.st_ino == pathMetadata.st_ino,
+            opened.st_size == pathMetadata.st_size,
+            UInt16(opened.st_mode & 0o777) == expectedEntry.mode,
+            try hashFile(file, expectedSize: expectedEntry.size) == expectedEntry.contentSHA256
+          else {
+            throw SafeStagingExtractionError.unsafeFilesystemEntry
+          }
+          var completed = stat()
+          var currentPath = stat()
+          guard fstat(file, &completed) == 0,
+            fstatat(descriptor, name, &currentPath, AT_SYMLINK_NOFOLLOW) == 0,
+            isPrivateRegularFile(completed, rootDevice: rootDevice),
+            isPrivateRegularFile(currentPath, rootDevice: rootDevice),
+            completed.st_dev == opened.st_dev,
+            completed.st_ino == opened.st_ino,
+            completed.st_size == opened.st_size,
+            UInt16(completed.st_mode & 0o777) == expectedEntry.mode,
+            currentPath.st_dev == opened.st_dev,
+            currentPath.st_ino == opened.st_ino,
+            currentPath.st_size == opened.st_size,
+            UInt16(currentPath.st_mode & 0o777) == expectedEntry.mode
+          else {
+            throw SafeStagingExtractionError.unsafeFilesystemEntry
+          }
+          let completedDescriptor = file
+          file = -1
+          guard close(completedDescriptor) == 0 else { throw currentPOSIXError() }
+        } catch {
+          if file >= 0 { _ = close(file) }
+          throw error
+        }
+      default:
+        throw SafeStagingExtractionError.unsafeFilesystemEntry
+      }
     }
   }
 

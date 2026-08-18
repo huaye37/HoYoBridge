@@ -43,6 +43,28 @@
   descendants 未变化；publisher 还必须在该 FD 下重新枚举、重哈希并比较完整 tree seal。
 - 当前批次只返回 sealed staging tree，不执行最终 runtime rename、current 切换或启动。
 
+## 重新复验与竞态边界
+
+`SafeStagingExtractor.reverify(_:)` 对已有 `ExtractedStagingTree` 执行只读复验：
+
+1. 先验证 candidate 自身是否自洽：artifact/plan/tree SHA-256 格式、当前 policy/seal version、
+   NFC 安全路径、严格 UTF-8 排序、唯一 entry、允许的类型/权限/内容摘要、完整目录祖先、普通
+   文件数量与总字节，以及从 entries 重算的 tree SHA-256 必须全部匹配。
+2. 从可信 parent 以 `O_NOFOLLOW` 打开 root，要求当前用户拥有、严格 `0700`，并精确匹配
+   candidate 记录的 root device/inode 和 parent 路径身份。
+3. 递归枚举实际 tree；每个实际路径必须恰好对应一个 seal entry，拒绝多余、缺失、重复、
+   symlink、跨设备或类型/权限/大小异常的对象。
+4. 每个普通文件从重新打开的只读 FD 完整重哈希，并在哈希前后同时复核 FD 与路径侧的
+   device/inode、大小和权限；内容 SHA-256 必须等于 seal entry。
+5. 完成后再次匹配 root FD 与 parent 路径身份。失败只报告复验错误，不把 candidate 当成已清理。
+
+`reverify` 返回 `Void` 并关闭它打开的 FD，因此通过结果只是该调用完成瞬间的 snapshot，不是
+可持久化复用的安装或启动授权，也没有重新证明 candidate 中的 artifact/plan 摘要来自外部
+可信源。未来 publisher 必须在同一调用链中先取得覆盖该 staging 身份的持久独占锁，在持锁
+状态下调用 `reverify`，并一直持有到 rename 和目标父目录 `fsync` 完成；rename 前还要再次从
+source parent 核对 root device/inode。若提交后还会释放锁、跨调用链写 install/current record，
+或最终目标经历任何可能改变 tree 的步骤，则应从目标 parent 重新打开并复验后再继续。
+
 ## 失败与取消
 
 取消、source 错误、短/长内容、身份不符、路径冲突或写盘错误都会进入同一清理路径。清理只从
