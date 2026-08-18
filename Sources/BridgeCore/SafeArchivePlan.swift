@@ -123,6 +123,8 @@ public struct SafeArchivePlan: Encodable, Equatable, Sendable {
 }
 
 public enum SafeArchivePlanner {
+  public static let currentPolicyVersion = 1
+
   public static func plan(
     entries: [ArchiveEntryDescriptor],
     archiveByteSize: UInt64,
@@ -243,7 +245,7 @@ public enum SafeArchivePlanner {
     }
 
     return SafeArchivePlan(
-      policyVersion: 1,
+      policyVersion: currentPolicyVersion,
       entries: candidates.sorted { $0.canonicalKey < $1.canonicalKey }.map(\.planned),
       archiveByteSize: archiveByteSize,
       totalRegularFileBytes: totalBytes

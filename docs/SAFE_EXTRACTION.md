@@ -2,9 +2,12 @@
 
 ## 当前范围
 
-`SafeArchivePlanner` 只把归档后端枚举出的条目转换为稳定、受限的解压计划。它不打开归档、
-不解压数据，也不写入文件系统。真实执行层仍必须使用目录 FD、`openat`、`O_NOFOLLOW`、唯一
-staging、实际写入字节上限和完成后原子切换，不能因为计划通过而降低落盘检查。
+`SafeArchivePlanner` 只把归档后端枚举出的条目转换为稳定、受限的解压计划。它不打开归档或
+解压数据。`SafeStagingExtractor` 已能使用目录 FD、`openat`、`O_NOFOLLOW` 和实际写出上限把
+受控 source 写入一个全新 staging tree，但真实归档 parser 和最终 runtime 原子切换仍未完成。
+调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有
+parent。macOS 的 `/var` 是指向 `/private/var` 的别名，因此使用系统临时目录前必须先以
+`realpath` 解析真实路径；仅做字符串标准化不足以满足这个边界。
 
 首个切片只接受普通文件和目录。符号链接、硬链接、FIFO、socket、块/字符设备以及未知类型
 全部失败关闭；未来即使支持安全相对链接，也必须作为独立配置和测试切片引入。
@@ -38,7 +41,8 @@ staging、实际写入字节上限和完成后原子切换，不能因为计划�
 ## 尚未完成
 
 - ZIP/tar/7z 等真实 parser 与固定版本解压后端。
-- 目录 FD 驱动的 staging 落盘、实际展开字节计数、文件 `fsync` 和原子 runtime 提交。
+- staging tree 到版本化 runtime 目录的最终原子提交和 current 切换。
+- 从真实归档输入到 runtime 发布、选择和启动的端到端集成。
 - 可选的安全相对 symlink、硬链接语义、稀疏文件和扩展属性策略。
 - 恶意真实归档 fixture、模糊测试以及签名/公证后的依赖分发。
 
