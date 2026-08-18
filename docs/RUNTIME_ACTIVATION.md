@@ -1,8 +1,8 @@
 # Runtime activation identity
 
 `RuntimeActivationIdentityBuilder` 把一次经过兼容选择的 runtime/profile 决策和一个安装版本收敛
-为 `RuntimeActivationRecord`。`VersionedRuntimeStore.activateFirst` 可把 generation 1 record 首次
-原子写入 `current.json`；当前仍不读取、替换或 resolve current，也不执行启动或回滚。
+为 `RuntimeActivationRecord`。store 可首次写入 generation 1，并以调用方持有的 trusted expected
+record 做 exact CAS 替换；当前仍不 decode/resolve current，也不支持重启恢复或专用回滚 API。
 
 ## 输入与选择
 
@@ -76,10 +76,10 @@ catalog，并按当前机器能力和确认状态重新授权。
 ## Generation
 
 generation 必须大于零并进入 `activationID`，相同选择在不同 generation 下产生不同身份。但
-当前 builder 不读取旧 current，也不保证递增或无回退；`activateFirst` 只允许 current 不存在并
-固定 generation 1。后续 generation 的单调 policy 必须由 compare-and-swap current 更新实现。
+builder 不读取旧 current；`activateFirst` 固定 generation 1，`activateReplacingCurrent` 则对 trusted
+expected generation 做 checked `+1`，溢出失败。磁盘 exact CAS 防止 stale expected 覆盖新状态。
 
-## 首次落盘
+## Current 文件事务
 
 `activateFirst` 与 install 共用 `.publish.lock`，先对确定性版本路径执行 receipt、inventory 和
 payload full verify。`current.json` 必须严格为 `ENOENT`；任何已有 file、symlink、directory 或
@@ -92,15 +92,28 @@ hook 后再次复验 installed、temp、root 和 current 缺失，再检查取�
 rename 前取消会清理 temp；rename 后 current 已可见，迟到取消不回滚。提交后错误通过
 `currentVisible` 的 durability 标志区分 root 同步前后状态。
 
+替换 API 接受由先前 builder/store 返回、只能编码的 `expectedCurrent` capability。持锁后先确认
+磁盘 current 是安全普通文件，且 bytes/device/inode 与 expected 精确一致；同大小篡改或 stale
+generation 都返回 `currentChanged`。pre-commit hook 后再次复验 expected current、新 installed、
+新 temp 和 root。
+
+CAS 只使用 `renameatx_np(..., RENAME_SWAP)`，不提供非原子 fallback。swap 后旧 current 位于新
+temp 名下；store 先 `fsync(root)`，再分别复验新/旧 bytes 与 inode。旧 temp 仍匹配 expected 才
+安全 unlink，随后第二次 `fsync(root)` 并终检新 current/root。
+
+swap 前取消保留旧 current并清理新 temp；swap 后不自动回换，任何后续错误以 committed state
+报告。通过选择旧 installed/profile 再执行更高 generation CAS 可以构成回滚基础，但显式测试和
+面向用户的 rollback API 仍待实现。
+
 ## 编码与信任边界
 
 `RuntimeActivationRecord` 是 `Encodable`、`Equatable`、`Sendable`，不是 `Decodable`。编码输出
-可由 `activateFirst` 首次写入 current，但不能把任意磁盘 JSON 直接恢复成可信启动能力。
+可由 store 写入或 CAS 替换 current，但不能把任意磁盘 JSON 直接恢复成可信启动能力。
 
 当前没有：
 
-- `current.json` 的可信读取、decode、恢复或 resolve。
-- generation compare-and-swap 替换、单调递增或后续并发切换。
-- 激活前的版本目录 trusted reopen 和 payload reverify。
+- `current.json` 的 trusted decode/resolve 和重启恢复。
+- 脱离激活事务的独立版本目录 trusted reopen API。
+- 显式 rollback 测试、产品 API 与恢复策略。
 - 失败后的文件系统、版本目录或内容寻址缓存 rollback。
 - Wine prefix 切换、游戏启动、登录、持续运行或性能验收。

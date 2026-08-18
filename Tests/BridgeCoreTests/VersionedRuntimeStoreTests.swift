@@ -466,6 +466,146 @@ struct VersionedRuntimeStoreTests {
     }
   }
 
+  @Test
+  func replacingCurrentAdvancesGenerationAndRemovesOldTemporary() throws {
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let second = try active.store.activateReplacingCurrent(
+        installed: active.installed,
+        verifiedCatalog: active.activation.catalog,
+        request: active.activation.request,
+        expectedCurrent: active.current
+      )
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.sortedKeys]
+      #expect(second.generation == 2)
+      #expect(
+        try Data(contentsOf: root.appendingPathComponent("current.json")) == encoder.encode(second))
+      #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.isEmpty)
+    }
+  }
+
+  @Test
+  func staleExpectedAndSameSizeCurrentTamperFailCAS() throws {
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let second = try active.store.activateReplacingCurrent(
+        installed: active.installed,
+        verifiedCatalog: active.activation.catalog,
+        request: active.activation.request,
+        expectedCurrent: active.current
+      )
+      let currentURL = root.appendingPathComponent("current.json")
+      let unchanged = try Data(contentsOf: currentURL)
+      #expect(throws: VersionedRuntimeStoreError.currentChanged) {
+        try active.store.activateReplacingCurrent(
+          installed: active.installed,
+          verifiedCatalog: active.activation.catalog,
+          request: active.activation.request,
+          expectedCurrent: active.current
+        )
+      }
+      #expect(second.generation == 2)
+      #expect(try Data(contentsOf: currentURL) == unchanged)
+      #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.isEmpty)
+    }
+
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let currentURL = root.appendingPathComponent("current.json")
+      var damaged = try Data(contentsOf: currentURL)
+      damaged[damaged.count / 2] ^= 1
+      try overwriteStoreFile(currentURL, with: damaged)
+      #expect(throws: VersionedRuntimeStoreError.currentChanged) {
+        try active.store.activateReplacingCurrent(
+          installed: active.installed,
+          verifiedCatalog: active.activation.catalog,
+          request: active.activation.request,
+          expectedCurrent: active.current
+        )
+      }
+      #expect(try Data(contentsOf: currentURL) == damaged)
+      #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.isEmpty)
+    }
+  }
+
+  @Test
+  func abnormalCurrentEntryFailsClosedDuringReplace() throws {
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let currentURL = root.appendingPathComponent("current.json")
+      let outside = root.appendingPathComponent("outside-current")
+      try Data("keep".utf8).write(to: outside)
+      guard unlink(currentURL.path) == 0 else { throw currentStoreTestPOSIXError() }
+      try FileManager.default.createSymbolicLink(at: currentURL, withDestinationURL: outside)
+      #expect(throws: VersionedRuntimeStoreError.unsafeStoreEntry) {
+        try active.store.activateReplacingCurrent(
+          installed: active.installed,
+          verifiedCatalog: active.activation.catalog,
+          request: active.activation.request,
+          expectedCurrent: active.current
+        )
+      }
+      #expect(
+        try FileManager.default.destinationOfSymbolicLink(atPath: currentURL.path) == outside.path)
+    }
+  }
+
+  @Test
+  func cancelledReplaceCleansNewTemporaryAndKeepsCurrent() async throws {
+    try await withPrivateRootAsync { root in
+      let active = try prepareFirstActivation(in: root)
+      let currentURL = root.appendingPathComponent("current.json")
+      let before = try Data(contentsOf: currentURL)
+      let store = VersionedRuntimeStore(
+        rootURL: root,
+        preCurrentCommitHook: {
+          withUnsafeCurrentTask { $0?.cancel() }
+        })
+      let task = Task {
+        try store.activateReplacingCurrent(
+          installed: active.installed,
+          verifiedCatalog: active.activation.catalog,
+          request: active.activation.request,
+          expectedCurrent: active.current
+        )
+      }
+      await #expect(throws: CancellationError.self) { try await task.value }
+      #expect(try Data(contentsOf: currentURL) == before)
+      #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.isEmpty)
+    }
+  }
+
+  @Test
+  func postSwapFailureReportsDurableCurrentAndPreservesOldTemporary() throws {
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let store = VersionedRuntimeStore(
+        rootURL: root,
+        postRenameHook: {
+          throw StoreTestError.postRenameFailed
+        })
+      do {
+        _ = try store.activateReplacingCurrent(
+          installed: active.installed,
+          verifiedCatalog: active.activation.catalog,
+          request: active.activation.request,
+          expectedCurrent: active.current
+        )
+        Issue.record("Expected post-swap failure")
+      } catch let error as VersionedRuntimeCommittedError {
+        guard case .currentVisible(_, let durable) = error.state else {
+          Issue.record("Unexpected state")
+          return
+        }
+        #expect(durable)
+        #expect(
+          FileManager.default.fileExists(atPath: root.appendingPathComponent("current.json").path))
+        #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.count == 1)
+      }
+    }
+  }
+
   private struct Fixture {
     let runtime: RuntimeDefinition
     let plan: SafeArchivePlan
@@ -487,6 +627,35 @@ struct VersionedRuntimeStoreTests {
   private struct ActivationInputs {
     let catalog: VerifiedCatalog
     let request: CompatibilityRequest
+  }
+
+  private struct ActiveFixture {
+    let store: VersionedRuntimeStore
+    let installed: InstalledRuntimeVersion
+    let activation: ActivationInputs
+    let current: RuntimeActivationRecord
+  }
+
+  private func prepareFirstActivation(in root: URL) throws -> ActiveFixture {
+    let fixture = try makeFixture()
+    let store = VersionedRuntimeStore(rootURL: root)
+    let installed = try store.install(
+      runtime: fixture.runtime,
+      plan: fixture.plan,
+      source: fixture.source()
+    )
+    let activation = try activationInputs(for: fixture.runtime)
+    let current = try store.activateFirst(
+      installed: installed,
+      verifiedCatalog: activation.catalog,
+      request: activation.request
+    )
+    return ActiveFixture(
+      store: store,
+      installed: installed,
+      activation: activation,
+      current: current
+    )
   }
 
   private func activationInputs(for runtime: RuntimeDefinition) throws -> ActivationInputs {

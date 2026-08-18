@@ -35,7 +35,7 @@
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1 身份、sealed tree 原子发布，以及 `EEXIST` 下的精确已有版本复用；后续负责独立 trusted reopen、current/回滚、GC 和运行时版本管理。
-10. Launcher 层：当前完成 `MGBCURRENT` v1 身份和 generation 1 的首次 `current.json` 原子发布；后续负责可信读取、CAS 替换、启动、回滚和异常恢复。
+10. Launcher 层：当前完成 `MGBCURRENT` v1、generation 1 首次发布和基于 trusted expected record 的 exact CAS 替换；后续负责可信 decode/resolve、重启恢复、产品化回滚和启动。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
 ## 兼容目录选择规则
@@ -112,7 +112,7 @@ builder 还要求 runtime 的 artifact SHA-256 与 candidate 一致，candidate 
 必须从受信 runtime、plan 和 candidate 重新构建。`VersionedRuntimeStore` 当前可在自己拥有的
 staging 中执行 extraction，把 receipt 与 payload 作为一个 fresh version 原子发布；它没有把
 已有 receipt 解码为可信状态；`EEXIST` 复用依赖本次重新生成的预期 record/tree，不是独立 reopen
-API，也没有 current、回滚或启动授权。
+API；current 创建与 CAS 更新使用下述独立事务，也仍不构成启动授权。
 
 ## Runtime 发布与精确复用
 
@@ -151,8 +151,8 @@ artifact、plan policy/SHA-256、tree seal version/SHA-256 和 compatibility tie
 payload SHA-256、profile ID/revision 和 disclosure digest。
 
 `RuntimeActivationRecord` 只支持 `Encodable`。builder 本身不读取版本目录，也不保证 generation
-相对旧记录单调；`VersionedRuntimeStore.activateFirst` 只实现 generation 1 的首次落盘。详见
-[RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
+相对旧记录单调；store 的首次事务固定 generation 1，替换事务则以 trusted expected record
+checked `+1`。详见 [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
 
 ## 首次 current 事务
 
@@ -167,7 +167,21 @@ store 创建唯一 `.current.<uuid>.tmp`，以 `0600` 写入 sorted-key bytes，
 
 rename 成功后 current 已可见；store `fsync(root)` 并复验最终字节/inode/root。提交前错误或取消
 清理 temp；提交后迟到取消不回滚。同步失败返回 `currentVisible` 且 durability 未确认，同步后的
-错误返回 durable 状态。当前无 current read/decode、generation CAS 替换、rollback 或 resolve。
+错误返回 durable 状态。
+
+`activateReplacingCurrent` 接受调用方持有的、仅可编码的 expected record 作为 CAS capability。
+在同一锁内，磁盘 current 必须先后两次与 expected bytes/inode 精确一致；新 installed version
+和新 `0600` temp 也在 hook 后二次复验。新 record generation 必须是 expected generation 的
+checked `+1`。
+
+替换只调用 `renameatx_np(..., RENAME_SWAP)`，系统不支持时直接失败，不退化为覆盖 rename。
+swap 后先 `fsync(root)`，再验证新 current 和落到 temp 名下的旧 current 各自 bytes/inode；旧
+temp 仅在身份仍匹配时 unlink，之后第二次 `fsync(root)` 并终检新 current/root。stale expected、
+同大小篡改或异常 current 类型均失败关闭。
+
+swap 前取消清理新 temp、保留旧 current；swap 后绝不自动回换，后续错误以 `currentVisible` 和
+durability 状态报告。选择旧 installed/profile 再执行更高 generation CAS 可作为回滚机制基础，
+但显式 rollback 测试和产品 API 仍属后续。当前无 decode/resolve 或重启恢复。
 
 ## 性能验证
 

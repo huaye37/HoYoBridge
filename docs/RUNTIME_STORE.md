@@ -2,8 +2,7 @@
 
 `VersionedRuntimeStore` 把 managed-download runtime、`SafeArchivePlan` 和受控内容 source 组合成
 一个版本目录。正常路径发布全新版本；若相同 install ID 已存在，只在本次可信 expected receipt
-和 tree 与目标精确一致时复用。store 可首次创建 current，但仍不提供独立已有版本读取、current
-读取/替换、resolve 或 runtime 启动。
+和 tree 与目标精确一致时复用。store 可首次创建及 exact CAS 替换 current，但仍不提供独立已有版本读取、current decode/resolve、重启恢复或 runtime 启动。
 
 ## 目录布局
 
@@ -11,7 +10,7 @@
 runtime-root/                         # 调用方预先创建，owner，0700
   .publish.lock                      # 持久普通文件，0600，不删除
   current.json                       # activateFirst 成功后才存在，0600
-  .current.<uuid>.tmp                # 首次激活提交前的唯一临时文件
+  .current.<uuid>.tmp                # create/swap 使用的唯一临时文件
   .staging/                          # owner，0700
     <uuid>/
       payload/                       # store-owned SafeStagingExtractor 输出
@@ -37,8 +36,7 @@ runtime-root/                         # 调用方预先创建，owner，0700
 
 ## 输入预检
 
-创建文件系统事务前先拒绝非 managed-download、未确认再分发、空许可证、无效 artifact
-SHA-256/大小、不支持的 plan policy，以及 runtime 与 plan 大小错配。
+创建文件系统事务前先拒绝非 managed-download、未确认再分发、空许可证、无效 artifact SHA-256/大小、不支持的 plan policy，以及 runtime 与 plan 大小错配。
 
 `runtime.byteSize` 必须等于 `plan.archiveByteSize`。这是身份与解压膨胀比分母预检，不是新的
 磁盘可用空间检查；下载/CAS 容量检查仍属于现有 capacity preflight。
@@ -83,16 +81,10 @@ reverify payload、逐字节检查 receipt、核对 wrapper/root 身份。
 如果 `RENAME_EXCL` 返回 `EEXIST`，store 以本次安全输入重新构建出的 receipt 和 sealed candidate
 作为唯一 expected，不从已有 JSON 恢复信任：
 
-1. 目标必须是 root 同卷、owner、严格 `0700` 的真实目录，并通过 `O_NOFOLLOW` 打开。
-2. 目标 inventory 必须精确为 `install.json` 和 `payload`，不能有额外 entry。
-3. `install.json` 必须是 owner、`0600`、单链接普通文件，并与 expected sorted-key receipt 逐字节
-   一致；store 不 decode 它。
-4. store 使用目标 payload 的实际 device/inode 与 expected seal 构造复验 candidate，随后执行
-   `SafeStagingExtractor.reverify`，逐文件重哈希并拒绝缺失、额外、symlink 或元数据漂移。
-5. wrapper 复验会再次检查 receipt 和 payload 身份；结束前还要确认打开的目标目录与 prefix
-   中当前 install ID 仍是同一 device/inode。
-6. 全部通过后，只删除并同步本次 `.staging/<uuid>` wrapper，再复核 runtime root identity，返回
-   `InstalledRuntimeDisposition.reusedExisting`。
+目标必须是同卷 owner `0700` 真实目录，inventory 精确为 `install.json`/`payload`。`install.json`
+必须是 `0600` 单链接普通文件并与 expected bytes 完全一致；payload 用实际 device/inode 和
+expected seal 完整重哈希。wrapper、target path inode 与 root 终检全过后，才清理本地 wrapper
+并返回 `reusedExisting`；store 不 decode existing receipt。
 
 任一步失败都返回 `corruptExistingVersion`，保留并且不修改、覆盖、删除或修复 existing target；
 清理范围只限本次本地 wrapper。receipt 或 payload 即使只是同大小内容变化也会失败关闭。
@@ -110,7 +102,7 @@ reverify payload、逐字节检查 receipt、核对 wrapper/root 身份。
 
 调用方必须按 commit state 决定恢复动作，不能看到 error 就删除版本目录。
 
-## 首次 current 激活
+## Current create 与 exact CAS
 
 `activateFirst` 与 install 使用同一把持久 `.publish.lock`，固定构建 generation `1` 的
 `MGBCURRENT` record，并从 install record 重建 expected receipt/tree，对确定性版本路径执行完整
@@ -127,11 +119,22 @@ current 字节、继承的 temp inode 和 root identity。
 rename 前错误/取消会删除并同步 temp；rename 后迟到取消返回成功。提交后错误用
 `currentVisible(activationID:durabilityConfirmed:)` 区分 root 同步前后的状态。
 
+`activateReplacingCurrent` 接受调用方持有的 `Encodable` expected record 作为 capability，验证
+其格式并以 checked `generation + 1` 构建新 activation。在同一发布锁内，磁盘 current 必须在
+hook 前后都与 expected bytes/inode 精确一致；新 installed version 和新 temp 也二次复验。
+
+提交只使用 `RENAME_SWAP`，不支持时直接失败、没有覆盖 fallback。swap 后先 `fsync(root)`，再
+逐字节/逐 inode 核对新 current 与落到 temp 名下的旧 current；旧 temp 身份仍正确才 unlink，
+随后第二次 `fsync(root)` 并终检新 current/root。stale expected、同大小篡改或异常类型失败关闭。
+
+swap 前取消清理新 temp且旧 current 不变；swap 后不自动回换，错误以 committed state 报告。
+选择旧 installed/profile 再做更高 generation CAS 可作为回滚基础，但专用测试/API 尚未完成。
+
 ## 尚未完成
 
 - 固定版本 libarchive 和真实 ZIP/tar/7z 内容 source。
 - 脱离完整 install 事务的独立 trusted reopen。
-- current 的 trusted read/decode、generation compare-and-swap 替换、resolve、profile 状态恢复、
-  rollback 和启动授权；见 [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
+- current 的 trusted decode/resolve、重启恢复、专用 rollback API/测试和启动授权；见
+  [RUNTIME_ACTIVATION.md](RUNTIME_ACTIVATION.md)。
 - 版本/失败 staging GC、保留策略和磁盘配额管理。
 - Wine prefix 创建、游戏启动、登录、持续运行和性能验收。
