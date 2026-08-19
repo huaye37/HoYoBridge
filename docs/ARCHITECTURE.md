@@ -136,6 +136,17 @@ origin-only reference：继续精确绑定 shape/report、fresh branch tag 和�
 `ea1f952ad03a4218f39f3c89567aac56d03b1bd88252f116f1781249cd7b0485` 与 `requestCount=2`，
 随后按 `originReceiptOnlyNoManifestRequest` 硬停止。该 host/path 证据未自动进入下载 allowlist。
 
+manifest response metadata 必须再经过独立 `plan-manifest-metadata-cn` /
+`sample-manifest-metadata-cn` 和 `ALLOW_BRANCH_BUILD_MANIFEST_METADATA_CN_V1` gate。plan 将 exact
+`autopatchcn.yuanshen.com` origin、prefix path count/SHA、ASCII single-component manifest ID 规则、
+`application/octet-stream` request Accept、identity encoding 与 64 MiB declared-length 分类上限绑定为
+policy `32809f02f6843c6f8f9ea931f18c25d1bb68f3f410b286b46b79405eb64aff8b`。
+`StrictMainManifestRequestDecoder` 重新绑定 fresh branch tag、build shape/report、unique game、manifest ID
+和 origin pin，但返回类型不可编码且脱敏。metadata transport 在第三个 GET 收到 exact
+final URL/status 与 headers 后立即取消 body 交付；未知 Content-Type/Encoding 只输出规范化值 SHA，
+receipt 只留请求 path SHA 与 safe header classifications。当前 5 项测试全为 mock/tripwire，尚未
+执行该 manifest metadata live GET。
+
 ## Manifest zstd 字节门
 
 SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。

@@ -301,6 +301,21 @@ component count `5`、path SHA-256
 receipt 相同；输出后立即停止，没有 manifest 或 payload 请求。safe origin
 也不是官方真实性或该 host 已获下载授权的证明。
 
+manifest response metadata 另由 `plan-manifest-metadata-cn` / `sample-manifest-metadata-cn` 与
+`ALLOW_BRANCH_BUILD_MANIFEST_METADATA_CN_V1` gate 控制。plan policy
+`32809f02f6843c6f8f9ea931f18c25d1bb68f3f410b286b46b79405eb64aff8b` 绑定上述 exact
+origin/path pin、manifest ID 为 1...256 bytes ASCII unreserved single component、request template SHA
+`65f8d3ea14e740776deed2a458bf83b1a172e3d5b5cf11bf5879cb7261d362f5`、
+`Accept: application/octet-stream`、identity encoding、64 MiB declared-length 分类线与
+`metadataReceiptOnlyNoBodyNoPayload` 停止语义。
+
+`StrictMainManifestRequestDecoder` 继续要求 observed build shape/report、fresh branch tag 和唯一
+game selection，并将 manifest ID/url_prefix 与 exact origin pin 绑定为 non-Encodable/redacted
+request reference。metadata transport 只在第三个 GET 的 exact final URL/200 后分类
+Content-Type、Content-Encoding 与 Content-Length；unknown type/encoding 只输出 normalized SHA，然后在
+body 交付前取消。receipt 不含 manifest ID、完整 request path/header/body，也不产生 zstd/protobuf
+capability。当前 5 项 mock/tripwire 测试通过，未执行该 live metadata GET。
+
 ## Canonical descriptor-only decoder
 
 internal `ManifestReplayDescriptorDecoder` 读取 fixture descriptor 的 summary、evidence metadata 和

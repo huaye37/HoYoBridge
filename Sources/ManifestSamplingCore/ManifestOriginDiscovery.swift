@@ -58,7 +58,12 @@ enum ManifestOriginDiscoveryProfile {
   static func inspect(
     capability: ValidatedMainBuildOriginReference
   ) throws -> ValidatedManifestOriginCandidate {
-    let rawPrefix = capability.urlPrefix.rawValue
+    try inspect(rawPrefix: capability.urlPrefix.rawValue)
+  }
+
+  static func inspect(
+    rawPrefix: String
+  ) throws -> ValidatedManifestOriginCandidate {
     guard let components = URLComponents(string: rawPrefix),
       components.scheme == "https",
       let host = components.host,
