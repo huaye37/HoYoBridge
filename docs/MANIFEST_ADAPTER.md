@@ -146,7 +146,7 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前仍未实现 Replay fixture loader、chunk/diff leaf validator、JSON decoder、protobuf schema/
+当前仍未实现 Replay fixture loader、diff leaf validator、JSON decoder、protobuf schema/
 decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只证明领域模型和
 失败关闭 gate。
 
@@ -193,6 +193,33 @@ JSON decoder 只把已采样并列入 profile 的字段映射到领域模型。�
 不可进入公开输出或持久缓存索引。
 
 ## chunk protobuf 模型
+
+当前已经实现的 `ChunkManifestValidator` 不解析 protobuf，也不接触 field number、flags 或 URL；
+它只消费 internal `SemanticChunkManifest`。未来 wire decoder 必须先依据已审核 schema/profile 把
+protobuf 映射为 semantic candidate，未知 flags/wire type 在映射层作为 drift 失败，不能塞进
+validator 猜测。
+
+semantic validator 当前保证：
+
+- 只接受 `.game`，候选非空，entry 总数不超过 100,000，全部 reference 不超过 1,000,000。
+- path 使用与安全归档一致的相对路径边界：拒绝绝对/`~`/反斜杠/冒号/control、空组件、`.`/
+  `..`、首尾空白和尾点；深度 32、组件 255 bytes、总长 1,024 bytes。目录可有一个尾 slash，
+  文件不可；输出 NFC，并用固定 `en_US_POSIX` case-fold 拒绝碰撞。
+- 父目录可以隐式存在，但任何显式普通文件都不能成为另一 entry 的祖先。
+- 目录必须 0 bytes、无 whole MD5、无 references；普通文件必须有 32-hex whole MD5（规范为
+  小写），非空文件必须有 references，0-byte 文件必须没有范围。
+- semantic object ID 是 1–256 bytes 的 NFC/trimmed/non-control opaque string；compressed 与
+  uncompressed bytes 都大于零，uncompressed MD5 为 32-hex，compressed checksum 是 1–128 bytes
+  opaque string。这里不猜 checksum 算法或 wire 编码。
+- 每个 reference 的 `[fileOffset, fileOffset + uncompressedBytes)` 使用 checked arithmetic，必须
+  落在文件内。排序后非空文件必须从 0 开始、到 installedBytes 结束，且相邻范围首尾完全相等，
+  因而拒绝 leading/middle/trailing gap、重叠和越界。
+- 相同 object ID 的全部 metadata 必须完全相同；否则失败关闭。
+- `targetInstalledBytes` 对普通文件 installed bytes checked sum；
+  `referencedChunkCompressedBytes` 按每次 reference 累计 compressed bytes；
+  `uniqueChunkObjectBytes` 按一致 object ID 去重后 checked sum。
+- internal validated files/references/objects 按 UTF-8 稳定排序；公开结果只返回 count/size
+  `ChunkManifest` summary，不暴露 path、object ID、MD5 或 checksum leaf。
 
 固定证据中的 `Manifest` 映射为：
 
@@ -286,8 +313,8 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 领域模型、错误类型、summary coherence factory 和 evidence gate 已完成；下一步先实现
-   ReplayTransport、fixture loader 与 chunk/diff leaf validator，仍保持全程离线。
+1. 领域模型、summary coherence factory、evidence gate 和 pure semantic chunk validator 已完成；
+   下一步先实现 ReplayTransport、fixture loader 与 diff leaf validator，仍保持全程离线。
 2. 随后用合成 fixture 覆盖 full、无/有 preload、直接 patch 不可用、patch ID 去重、版本/类别
    不一致、非法大小/哈希/路径、cache 损坏、schema 漂移和 secret canary。
 3. 获得当前官方国服脱敏样本后，评审并新增首个 `ObservedEndpointProfile`；不能直接修改

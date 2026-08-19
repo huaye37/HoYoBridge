@@ -45,7 +45,8 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - `resolveCurrent` 在单一发布锁内限长 64 KiB 读取并 canonical decode current，两次 locked reopen installed，使用最新 `VerifiedCatalog`/request 重新 selector 与同 generation builder，并要求重建 record 精确相等；结束前再次核对 current bytes/inode 和 root。
 - resolve 支持新 store 实例的 current 重启恢复，并区分 missing/invalid/notAuthorized；其 capabilities 已验证可驱动 generation 2 CAS 后再次 resolve。返回值仍只是锁内瞬时快照，启动前须紧邻复验 selected runtime。
 - ManifestAdapter 首批公开 opaque `GameVersion`、仅 `.game` 的 validated request、四种显式 availability、build/patch 大小 summary、cache origin、过期时间和逐项 SHA-256 evidence；输出只能由 internal coherence factory 构造且不含 URL/password/package/header/path/token 等敏感字段。
-- `EvidenceGatedManifestAdapter` 当前严格失败关闭：fixture-only 因无 loader 返回 `fixtureUnavailable`，fresh-cache/reload 因无 endpoint evidence 返回 `missingEndpointEvidence`；不会网络查询。Replay loader、chunk/diff leaf validator、JSON/protobuf/zstd、cache store 和 live endpoint 均未实现。
+- internal `ChunkManifestValidator` 已能校验纯 semantic candidate：安全归档路径/NFC case-fold、文件祖先、10 万 entry/100 万 reference、连续无洞且完整覆盖的文件范围、同 object ID 元数据一致，以及 checked target/referenced/unique 聚合；public `ChunkManifest` 仍只有 summary，不暴露 path/object/hash leaf。
+- `EvidenceGatedManifestAdapter` 当前严格失败关闭：fixture-only 因无 loader 返回 `fixtureUnavailable`，fresh-cache/reload 因无 endpoint evidence 返回 `missingEndpointEvidence`；不会网络查询。Replay loader、diff leaf validator、JSON/protobuf/zstd、cache store 和 live endpoint 均未实现。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
 
 ## 运行
