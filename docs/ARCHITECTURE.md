@@ -89,6 +89,14 @@ A1 shape/count、report/receipt caps 与 `receiptOnlyNoCapabilityNoFollowup`。�
 `pre_download=null`，其余字段只保留 key SHA-256/shape。没有 semantic branch capability 或 getBuild
 接线，也未发后续请求。
 
+`StrictCNBranchSemanticDecoder` 是下一层 internal mock-only gate。它只在同一 owned body 已通过
+duplicate-aware scanner、A1 shape SHA 与 A1b report SHA/size/count exact pin 后，才使用 private
+`Decodable` DTO 读取 `game{id,biz}` 与 main slot；unknown values 虽不映射，但其 key/shape 已被 report
+pin 绑定。game ID 必须精确等于固定 request，opaque values 只做非空、UTF-8 byte cap、首尾空白/control
+拒绝，不 trim/normalize。返回 capability 的 binding 覆盖 request/transport/body/shape/report 与全部原始
+slot values；类型不 Encodable/Decodable 且 description/debug/Mirror 脱敏。当前没有 CLI/live/getBuild
+consumer，Swift `String` 也不承诺内存 zeroize。
+
 ## Manifest zstd 字节门
 
 SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。

@@ -228,6 +228,17 @@ branch/getBuild capability，也未发后续请求。
 `d1a1c362651af80e00f3edf924ede8060c24213db5ca58086ae20b9beb820496`。这些 hash 只允许用于冻结/比对
 schema，不可反向猜 key 名或据此读取 scalar value。
 
+internal `StrictCNBranchSemanticDecoder` 以 observed semantic policy v1 固定 request identity、A1 shape
+policy/SHA/count 与 A1b report policy/SHA/size。输入 `Data` 先 detached-copy，并再次通过 strict scanner
+与 exact pins；只有之后 private `Decodable` DTO 才读取 `game.id/biz` 与 main
+`tag/branch/package_id/password`。`game.id` 必须等于固定 request game ID；opaque values 必须非空、
+无首尾空白/control，按 UTF-8 bytes 分别限制为 128/256 并受 2,048-byte 总 cap。unknown scalar
+values 不映射，但其完整 key-hash/shape 已由 report pin 约束。成功 capability 的 domain-separated binding
+覆盖 semantic policy、request/transport policy、body/shape/report SHA 与全部 slot raw values；capability/
+slot/secret wrappers 均不可编码且全 surface 脱敏。该 decoder 当前仅由 synthetic policy/mock tests 验证，
+production observed policy 只接受本次 A1b pins；没有 CLI/live transport/getBuild consumer，也不保证 Swift
+内存中的 secret 可可靠 zeroize。
+
 ## Canonical descriptor-only decoder
 
 internal `ManifestReplayDescriptorDecoder` 读取 fixture descriptor 的 summary、evidence metadata 和

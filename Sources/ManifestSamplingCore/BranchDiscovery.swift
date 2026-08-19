@@ -38,6 +38,8 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case duplicateJSONKey
   case resourceLimit
   case shapeReportLimit
+  case semanticShapeRejected
+  case semanticValueRejected
 
   package var safeCode: String {
     switch self {
@@ -61,6 +63,8 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .duplicateJSONKey: "duplicate-json-key"
     case .resourceLimit: "resource-limit"
     case .shapeReportLimit: "shape-report-limit"
+    case .semanticShapeRejected: "semantic-shape-rejected"
+    case .semanticValueRejected: "semantic-value-rejected"
     }
   }
 }
