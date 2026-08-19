@@ -143,7 +143,7 @@ public enum RuntimeActivationIdentityBuilder {
     return digest.finalize()
   }
 
-  private static func activationID(_ record: RuntimeActivationRecord) -> String {
+  static func activationID(_ record: RuntimeActivationRecord) -> String {
     var digest = CanonicalSHA256Builder(domain: Array("MGBCURRENT".utf8))
     digest.append(record.schemaVersion)
     digest.append(record.generation)

@@ -205,7 +205,7 @@ public enum RuntimeInstallIdentityBuilder {
       }
   }
 
-  private static func makeInstallID(
+  static func makeInstallID(
     runtimeID: String,
     runtimeDefinitionSHA256: String,
     artifactSHA256: String,

@@ -2,8 +2,8 @@
 
 `RuntimeActivationIdentityBuilder` 把一次经过兼容选择的 runtime/profile 决策和一个安装版本收敛
 为 `RuntimeActivationRecord`。store 可首次写入 generation 1，并以调用方持有的 trusted expected
-record 做 exact CAS 替换；`rollbackCurrent` 复用同一 CAS 选择旧目标。当前仍不 decode/resolve
-current，也不支持重启恢复。
+record 做 exact CAS 替换；`rollbackCurrent` 复用同一 CAS 选择旧目标。内部 decoder 可重建自洽
+record，但当前仍无 current 文件读取/resolve 或重启恢复。
 
 ## 输入与选择
 
@@ -110,12 +110,13 @@ swap 前取消保留旧 current并清理新 temp；swap 后不自动回换，任
 
 ## 编码与信任边界
 
-`RuntimeActivationRecord` 是 `Encodable`、`Equatable`、`Sendable`，不是 `Decodable`。编码输出
-可由 store 写入或 CAS 替换 current，但不能把任意磁盘 JSON 直接恢复成可信启动能力。
+`RuntimeActivationRecord` 是 `Encodable`、`Equatable`、`Sendable`，不是 `Decodable`。内部
+decoder 经 untrusted DTO、ack/tier/activationID 和 canonical exact bytes 检查后才能重建自洽值；
+这仍不能把任意磁盘 JSON 提升为可信启动能力。
 
 当前没有：
 
-- `current.json` 的 trusted decode/resolve 和重启恢复。
+- `current.json` 的安全文件读取、resolve 和重启恢复。
 - 脱离激活事务的独立版本目录 trusted reopen API。
 - 更多 rollback 故障测试、面向用户流程与恢复策略。
 - 失败后的文件系统、版本目录或内容寻址缓存 rollback。
