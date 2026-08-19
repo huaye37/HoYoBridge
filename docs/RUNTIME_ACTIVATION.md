@@ -3,7 +3,7 @@
 `RuntimeActivationIdentityBuilder` 把一次经过兼容选择的 runtime/profile 决策和一个安装版本收敛
 为 `RuntimeActivationRecord`。store 可首次写入 generation 1，并以调用方持有的 trusted expected
 record 做 exact CAS 替换；`rollbackCurrent` 复用同一 CAS 选择旧目标。内部 decoder 可重建自洽
-record，但当前仍无 current 文件读取/resolve 或重启恢复。
+record；`resolveCurrent` 可在新 store 实例中恢复 current，但结果只是锁内 snapshot。
 
 ## 输入与选择
 
@@ -115,10 +115,13 @@ swap 前取消保留旧 current并清理新 temp；swap 后不自动回换，任
 decoder 经 untrusted DTO、ack/tier/activationID 和 canonical exact bytes 检查后才能重建自洽值；
 这仍不能把任意磁盘 JSON 提升为可信启动能力。
 
+`resolveCurrent` 已实现 64 KiB canonical current read、两次 installed reopen、latest
+selector/ack、同 generation builder exact equality 和 final current/root 复验；返回值仍只是
+锁内 snapshot。
+
 当前没有：
 
-- `current.json` 的安全文件读取、resolve 和重启恢复。
-- current reader/resolve 与重启恢复；installed reopen 已实现但不单独授权启动。
+- 将 resolved snapshot 紧邻接入实际启动并在 launch 前再复验。
 - 更多 rollback 故障测试、面向用户流程与恢复策略。
 - 失败后的文件系统、版本目录或内容寻址缓存 rollback。
 - Wine prefix 切换、游戏启动、登录、持续运行或性能验收。

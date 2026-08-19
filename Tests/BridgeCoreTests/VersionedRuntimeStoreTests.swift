@@ -837,6 +837,229 @@ struct VersionedRuntimeStoreTests {
     }
   }
 
+  @Test
+  func newStoreResolvesCurrentThroughLatestCatalog() throws {
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let resolved = try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+        in: active.activation.catalog,
+        request: active.activation.request
+      )
+      #expect(resolved.current == active.current)
+      #expect(resolved.installed.record == active.installed.record)
+      #expect(resolved.installed.disposition == .reopenedExisting)
+      #expect(resolved.decision.profile.id == active.current.profileID)
+      #expect(resolved.decision.runtime.id == active.current.runtimeID)
+    }
+  }
+
+  @Test
+  func resolvedCapabilitiesDriveNextCASAfterRestart() throws {
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let reopenedStore = VersionedRuntimeStore(rootURL: root)
+      let resolved = try reopenedStore.resolveCurrent(
+        in: active.activation.catalog,
+        request: active.activation.request
+      )
+      let second = try reopenedStore.activateReplacingCurrent(
+        installed: resolved.installed,
+        verifiedCatalog: active.activation.catalog,
+        request: active.activation.request,
+        expectedCurrent: resolved.current
+      )
+      let resolvedAgain = try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+        in: active.activation.catalog,
+        request: active.activation.request
+      )
+
+      #expect(second.generation == 2)
+      #expect(resolvedAgain.current == second)
+      #expect(resolvedAgain.installed.record == resolved.installed.record)
+      #expect(try directoryNames(root).filter { $0.hasPrefix(".current.") }.isEmpty)
+    }
+  }
+
+  @Test
+  func resolveRejectsMissingNoncanonicalTamperedAndSymlinkCurrent() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let installed = try VersionedRuntimeStore(rootURL: root).install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let activation = try activationInputs(for: fixture.runtime)
+      #expect(throws: VersionedRuntimeStoreError.currentMissing) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: activation.catalog, request: activation.request)
+      }
+      #expect(FileManager.default.fileExists(atPath: installed.versionURL.path))
+    }
+
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let current = root.appendingPathComponent("current.json")
+      var noncanonical = Data([0x20])
+      noncanonical.append(try Data(contentsOf: current))
+      try overwriteStoreFile(current, with: noncanonical)
+      #expect(throws: VersionedRuntimeStoreError.currentInvalid) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: active.activation.catalog, request: active.activation.request)
+      }
+    }
+
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let current = root.appendingPathComponent("current.json")
+      var damaged = try Data(contentsOf: current)
+      damaged[damaged.count / 2] ^= 1
+      try overwriteStoreFile(current, with: damaged)
+      #expect(throws: VersionedRuntimeStoreError.currentInvalid) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: active.activation.catalog, request: active.activation.request)
+      }
+    }
+
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let current = root.appendingPathComponent("current.json")
+      let outside = root.appendingPathComponent("outside-resolve")
+      try Data("outside".utf8).write(to: outside)
+      guard unlink(current.path) == 0 else { throw currentStoreTestPOSIXError() }
+      try FileManager.default.createSymbolicLink(at: current, withDestinationURL: outside)
+      #expect(throws: VersionedRuntimeStoreError.currentInvalid) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: active.activation.catalog, request: active.activation.request)
+      }
+    }
+  }
+
+  @Test
+  func resolveRejectsChangedCatalogProfileAndRevokedRuntime() throws {
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let changedPayload = VerifiedCatalog(
+        catalog: active.activation.catalog.catalog,
+        payloadSHA256: String(repeating: "f", count: 64)
+      )
+      #expect(throws: VersionedRuntimeStoreError.currentNotAuthorized) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: changedPayload, request: active.activation.request)
+      }
+
+      let originalProfile = try #require(active.activation.catalog.catalog.profiles.first)
+      let changedProfile = CompatibilityProfile(
+        id: originalProfile.id, revision: originalProfile.revision + 1,
+        gameID: originalProfile.gameID, gameVersion: originalProfile.gameVersion,
+        gameBuildFingerprint: originalProfile.gameBuildFingerprint,
+        macOS: originalProfile.macOS, architectures: originalProfile.architectures,
+        requiredMetalFamilies: originalProfile.requiredMetalFamilies,
+        requiresRosetta: originalProfile.requiresRosetta, tier: originalProfile.tier,
+        verification: originalProfile.verification, runtimeID: originalProfile.runtimeID,
+        priority: originalProfile.priority, launchArguments: ["--changed"],
+        environment: originalProfile.environment, disclosures: originalProfile.disclosures,
+        verificationRecords: originalProfile.verificationRecords
+      )
+      let changedCatalog = copyCatalog(
+        active.activation.catalog.catalog,
+        runtimes: active.activation.catalog.catalog.runtimes,
+        profiles: [changedProfile]
+      )
+      #expect(throws: VersionedRuntimeStoreError.currentNotAuthorized) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: VerifiedCatalog(
+            catalog: changedCatalog,
+            payloadSHA256: active.activation.catalog.payloadSHA256
+          ),
+          request: active.activation.request
+        )
+      }
+
+      let revoked = copyCatalog(
+        active.activation.catalog.catalog,
+        runtimes: active.activation.catalog.catalog.runtimes,
+        profiles: active.activation.catalog.catalog.profiles,
+        revocations: .init(runtimeIDs: [active.installed.record.runtimeID])
+      )
+      #expect(
+        throws: VersionedRuntimeStoreError.untrustedRuntime(active.installed.record.runtimeID)
+      ) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: VerifiedCatalog(
+            catalog: revoked,
+            payloadSHA256: active.activation.catalog.payloadSHA256
+          ),
+          request: active.activation.request
+        )
+      }
+    }
+  }
+
+  @Test
+  func resolveExperimentalCurrentRequiresAcknowledgementAgain() throws {
+    try withPrivateRoot { root in
+      let runtime = RuntimeDefinition(
+        id: "runtime-experimental", backend: .dxmt, version: "1.0.0",
+        verification: .candidate, acquisition: .managedDownload,
+        sourceURL: "https://example.invalid/runtime.zip", byteSize: 20,
+        sha256: artifactSHA256, license: "MIT", redistributable: true)
+      let fixture = try makeFixture(runtime: runtime)
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: runtime, plan: fixture.plan, source: fixture.source())
+      let profile = CatalogTestFixtures.experimentalProfile(runtimeID: runtime.id)
+      let catalog = CatalogTestFixtures.verifiedCatalog(
+        CatalogTestFixtures.catalog(runtimes: [runtime], profiles: [profile]))
+      let acknowledgement = CompatibilitySelector.acknowledgement(for: profile, in: catalog)
+      let accepted = CatalogTestFixtures.request(
+        mode: .experimental, preferredProfileID: profile.id,
+        acknowledgements: [acknowledgement])
+      _ = try store.activateFirst(
+        installed: installed, verifiedCatalog: catalog, request: accepted)
+
+      #expect(
+        throws: CompatibilitySelectionError.acknowledgementRequired(
+          acknowledgement, disclosures: profile.disclosures)
+      ) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: catalog,
+          request: CatalogTestFixtures.request(
+            mode: .experimental, preferredProfileID: profile.id)
+        )
+      }
+    }
+  }
+
+  @Test
+  func resolveRejectsTamperedPayloadAndWrongInstallReference() throws {
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      try overwriteStoreFile(
+        active.installed.versionURL.appendingPathComponent("payload/bin/tool"),
+        with: Data("evil".utf8))
+      #expect(throws: VersionedRuntimeStoreError.corruptExistingVersion(active.current.installID)) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: active.activation.catalog, request: active.activation.request)
+      }
+    }
+
+    try withPrivateRoot { root in
+      let active = try prepareFirstActivation(in: root)
+      let wrong = activationReplacingInstallID(
+        active.current,
+        installID: String(repeating: "0", count: 64)
+      )
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.sortedKeys]
+      try overwriteStoreFile(
+        root.appendingPathComponent("current.json"),
+        with: encoder.encode(wrong)
+      )
+      #expect(throws: (any Error).self) {
+        try VersionedRuntimeStore(rootURL: root).resolveCurrent(
+          in: active.activation.catalog, request: active.activation.request)
+      }
+    }
+  }
+
   private struct Fixture {
     let runtime: RuntimeDefinition
     let plan: SafeArchivePlan
@@ -898,29 +1121,58 @@ struct VersionedRuntimeStoreTests {
     )
   }
 
+  private func activationReplacingInstallID(
+    _ value: RuntimeActivationRecord,
+    installID: String
+  ) -> RuntimeActivationRecord {
+    func copy(_ activationID: String) -> RuntimeActivationRecord {
+      RuntimeActivationRecord(
+        schemaVersion: value.schemaVersion, activationID: activationID,
+        generation: value.generation, catalogRevision: value.catalogRevision,
+        catalogPayloadSHA256: value.catalogPayloadSHA256,
+        catalogChannel: value.catalogChannel, selectionMode: value.selectionMode,
+        acknowledgementSHA256: value.acknowledgementSHA256,
+        profileID: value.profileID, profileRevision: value.profileRevision,
+        profileDefinitionSHA256: value.profileDefinitionSHA256,
+        disclosureSHA256: value.disclosureSHA256, gameID: value.gameID,
+        gameVersion: value.gameVersion, gameBuildFingerprint: value.gameBuildFingerprint,
+        runtimeID: value.runtimeID,
+        runtimeDefinitionSHA256: value.runtimeDefinitionSHA256,
+        installID: installID, artifactSHA256: value.artifactSHA256,
+        planPolicyVersion: value.planPolicyVersion, planSHA256: value.planSHA256,
+        treeSealVersion: value.treeSealVersion, treeSHA256: value.treeSHA256,
+        compatibilityTier: value.compatibilityTier
+      )
+    }
+    let unsigned = copy("")
+    return copy(RuntimeActivationIdentityBuilder.activationID(unsigned))
+  }
+
   private func copyCatalog(
     _ catalog: CompatibilityCatalog,
     runtimes: [RuntimeDefinition],
-    revocations: RevocationList
+    profiles: [CompatibilityProfile]? = nil,
+    revocations: RevocationList = .init()
   ) -> CompatibilityCatalog {
     CompatibilityCatalog(
       schemaVersion: catalog.schemaVersion, revision: catalog.revision,
       catalogVersion: catalog.catalogVersion, channel: catalog.channel,
       issuedAt: catalog.issuedAt, expiresAt: catalog.expiresAt,
       minimumClientVersion: catalog.minimumClientVersion, games: catalog.games,
-      runtimes: runtimes, profiles: catalog.profiles, revocations: revocations
+      runtimes: runtimes, profiles: profiles ?? catalog.profiles, revocations: revocations
     )
   }
 
-  private func makeFixture() throws -> Fixture {
+  private func makeFixture(runtime suppliedRuntime: RuntimeDefinition? = nil) throws -> Fixture {
     let descriptors = [
       ArchiveEntryDescriptor(
         path: "bin/", kind: .directory, declaredSize: 0, permissions: 0o755),
       ArchiveEntryDescriptor(
         path: "bin/tool", kind: .regularFile, declaredSize: 4, permissions: 0o755),
     ]
-    return Fixture(
-      runtime: RuntimeDefinition(
+    let runtime =
+      suppliedRuntime
+      ?? RuntimeDefinition(
         id: "runtime.test",
         backend: .dxmt,
         version: "1.2.3",
@@ -931,10 +1183,15 @@ struct VersionedRuntimeStoreTests {
         sha256: artifactSHA256,
         license: "MIT",
         redistributable: true
+      )
+    return Fixture(
+      runtime: runtime,
+      plan: try SafeArchivePlanner.plan(
+        entries: descriptors,
+        archiveByteSize: try #require(runtime.byteSize)
       ),
-      plan: try SafeArchivePlanner.plan(entries: descriptors, archiveByteSize: 20),
       descriptors: descriptors,
-      artifactSHA256: artifactSHA256
+      artifactSHA256: try #require(runtime.sha256?.lowercased())
     )
   }
 

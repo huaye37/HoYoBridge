@@ -25,6 +25,7 @@
 19. `rollbackCurrent` 显式薄包装：选择目标旧 installed/profile，以最新可信 catalog/request 和 trusted expected 重新 selector/full verify，并通过同一 CAS 生成更高 generation 的新 activation。
 20. 内部 `RuntimeRecordDecoder`：untrusted DTO、128 MiB/64 KiB 与 depth 64 预检、install path/limits/case-fold/tree/installID、activation ack/tier/activationID，以及 canonical exact bytes 拒绝。
 21. `reopenInstalled`：仅 install ID + `VerifiedCatalog`、安全 dirfd/发布锁、128 MiB bounded canonical receipt、唯一 managed/nonblocked/nonrevoked runtime identity cross-check、payload full rehash 和 target/root 终检。
+22. `resolveCurrent`：单一发布锁、64 KiB bounded canonical current、两次 locked installed reopen、最新 catalog/request selector/ack、同 generation builder exact equality，以及 final current/root identity。
 
 ## 真实状态
 
@@ -36,15 +37,15 @@
 - sealed tree 现在可在 store 持锁的同一调用链中发布为 fresh version；它仍不构成持久启动授权。
 - 安装 identity/record 会写入新版本目录；已有目标只有与本次可信 expected receipt/tree 精确一致时才复用，不 decode、不修改或修复，损坏目标失败关闭。
 - installed version 可跨 store 实例以 `reopenedExisting` 恢复，但这不是同 uid 篡改的密码学来源证明；尚无版本 GC，也未通过真实 libarchive 下载/解压运行时。
-- activation 可首次创建、exact CAS 替换或显式 rollback `current.json`，但 expected capability 必须由调用方持有；尚无 current decode/resolve 或重启恢复。rollback 已覆盖 A→B→A 单路径，更多故障测试与产品流程仍待补充。
-- install/current JSON 可由内部 decoder 重建为自洽 record；install reader 已接入 reopen full verify，current reader/resolve 仍未实现。decoder/reopen 都不授权启动，仍须最新可信 catalog/request 重新 selector。
+- activation 可首次创建、CAS、rollback，并可由新 store 实例 resolve current；rollback 已覆盖 A→B→A，更多故障测试与产品流程仍待补充。
+- install/current reader 已分别接入 reopen/resolve full verify，但 resolved 结果只是锁内 snapshot，不授权长期启动；启动仍须最新可信 catalog/request 与紧邻复验。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：17 个测试套件、153 项测试全部通过；除原有覆盖外，新增跨 store reopen、receipt/payload 篡改、unknown/revoked/changed runtime、无效 ID、target symlink 和 noncanonical receipt 拒绝。
+- `swift test`：17 个测试套件、159 项测试全部通过；除原有覆盖外，新增跨 store current resolve、resolved capabilities 驱动 generation 2 CAS 后再次 resolve，以及 missing/noncanonical/tampered/symlink current、catalog/profile/revocation、实验 ack、payload 和 install 引用拒绝。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -54,6 +55,6 @@
 
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
-3. 把内部 decoder 接入 current 安全读取/resolve 与重启恢复，并补更多 rollback 流程与 GC；reopened install 仍须最新 selector 才能启动。
+3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
 4. 先用脱敏 fixture 实现国服 ManifestAdapter 的离线领域模型、decoder 和漂移测试；获得当前样本并审核 endpoint profile 后，才允许只读 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

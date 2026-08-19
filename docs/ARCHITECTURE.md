@@ -35,7 +35,7 @@
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1、sealed tree 发布/复用和 catalog-bound `reopenInstalled`；后续负责 GC 和运行时版本管理。
-10. Launcher 层：当前完成 `MGBCURRENT` v1、首次发布、exact CAS、显式 rollback 和内部自洽 record decoder；后续负责文件读取/resolve、重启恢复和启动。
+10. Launcher 层：当前完成 `MGBCURRENT` v1、首次发布、exact CAS、rollback，以及 current resolve/重启恢复；后续负责紧邻启动的复验与实际启动。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
 ## 兼容目录选择规则
@@ -183,7 +183,7 @@ swap 前取消清理新 temp、保留旧 current；swap 后绝不自动回换，
 durability 状态报告。`rollbackCurrent` 仅把目标旧 installed/profile、调用方提供的最新可信
 catalog/request 和 trusted expected 交给同一 CAS；selector 与 installed full verify 都重新执行，
 generation checked `+1`。A→B→A 生成 1→2→3 和新的 activation ID；stale expected 仍拒绝。
-当前无 decode/resolve 或重启恢复，更多回滚故障测试与面向用户流程仍属后续。
+更多回滚故障测试与面向用户流程仍属后续。
 
 内部 `RuntimeRecordDecoder` 只通过 untrusted `Decodable` DTO 接触 JSON：install/activation 分别限制
 128 MiB/64 KiB，解码前限制 depth 64。install 重验 path/default limits/NFC case-fold、tree seal 和
@@ -194,8 +194,13 @@ install ID；activation 重验 ack/tier 与 activation ID。最终 sorted-key �
 `.publish.lock` 下以 dirfd/O_NOFOLLOW 打开目标，限长 128 MiB 读取 receipt，并用内部 canonical
 decoder 重建 record。catalog 必须恰有一个同 ID、managed、未 blocked/撤销且 definition/artifact
 一致的 runtime；随后完整重哈希 payload，终检 target/root identity，返回 `reopenedExisting`。
-它不是同 uid 篡改的密码学来源证明；启动仍需最新 catalog/request 的 selector，current resolve
-也尚未实现。
+它不是同 uid 篡改的密码学来源证明；启动仍需最新 catalog/request 的 selector。
+
+`resolveCurrent` 在同一 `.publish.lock` 下限长 64 KiB 读取 canonical current，先 locked reopen
+installed，再以调用方提供的最新 `VerifiedCatalog`/request 重新运行 selector 和同 generation
+activation builder；重建 record 必须与 current 精确相等。随后第二次 locked reopen installed，
+终检 current bytes/inode 与 root，返回包含 current/installed/decision 的 snapshot。missing、非法
+record 与未授权分别失败。锁在返回时释放，因此启动仍须紧邻使用前再次复验 selected runtime。
 
 ## 性能验证
 

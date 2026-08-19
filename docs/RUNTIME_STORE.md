@@ -2,7 +2,7 @@
 
 `VersionedRuntimeStore` 把 managed-download runtime、`SafeArchivePlan` 和受控内容 source 组合成
 一个版本目录。正常路径发布全新版本；若相同 install ID 已存在，只在本次可信 expected receipt
-和 tree 与目标精确一致时复用。store 可按 install ID + `VerifiedCatalog` 安全 reopen installed，也可创建/CAS current；仍无 current resolve 或 runtime 启动。
+和 tree 与目标精确一致时复用。store 可安全 reopen installed、创建/CAS/rollback current，并在新实例中 resolve current；仍无 runtime 启动。
 
 ## 目录布局
 
@@ -135,6 +135,6 @@ A→B→A 为 1→2→3 且产生新 activation ID；stale expected 失败。更
 ## 尚未完成
 
 - 固定版本 libarchive 和真实 ZIP/tar/7z 内容 source。
-- current reader/resolve 与重启恢复；reopened install 仍须最新 selector 才能启动。
+- 将 `resolveCurrent` 返回的锁内 snapshot 紧邻接入实际启动，并在 launch 前再复验。
 - 版本/失败 staging GC、保留策略和磁盘配额管理。
 - Wine prefix 创建、游戏启动、登录、持续运行和性能验收。

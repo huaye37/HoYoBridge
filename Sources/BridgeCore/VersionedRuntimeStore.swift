@@ -15,6 +15,9 @@ public enum VersionedRuntimeStoreError: Error, Equatable, Sendable {
   case currentSwapUnsupported(Int32)
   case invalidInstallID
   case untrustedRuntime(String)
+  case currentMissing
+  case currentInvalid
+  case currentNotAuthorized
   case publishFailed(Int32)
   case cleanupFailed
 }
@@ -44,6 +47,13 @@ public struct InstalledRuntimeVersion: Equatable, Sendable {
   public let versionURL: URL
   public let record: RuntimeInstallRecord
   public let disposition: InstalledRuntimeDisposition
+}
+
+/// A lock-scoped snapshot. Launch must reverify the selected runtime before use.
+public struct ResolvedRuntimeCurrent: Equatable, Sendable {
+  public let current: RuntimeActivationRecord
+  public let installed: InstalledRuntimeVersion
+  public let decision: CompatibilityDecision
 }
 
 public struct VersionedRuntimeStore {
@@ -833,6 +843,111 @@ public struct VersionedRuntimeStore {
     )
   }
 
+  public func resolveCurrent(
+    in verifiedCatalog: VerifiedCatalog,
+    request: CompatibilityRequest
+  ) throws -> ResolvedRuntimeCurrent {
+    let rootDescriptor = try Self.openRoot(rootURL)
+    defer { _ = close(rootDescriptor) }
+    var rootMetadata = stat()
+    guard fstat(rootDescriptor, &rootMetadata) == 0,
+      Self.rootPathMatches(rootURL, metadata: rootMetadata)
+    else {
+      throw VersionedRuntimeStoreError.unsafeRuntimeRoot
+    }
+    let lockDescriptor = try Self.acquirePublishLock(
+      rootDescriptor: rootDescriptor,
+      rootDevice: rootMetadata.st_dev
+    )
+    defer {
+      _ = flock(lockDescriptor, LOCK_UN)
+      _ = close(lockDescriptor)
+    }
+    var currentPath = stat()
+    guard fstatat(rootDescriptor, "current.json", &currentPath, AT_SYMLINK_NOFOLLOW) == 0 else {
+      if errno == ENOENT { throw VersionedRuntimeStoreError.currentMissing }
+      throw Self.currentPOSIXError()
+    }
+    guard Self.isPrivateRegularFile(currentPath, rootDevice: rootMetadata.st_dev) else {
+      throw VersionedRuntimeStoreError.currentInvalid
+    }
+    let currentFile: BoundedFile
+    let current: RuntimeActivationRecord
+    do {
+      currentFile = try Self.readBoundedFile(
+        parentDescriptor: rootDescriptor,
+        name: "current.json",
+        rootDevice: rootMetadata.st_dev,
+        maximumBytes: RuntimeRecordDecoder.maximumActivationBytes
+      )
+      current = try RuntimeRecordDecoder.decodeActivation(currentFile.data)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw VersionedRuntimeStoreError.currentInvalid
+    }
+    let installed = try reopenInstalledLocked(
+      installID: current.installID,
+      verifiedCatalog: verifiedCatalog,
+      rootDescriptor: rootDescriptor,
+      rootMetadata: rootMetadata
+    )
+    let decision = try CompatibilitySelector.select(from: verifiedCatalog, request: request)
+    let rebuilt: RuntimeActivationRecord
+    do {
+      rebuilt = try RuntimeActivationIdentityBuilder.build(
+        installed: installed,
+        verifiedCatalog: verifiedCatalog,
+        request: request,
+        generation: current.generation
+      )
+    } catch let error as CompatibilitySelectionError {
+      throw error
+    } catch {
+      throw VersionedRuntimeStoreError.currentNotAuthorized
+    }
+    guard rebuilt == current,
+      decision.profile.id == current.profileID,
+      decision.profile.revision == current.profileRevision,
+      decision.runtime.id == current.runtimeID,
+      decision.runtime.definitionDigest == current.runtimeDefinitionSHA256
+    else {
+      throw VersionedRuntimeStoreError.currentNotAuthorized
+    }
+    let finalInstalled = try reopenInstalledLocked(
+      installID: current.installID,
+      verifiedCatalog: verifiedCatalog,
+      rootDescriptor: rootDescriptor,
+      rootMetadata: rootMetadata
+    )
+    guard finalInstalled.record == installed.record,
+      finalInstalled.versionURL == installed.versionURL
+    else {
+      throw VersionedRuntimeStoreError.corruptExistingVersion(current.installID)
+    }
+    do {
+      try Self.verifyExactFile(
+        parentDescriptor: rootDescriptor,
+        name: "current.json",
+        expected: currentFile.data,
+        identity: currentFile.identity,
+        rootDevice: rootMetadata.st_dev
+      )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw VersionedRuntimeStoreError.currentInvalid
+    }
+    guard Self.rootPathMatches(rootURL, metadata: rootMetadata) else {
+      throw VersionedRuntimeStoreError.unsafeRuntimeRoot
+    }
+    return ResolvedRuntimeCurrent(
+      current: current,
+      installed: finalInstalled,
+      decision: decision
+    )
+  }
+
   public func reopenInstalled(
     installID: String,
     in verifiedCatalog: VerifiedCatalog
@@ -856,6 +971,34 @@ public struct VersionedRuntimeStore {
       _ = flock(lockDescriptor, LOCK_UN)
       _ = close(lockDescriptor)
     }
+    return try reopenInstalledLocked(
+      installID: installID,
+      verifiedCatalog: verifiedCatalog,
+      rootDescriptor: rootDescriptor,
+      rootMetadata: rootMetadata
+    )
+  }
+
+  private struct OpenedDirectory {
+    let descriptor: Int32
+    let metadata: stat
+  }
+
+  private struct ReceiptIdentity {
+    let metadata: stat
+  }
+
+  private struct BoundedFile {
+    let data: Data
+    let identity: ReceiptIdentity
+  }
+
+  private func reopenInstalledLocked(
+    installID: String,
+    verifiedCatalog: VerifiedCatalog,
+    rootDescriptor: Int32,
+    rootMetadata: stat
+  ) throws -> InstalledRuntimeVersion {
     let versions = try Self.openExistingDirectory(
       named: "versions", parent: rootDescriptor, rootDevice: rootMetadata.st_dev)
     defer { _ = close(versions.descriptor) }
@@ -868,7 +1011,6 @@ public struct VersionedRuntimeStore {
       .appendingPathComponent("versions", isDirectory: true)
       .appendingPathComponent(prefixName, isDirectory: true)
       .appendingPathComponent(installID, isDirectory: true)
-
     let receipt: Data
     let record: RuntimeInstallRecord
     do {
@@ -915,15 +1057,6 @@ public struct VersionedRuntimeStore {
       record: record,
       disposition: .reopenedExisting
     )
-  }
-
-  private struct OpenedDirectory {
-    let descriptor: Int32
-    let metadata: stat
-  }
-
-  private struct ReceiptIdentity {
-    let metadata: stat
   }
 
   private static func openRoot(_ url: URL) throws -> Int32 {
@@ -1402,7 +1535,7 @@ public struct VersionedRuntimeStore {
       else {
         throw VersionedRuntimeStoreError.unsafeStoreEntry
       }
-      let data = try readBoundedFile(
+      let bounded = try readBoundedFile(
         parentDescriptor: descriptor,
         name: "install.json",
         rootDevice: rootDevice,
@@ -1420,7 +1553,7 @@ public struct VersionedRuntimeStore {
       let completedDescriptor = descriptor
       descriptor = -1
       guard close(completedDescriptor) == 0 else { throw currentPOSIXError() }
-      return data
+      return bounded.data
     } catch {
       if descriptor >= 0 { _ = close(descriptor) }
       throw error
@@ -1432,7 +1565,7 @@ public struct VersionedRuntimeStore {
     name: String,
     rootDevice: dev_t,
     maximumBytes: Int
-  ) throws -> Data {
+  ) throws -> BoundedFile {
     var pathMetadata = stat()
     guard fstatat(parentDescriptor, name, &pathMetadata, AT_SYMLINK_NOFOLLOW) == 0,
       isPrivateRegularFile(pathMetadata, rootDevice: rootDevice),
@@ -1485,7 +1618,7 @@ public struct VersionedRuntimeStore {
       let completedDescriptor = descriptor
       descriptor = -1
       guard close(completedDescriptor) == 0 else { throw currentPOSIXError() }
-      return data
+      return BoundedFile(data: data, identity: ReceiptIdentity(metadata: completed))
     } catch {
       if descriptor >= 0 { _ = close(descriptor) }
       throw error
