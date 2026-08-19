@@ -10,6 +10,71 @@ struct ManifestOriginPin: Equatable, Sendable {
 extension ManifestOriginPin: ManifestSamplingRedactedValue {}
 
 enum StrictMainManifestRequestDecoder {
+  static func decodeBodyRequest(
+    _ body: Data,
+    branchCapability: ValidatedCNBranchCapability,
+    transportPolicySHA256: String,
+    originPin: ManifestOriginPin,
+    expectedRequestPathSHA256: String,
+    expectedCompressedSize: UInt64,
+    semanticPolicy: MainBuildSemanticPolicy = .observedCNV1,
+    cancellationCheck: @escaping @Sendable () throws -> Void = {
+      try Task.checkCancellation()
+    }
+  ) throws -> ValidatedMainManifestBodyRequestReference {
+    let owned = body.withUnsafeBytes { Data($0) }
+    let request = try decode(
+      owned,
+      branchCapability: branchCapability,
+      transportPolicySHA256: transportPolicySHA256,
+      originPin: originPin,
+      semanticPolicy: semanticPolicy,
+      cancellationCheck: cancellationCheck
+    )
+    guard isLowercaseSHA256(expectedRequestPathSHA256),
+      expectedCompressedSize > 0,
+      expectedCompressedSize <= ManifestMetadataDiscoveryProfile.maximumDeclaredContentLength,
+      try ManifestMetadataDiscoveryProfile.requestPathSHA256(
+        request.manifestURL,
+        expectedSafeOrigin: request.safeOrigin
+      ) == expectedRequestPathSHA256
+    else {
+      throw ManifestSamplingError.requestIdentityMismatch
+    }
+    let decoded: MainManifestBodyRootDTO
+    do {
+      decoded = try JSONDecoder().decode(MainManifestBodyRootDTO.self, from: owned)
+    } catch {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    let selected = decoded.data.manifests.filter {
+      $0.matchingField == semanticPolicy.expectedMatchingField
+    }
+    guard selected.count == 1, let game = selected.first else {
+      throw ManifestSamplingError.buildSelectionRejected
+    }
+    let compressedSize = try parseCanonicalSize(game.manifest.compressedSize)
+    guard compressedSize == expectedCompressedSize else {
+      throw ManifestSamplingError.buildManifestReferenceRejected
+    }
+    try cancellationCheck()
+    return ValidatedMainManifestBodyRequestReference(
+      requestReferenceBindingSHA256: request.bindingSHA256,
+      bodySHA256: request.bodySHA256,
+      bindingSHA256: makeBodyRequestBinding(
+        requestReference: request,
+        expectedRequestPathSHA256: expectedRequestPathSHA256,
+        compressedSize: compressedSize
+      ),
+      safeOrigin: request.safeOrigin,
+      prefixPathComponentCount: request.prefixPathComponentCount,
+      prefixPathSHA256: request.prefixPathSHA256,
+      requestPathSHA256: expectedRequestPathSHA256,
+      expectedCompressedSize: compressedSize,
+      manifestURL: request.manifestURL
+    )
+  }
+
   static func decode(
     _ body: Data,
     branchCapability: ValidatedCNBranchCapability,
@@ -114,6 +179,18 @@ enum StrictMainManifestRequestDecoder {
     return BranchSecretValue(rawValue: value, byteSize: bytes.count)
   }
 
+  private static func parseCanonicalSize(_ value: String) throws -> UInt64 {
+    let bytes = value.utf8
+    guard !bytes.isEmpty, bytes.count == 1 || bytes.first != 48,
+      bytes.allSatisfy({ (48...57).contains($0) }),
+      let parsed = UInt64(value), parsed > 0,
+      parsed <= ManifestMetadataDiscoveryProfile.maximumDeclaredContentLength
+    else {
+      throw ManifestSamplingError.buildManifestReferenceRejected
+    }
+    return parsed
+  }
+
   private static func makeURLPrefix(_ value: String) throws -> BranchSecretValue {
     let byteSize = value.utf8.count
     guard byteSize > 0, byteSize <= 2_048,
@@ -177,6 +254,27 @@ enum StrictMainManifestRequestDecoder {
     return SHA256.hash(data: framed).map { String(format: "%02x", $0) }.joined()
   }
 
+  private static func makeBodyRequestBinding(
+    requestReference: ValidatedMainManifestRequestReference,
+    expectedRequestPathSHA256: String,
+    compressedSize: UInt64
+  ) -> String {
+    var framed = Data("MGB_CN_MAIN_MANIFEST_BODY_REQUEST_REFERENCE\0".utf8)
+    for value in [
+      requestReference.bindingSHA256,
+      expectedRequestPathSHA256,
+      String(compressedSize),
+    ] {
+      let bytes = Data(value.utf8)
+      framed.append(UInt8(truncatingIfNeeded: bytes.count >> 24))
+      framed.append(UInt8(truncatingIfNeeded: bytes.count >> 16))
+      framed.append(UInt8(truncatingIfNeeded: bytes.count >> 8))
+      framed.append(UInt8(truncatingIfNeeded: bytes.count))
+      framed.append(bytes)
+    }
+    return SHA256.hash(data: framed).map { String(format: "%02x", $0) }.joined()
+  }
+
   private static func isLowercaseSHA256(_ value: String) -> Bool {
     value.utf8.count == 64
       && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
@@ -225,6 +323,42 @@ struct ValidatedMainManifestRequestReference: Equatable, Sendable {
 
 extension ValidatedMainManifestRequestReference: ManifestSamplingRedactedValue {}
 
+struct ValidatedMainManifestBodyRequestReference: Equatable, Sendable {
+  let requestReferenceBindingSHA256: String
+  let bodySHA256: String
+  let bindingSHA256: String
+  let safeOrigin: String
+  let prefixPathComponentCount: UInt16
+  let prefixPathSHA256: String
+  let requestPathSHA256: String
+  let expectedCompressedSize: UInt64
+  let manifestURL: URL
+
+  fileprivate init(
+    requestReferenceBindingSHA256: String,
+    bodySHA256: String,
+    bindingSHA256: String,
+    safeOrigin: String,
+    prefixPathComponentCount: UInt16,
+    prefixPathSHA256: String,
+    requestPathSHA256: String,
+    expectedCompressedSize: UInt64,
+    manifestURL: URL
+  ) {
+    self.requestReferenceBindingSHA256 = requestReferenceBindingSHA256
+    self.bodySHA256 = bodySHA256
+    self.bindingSHA256 = bindingSHA256
+    self.safeOrigin = safeOrigin
+    self.prefixPathComponentCount = prefixPathComponentCount
+    self.prefixPathSHA256 = prefixPathSHA256
+    self.requestPathSHA256 = requestPathSHA256
+    self.expectedCompressedSize = expectedCompressedSize
+    self.manifestURL = manifestURL
+  }
+}
+
+extension ValidatedMainManifestBodyRequestReference: ManifestSamplingRedactedValue {}
+
 private struct MainManifestRequestRootDTO: Decodable {
   let retcode: Int
   let data: MainManifestRequestDataDTO
@@ -256,5 +390,31 @@ private struct MainManifestRequestDownloadDTO: Decodable {
 
   private enum CodingKeys: String, CodingKey {
     case urlPrefix = "url_prefix"
+  }
+}
+
+private struct MainManifestBodyRootDTO: Decodable {
+  let data: MainManifestBodyDataDTO
+}
+
+private struct MainManifestBodyDataDTO: Decodable {
+  let manifests: [MainManifestBodyItemDTO]
+}
+
+private struct MainManifestBodyItemDTO: Decodable {
+  let matchingField: String
+  let manifest: MainManifestBodyReferenceDTO
+
+  private enum CodingKeys: String, CodingKey {
+    case matchingField = "matching_field"
+    case manifest
+  }
+}
+
+private struct MainManifestBodyReferenceDTO: Decodable {
+  let compressedSize: String
+
+  private enum CodingKeys: String, CodingKey {
+    case compressedSize = "compressed_size"
   }
 }

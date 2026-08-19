@@ -321,6 +321,17 @@ status `200`、Content-Type `application/octet-stream`、Content-Encoding absent
 `1787136897`、`requestCount=3` 且 `responseBodyAccepted=false`。branch/build evidence 仍与前次一致；
 未接受、保存、hash 或解压 manifest body。
 
+bounded manifest body 读取不放宽上述 metadata gate，而是新的
+`plan-manifest-body-cn` / `sample-manifest-body-cn` 和
+`ALLOW_BRANCH_BUILD_MANIFEST_BODY_CN_V1`。policy
+`e253f675047143eb73dd4a09de22fae280a451872b3e5ed875f9ef4881677dc3` 要求 fresh build
+canonical decimal `compressed_size` 精确为 `8,521,303`、request path SHA 仍为 `ce154736…fea8`、
+response 为 exact `application/octet-stream`、absent/identity encoding 且 Content-Length 与 build 声明完全相等。
+Data 按 transport chunks 做 checked byte count + 同步 SHA-256，short/extra 与头部不符都失败关闭；
+receipt 只输出 body SHA/size、media/encoding 分类和 zstd standard magic/其他 prefix SHA 分类。
+成功后 Data 不保留、不落盘、不解压，也不请求 chunk/payload。当前 5 项 mock 通过，
+尚未执行 live body GET。
+
 ## Canonical descriptor-only decoder
 
 internal `ManifestReplayDescriptorDecoder` 读取 fixture descriptor 的 summary、evidence metadata 和

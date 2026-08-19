@@ -149,6 +149,15 @@ receipt 只留请求 path SHA 与 safe header classifications。一次受控 liv
 request path SHA `ce154736f9d4cd8d3355c17101f99526ccd3a67772cf04defdd362afbf6cfea8`，
 且 `responseBodyAccepted=false`。本阶段没有读取、保存或解压 manifest body。
 
+manifest body 读取使用第三个独立 `plan-manifest-body-cn` / `sample-manifest-body-cn`
+与 `ALLOW_BRANCH_BUILD_MANIFEST_BODY_CN_V1` gate。plan policy
+`e253f675047143eb73dd4a09de22fae280a451872b3e5ed875f9ef4881677dc3` 同时要求 fresh build
+`compressed_size == 8,521,303`、request path SHA 不变、exact `application/octet-stream`、
+absent/identity encoding 和 exact Content-Length。response body 只在内存 Data 中逐 chunk 计数/更新
+SHA-256，short/extra/header mismatch 均立即失败；完成后只保留 body SHA/size 和前 4 bytes
+magic 分类，不保留 Data、不落盘、不解压、不请求 payload。当前 5 项 mock 通过，
+尚未执行 body live GET。
+
 ## Manifest zstd 字节门
 
 SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。
