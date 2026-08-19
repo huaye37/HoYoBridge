@@ -94,15 +94,15 @@ duplicate-aware scanner、A1 shape SHA 与 A1b report SHA/size/count exact pin �
 `Decodable` DTO 读取 `game{id,biz}` 与 main slot；unknown values 虽不映射，但其 key/shape 已被 report
 pin 绑定。game ID 必须精确等于固定 request，opaque values 只做非空、UTF-8 byte cap、首尾空白/control
 拒绝，不 trim/normalize。返回 capability 的 binding 覆盖 request/transport/body/shape/report 与全部原始
-slot values；类型不 Encodable/Decodable 且 description/debug/Mirror 脱敏。当前没有 CLI/live/getBuild
-consumer，Swift `String` 也不承诺内存 zeroize。
+slot values；类型不 Encodable/Decodable 且 description/debug/Mirror 脱敏。capability 不在 CLI
+暴露，只在受门控的 getBuild 事务内存中消费；Swift `String` 也不承诺内存 zeroize。
 
-未来 getBuild response 不复用 branches anchor：同一 scanner 已新增 root-data 模式，只要求 root
+getBuild response 不复用 branches anchor：同一 scanner 已新增 root-data 模式，只要求 root
 `retcode == 0` 与 `data` object，并继续执行完整 RFC 8259/duplicate/limits/value-free report；它不要求
-`data.game_branches`。该模式目前只有独立 known vector、anchor reject、value-free determinism 与取消测试，
-scanner 本身不发请求；下层 transaction 只在 mock 中调用该模式。
+`data.game_branches`。scanner 本身不发请求；受门控的 getBuild 事务在 mock 和一次受控 live 中
+均使用该模式。
 
-下一层 mock-only transaction 暴露独立 `plan-build-main-cn` / `sample-build-main-cn` 和
+下一层 guarded transaction 暴露独立 `plan-build-main-cn` / `sample-build-main-cn` 和
 `ALLOW_BRANCH_BUILD_MAIN_CN_V1` gate。它顺序执行 fresh branches → observed semantic pins → internal
 capability → exact `https://api-takumi.mihoyo.com/downloader/sophon_chunk/api/getBuild` GET；query names
 固定为 `branch/package_id/password`，values 只来自 capability，完整 URL 与 actual request digest 都不进入
@@ -117,7 +117,16 @@ body 并复跑 8 MiB root-data scanner 后，private DTO 才读取 `data.tag/bui
 fresh branch capability，且 `matching_field=game` 必须唯一。选中 manifest 的 id/checksum/compressed/
 uncompressed size 与 manifest_download password/url_prefix 仅进入 bounded、non-Encodable、全 surface
 脱敏 capability；domain-separated binding 覆盖 branch capability、transport/body/shape/report 与全部 raw
-values。当前仅 synthetic/mock 验证，尚无 manifest fetch consumer。
+values。
+
+下一个 mock-only 边界是 `plan-manifest-origin-cn` / `sample-manifest-origin-cn` 与独立
+`ALLOW_BRANCH_BUILD_ORIGIN_CN_V1` gate。它仍只顺序创建 fresh branches + getBuild 两个 data task，
+然后在内存中由 actual build capability 验证 manifest prefix：HTTPS、lowercase ASCII DNS、非 IP、
+无 port/userinfo/query/fragment，且 path 为无 dot segment 的有界绝对路径。receipt 只保留 safe
+origin、path component count 与 percent-encoded path SHA-256，不输出 path、manifest ID、password
+或 actual request URL。policy SHA 为
+`fc59658436ba8480bdcad46ab674a2993c294d7bd17897d0cc3bdf9fd69179e8`；当前仅 mock 验证，
+未为该 gate 执行 live，并以 `originReceiptOnlyNoManifestRequest` 硬停止。
 
 ## Manifest zstd 字节门
 

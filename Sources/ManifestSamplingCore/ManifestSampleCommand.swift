@@ -15,6 +15,9 @@ package enum ManifestSampleCommandRunner {
     if arguments == ["plan-build-main-cn"] {
       return try ManifestSamplingCanonicalJSON.encode(BranchDiscoveryClient.mainBuildShapePlan())
     }
+    if arguments == ["plan-manifest-origin-cn"] {
+      return try ManifestSamplingCanonicalJSON.encode(BranchDiscoveryClient.manifestOriginPlan())
+    }
     guard arguments.count == 3,
       arguments[1] == "--ack"
     else {
@@ -35,6 +38,12 @@ package enum ManifestSampleCommandRunner {
       return try ManifestSamplingCanonicalJSON.encode(receipt)
     case "sample-build-main-cn":
       let receipt = try await client.sampleCNMainBuildShape(
+        acknowledgedPlanSHA256: arguments[2],
+        networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey]
+      )
+      return try ManifestSamplingCanonicalJSON.encode(receipt)
+    case "sample-manifest-origin-cn":
+      let receipt = try await client.sampleCNManifestOrigin(
         acknowledgedPlanSHA256: arguments[2],
         networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey]
       )

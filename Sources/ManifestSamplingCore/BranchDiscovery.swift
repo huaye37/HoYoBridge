@@ -40,6 +40,7 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case shapeReportLimit
   case semanticShapeRejected
   case semanticValueRejected
+  case originRejected
 
   package var safeCode: String {
     switch self {
@@ -65,6 +66,7 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .shapeReportLimit: "shape-report-limit"
     case .semanticShapeRejected: "semantic-shape-rejected"
     case .semanticValueRejected: "semantic-value-rejected"
+    case .originRejected: "origin-rejected"
     }
   }
 }
@@ -125,28 +127,33 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
   package static let requiredNetworkGate = "ALLOW_BRANCH_CN_V1"
   package static let requiredShapeReportNetworkGate = "ALLOW_BRANCH_CN_SHAPE_V1"
   package static let requiredMainBuildNetworkGate = "ALLOW_BRANCH_BUILD_MAIN_CN_V1"
+  package static let requiredManifestOriginNetworkGate = "ALLOW_BRANCH_BUILD_ORIGIN_CN_V1"
   package static let networkGateEnvironmentKey = "MGB_MANIFEST_SAMPLE_NETWORK"
   package static let maximumResponseBytes: UInt64 = 1 * 1_024 * 1_024
 
   private let configuration: URLSessionConfiguration?
   private let now: @Sendable () -> Date
   private let mainBuildSemanticPolicy: BranchSemanticPolicy
+  private let mainBuildResponseSemanticPolicy: MainBuildSemanticPolicy
 
   package init() {
     configuration = nil
     now = Date.init
     mainBuildSemanticPolicy = .observedCNV1
+    mainBuildResponseSemanticPolicy = .observedCNV1
   }
 
   init(
     configuration: URLSessionConfiguration,
     now: @escaping @Sendable () -> Date = Date.init,
-    mainBuildSemanticPolicy: BranchSemanticPolicy = .observedCNV1
+    mainBuildSemanticPolicy: BranchSemanticPolicy = .observedCNV1,
+    mainBuildResponseSemanticPolicy: MainBuildSemanticPolicy = .observedCNV1
   ) {
     let copiedConfiguration = configuration.copy() as! URLSessionConfiguration
     self.configuration = copiedConfiguration
     self.now = now
     self.mainBuildSemanticPolicy = mainBuildSemanticPolicy
+    self.mainBuildResponseSemanticPolicy = mainBuildResponseSemanticPolicy
   }
 
   package static func plan() -> BranchDiscoveryPlan {
@@ -159,6 +166,10 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
 
   package static func mainBuildShapePlan() -> MainBuildShapePlan {
     MainBuildShapeDiscoveryProfile.plan
+  }
+
+  package static func manifestOriginPlan() -> ManifestOriginPlan {
+    ManifestOriginDiscoveryProfile.plan
   }
 
   package func sampleCN(
@@ -298,9 +309,9 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
         policySHA256: plan.policySHA256,
         maximumResponseBytes: plan.maximumBuildResponseBytes
       ),
-      mode: .rootData(reportLimits: .standard)
+      mode: .rootData(reportLimits: .standard, semanticContext: nil)
     )
-    guard case .rootData(let buildShape) = buildResult.document,
+    guard case .rootData(let buildShape, _) = buildResult.document,
       let buildReport = buildShape.safeReport
     else {
       throw ManifestSamplingError.shapeReportLimit
@@ -339,6 +350,91 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       throw ManifestSamplingError.shapeReportLimit
     }
     return receipt
+  }
+
+  package func sampleCNManifestOrigin(
+    acknowledgedPlanSHA256: String,
+    networkGate: String?
+  ) async throws -> ManifestOriginReceipt {
+    try Task.checkCancellation()
+    let plan = ManifestOriginDiscoveryProfile.plan
+    let buildPlan = plan.mainBuildPlan
+    guard networkGate == Self.requiredManifestOriginNetworkGate,
+      acknowledgedPlanSHA256 == plan.policySHA256
+    else {
+      throw ManifestSamplingError.executionGateClosed
+    }
+    let base = BranchDiscoveryProfile.cn
+    let branchResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-branches",
+        url: base.url,
+        requestIdentitySHA256: buildPlan.branchRequestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: buildPlan.maximumBranchResponseBytes
+      ),
+      mode: .branches(
+        reportLimits: .standard,
+        semanticPolicy: mainBuildSemanticPolicy
+      )
+    )
+    guard case .branches(let branchShape, let branchCapability) = branchResult.document,
+      let branchReport = branchShape.safeReport,
+      let branchCapability
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    try Task.checkCancellation()
+    let buildRequest = try MainBuildShapeDiscoveryProfile.makeBuildRequest(
+      capability: branchCapability
+    )
+    let buildResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-build",
+        url: buildRequest.url,
+        requestIdentitySHA256: buildRequest.requestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: buildPlan.maximumBuildResponseBytes
+      ),
+      mode: .rootData(
+        reportLimits: .standard,
+        semanticContext: MainBuildSemanticContext(
+          branchCapability: branchCapability,
+          policy: mainBuildResponseSemanticPolicy
+        )
+      )
+    )
+    guard case .rootData(let buildShape, let buildCapability) = buildResult.document,
+      let buildReport = buildShape.safeReport,
+      let buildCapability
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    try Task.checkCancellation()
+    let origin = try ManifestOriginDiscoveryProfile.inspect(capability: buildCapability)
+    let (totalBytes, overflow) = branchResult.byteSize.addingReportingOverflow(
+      buildResult.byteSize
+    )
+    guard !overflow, totalBytes <= buildPlan.maximumTotalResponseBytes else {
+      throw ManifestSamplingError.oversized
+    }
+    try Task.checkCancellation()
+    return ManifestOriginReceipt(
+      schemaVersion: 1,
+      profileID: plan.profileID,
+      policySHA256: plan.policySHA256,
+      branchBodySHA256: branchResult.bodySHA256,
+      branchShapeSHA256: branchShape.sha256,
+      branchReportSHA256: branchReport.sha256,
+      buildBodySHA256: buildResult.bodySHA256,
+      buildShapeSHA256: buildShape.sha256,
+      buildReportSHA256: buildReport.sha256,
+      manifestSafeOrigin: origin.safeOrigin,
+      manifestPathComponentCount: origin.pathComponentCount,
+      manifestPathSHA256: origin.pathSHA256,
+      observedAtUnixSeconds: buildResult.observedAtUnixSeconds,
+      requestCount: 2
+    )
   }
 
   private func sample(
@@ -635,12 +731,20 @@ private enum JSONDiscoveryMode: Sendable {
     reportLimits: SafeJSONShapeReportLimits?,
     semanticPolicy: BranchSemanticPolicy?
   )
-  case rootData(reportLimits: SafeJSONShapeReportLimits?)
+  case rootData(
+    reportLimits: SafeJSONShapeReportLimits?,
+    semanticContext: MainBuildSemanticContext?
+  )
 }
 
 private enum JSONDiscoveredDocument: Sendable {
   case branches(JSONValueFreeShape, ValidatedCNBranchCapability?)
-  case rootData(JSONRootDataValueFreeShape)
+  case rootData(JSONRootDataValueFreeShape, ValidatedMainBuildCapability?)
+}
+
+private struct MainBuildSemanticContext: Sendable {
+  let branchCapability: ValidatedCNBranchCapability
+  let policy: MainBuildSemanticPolicy
 }
 
 private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
@@ -845,14 +949,25 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
           capability = nil
         }
         document = .branches(shape, capability)
-      case .rootData(let reportLimits):
-        document = .rootData(
-          try StrictJSONSchemaScanner.scanRootData(
+      case .rootData(let reportLimits, let semanticContext):
+        let shape = try StrictJSONSchemaScanner.scanRootData(
+          body,
+          reportLimits: reportLimits,
+          cancellationCheck: cancellationToken.check
+        )
+        let capability: ValidatedMainBuildCapability?
+        if let semanticContext {
+          capability = try StrictMainBuildSemanticDecoder.decode(
             body,
-            reportLimits: reportLimits,
+            branchCapability: semanticContext.branchCapability,
+            transportPolicySHA256: profile.policySHA256,
+            semanticPolicy: semanticContext.policy,
             cancellationCheck: cancellationToken.check
           )
-        )
+        } else {
+          capability = nil
+        }
+        document = .rootData(shape, capability)
       }
       let observedAt = now().timeIntervalSince1970
       guard observedAt.isFinite,

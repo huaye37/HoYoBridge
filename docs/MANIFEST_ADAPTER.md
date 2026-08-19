@@ -235,16 +235,16 @@ policy/SHA/count 与 A1b report policy/SHA/size。输入 `Data` 先 detached-cop
 无首尾空白/control，按 UTF-8 bytes 分别限制为 128/256 并受 2,048-byte 总 cap。unknown scalar
 values 不映射，但其完整 key-hash/shape 已由 report pin 约束。成功 capability 的 domain-separated binding
 覆盖 semantic policy、request/transport policy、body/shape/report SHA 与全部 slot raw values；capability/
-slot/secret wrappers 均不可编码且全 surface 脱敏。该 decoder 当前仅由 synthetic policy/mock tests 验证，
-production observed policy 只接受本次 A1b pins；没有 CLI/live transport/getBuild consumer，也不保证 Swift
+slot/secret wrappers 均不可编码且全 surface 脱敏。production observed policy 只接受本次 A1b
+pins；capability 不向 CLI 暴露，只由受门控的 getBuild 事务在内存中消费，也不保证 Swift
 内存中的 secret 可可靠 zeroize。
 
 getBuild response 的首层结构发现使用新增 root-data scanner mode：仍严格要求 root `retcode == 0` 和
 `data` object，并复用 duplicate-aware RFC 8259、shape digest 与 bounded safe report，但不要求
-`data.game_branches`。branches mode 的既有 SHA/receipt 不变。当前该模式只有 mock/known-vector 测试，
-scanner 本身不持有 getBuild transport 或 URL；下层 transaction 只在 mock 中消费该模式，仍无 live receipt。
+`data.game_branches`。branches mode 的既有 SHA/receipt 不变。scanner 本身不持有 getBuild transport 或
+URL；受门控的 getBuild 事务在 mock 和一次受控 live 中均消费该模式。
 
-mock-only main getBuild transaction 由独立 `plan-build-main-cn` / `sample-build-main-cn` 与
+guarded main getBuild transaction 由独立 `plan-build-main-cn` / `sample-build-main-cn` 与
 `ALLOW_BRANCH_BUILD_MAIN_CN_V1` gate 控制。plan policy `dd0ab612…4277d` 绑定 fresh branches semantic
 pins、exact `api-takumi` origin/path、ordered query names、build request template SHA
 `a44a5523…e306d`、1/8/9 MiB branch/build/total caps、root-data report policy 与
@@ -274,7 +274,21 @@ internal `StrictMainBuildSemanticDecoder` 固定本次 build shape policy/SHA、
 manifest id/checksum/compressed/uncompressed size 与 manifest_download password/url_prefix 分别经过非空、
 首尾空白/control、UTF-8 byte/total caps 后进入 non-Encodable/redacted capability。binding 覆盖 branch
 capability、transport/body/shape/report 与全部选中 raw values。该 decoder 目前仅由 synthetic policy/mock
-tests 验证；production pins 未直接消费保存的 raw build body，也没有 manifest fetch CLI/live consumer。
+tests 验证；production pins 不依赖保存的 raw build body。
+
+`plan-manifest-origin-cn` / `sample-manifest-origin-cn` 与独立
+`ALLOW_BRANCH_BUILD_ORIGIN_CN_V1` gate 把下一步限制为“安全披露 manifest origin”：事务只重新
+执行 fresh branches + getBuild 两个 GET，然后在内存中从 actual build capability 读取
+`manifest_download.url_prefix`。它仅接受 HTTPS、lowercase ASCII DNS、非 IP、无 port/userinfo/
+query/fragment，以及最多 32 个 component、每个最多 128 UTF-8 bytes、percent-encoded path 最多
+2,048 bytes 的 no-dot-segment 绝对路径。policy SHA 为
+`fc59658436ba8480bdcad46ab674a2993c294d7bd17897d0cc3bdf9fd69179e8`。
+
+origin receipt 只保留 branch/build body/shape/report SHA、safe `https://host`、path component count、
+percent-encoded path SHA-256、time 和 `requestCount=2`；不输出 path、manifest ID/checksum/password、
+actual build URL/request digest 或 capability binding。当前实现只通过 mock/tripwire 验证，未为该
+gate 执行 live；无论 origin 检查成功与否都不创建 manifest 或 payload 请求。safe origin
+也不是官方真实性或该 host 已获下载授权的证明。
 
 ## Canonical descriptor-only decoder
 
