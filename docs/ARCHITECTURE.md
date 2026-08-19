@@ -31,7 +31,7 @@
 3. `bridge-catalog`：只校验本地未签名开发目录，并明确标记其不受信任。
 4. Catalog 层：验证原始 payload 的 Ed25519 签名、有效期、revision、最低客户端版本、撤销清单和引用完整性；只有 `VerifiedCatalog` 能进入选择器。
 5. Manifest 层：目标 replay 链为 trusted descriptor pin → safe flat fixture loader → schema v3 descriptor/owned byte bundle → actual-driven endpoint decoder → factory/candidate → `fileprivate` materialized capability → Registry；其中 chunk/ldiff leaf 子链固定为 bounded zstd capability → zero-copy wire budget receipt → generated decode/recursive unknown check → fixed-baseline structural mapper/source selection → `ChunkManifestValidator`/`LdiffSelectionValidator`。当前 loader 只返回 byte bundle，Registry 不接受 raw candidate、descriptor、bundle、仅解压 capability、budget receipt 或 structural capability。production endpoint JSON/branch-build-patch full decoder、`ObservedEndpointProfile`、cache/live 仍未实现；Evidence gate 继续失败关闭。完整链仍只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 也未绑定。
-   A0 discovery 由独立 `ManifestSamplingCore` 承担，不依赖也不被 `BridgeCore` 依赖。它只有无网络的 `plan` 与双门固定 `sample-branches-cn`，receipt 是 value-free shape/body identity 证据而非 endpoint profile、semantic branch 或 adapter capability；A0 实现批当时仅通过 mock，随后一次受控 A1 在 response metadata gate 停止，仍未形成 profile。
+   A0 discovery 由独立 `ManifestSamplingCore` 承担，不依赖也不被 `BridgeCore` 依赖。它只有无网络的 `plan` 与双门固定 `sample-branches-cn`，receipt 是 value-free shape/body identity 证据而非 endpoint profile、semantic branch 或 adapter capability；两次受控 A1 分别在旧 metadata gate 停止、在新 policy receipt 后硬停止，均未进入后续请求，也未形成 profile。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
@@ -56,20 +56,25 @@ identity、redirect/auth 拒绝、cookie 不发送不存储、HTTP cache 禁用�
 `responseBodyMemoryOnlyNoExplicitFileWrite` 边界。
 
 cookie 边界具体为 request `httpShouldHandleCookies=false`、session cookie storage=nil，response
-`Set-Cookie` 忽略且不输出；它不是 response rejection gate。一次受控 A1 live data task 已通过
-HTTP 200 与 exact final URL，随后以旧合并错误 `response-type-rejected` 在 metadata gate 取消；response
-delegate 在允许 body 交付前取消，工具未解析/保存 body，也未发后续请求。当前 content type、content encoding、Content-Length
-使用可组合的无值诊断；尚未再次 live，不能把旧结果归到其中某项。
+`Set-Cookie` 忽略且不输出；它不是 response rejection gate。旧 policy 的第一次受控 A1 已通过 HTTP 200
+与 exact final URL，随后以合并错误 `response-type-rejected` 在 metadata gate 取消；response delegate 在
+允许 body 交付前取消，工具未解析/保存 body。新 policy 的第二次 A1 成功产生 body/request/policy/
+value-free shape receipt 后立即硬停止。两次均未发起后续请求，也未保存 raw body、credential 或 fixture。
 
 真实采样前必须先离线完成 build/test，再直接执行已构建 binary；live 阶段不使用裸 `swift run` 作为
 “单请求”证据，因为 SwiftPM 自身可能解析依赖或写 `.build`。工具层的“单请求”只表示创建一个 vendor
 HTTP data task；DNS、TLS/证书状态查询和 CFNetwork 底层重连不等于单个网络包。当前所有测试均由
-`URLProtocol` mock/tripwire 完成；上述旧 policy A1 已执行一次，新诊断/cookie policy 尚未再次 live。
+`URLProtocol` mock/tripwire 完成；两次 live 只是受控证据采样，不认证远端官方真实性，也不产生
+`ObservedEndpointProfile` 或 adapter capability。
 
 响应 body 最多 1 MiB，只在内存中增量 SHA 后进入 duplicate-aware RFC 8259 scanner。scanner 输出
 value-free recursive shape SHA 与独立 branch entry count；shape SHA 不含 scalar value、array 顺序或
 重复同形元素数量，也不能直接充当 `ObservedEndpointProfile` schema baseline。receipt 不含 query、
-body、branch、package 或 password。
+body、branch、package 或 password。第二次 A1 receipt 为 body SHA-256
+`1f5d2f9a0feaa0890ec7db02bbc6f426376d5d228be4ae7c872df1eeedf54dbd`、906 bytes、branch count 1、
+observedAt `1787126649`、request `dd86fd2a02f70a6188cdf0e471455617ecdfc5c359f1b198168468b4a896ee5d`、
+policy `4b78e4fb1fb711010a90799c145bc08d607f4ad53f4cb70d32438f5ee062cec3`、shape policy 1 / SHA-256
+`a45e5b73aa00286cd3b054b11902a21db83b003f6f360ddb5446c82a82c22633`。
 
 ## Manifest zstd 字节门
 

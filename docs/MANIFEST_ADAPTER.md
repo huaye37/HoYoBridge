@@ -29,8 +29,8 @@ Registry capability。当前 concrete decoder 仅存在于 Tests，不访问文�
 
 另有独立 A0 `ManifestSamplingCore`/`bridge-manifest-sample`，只用于 branch response 的结构发现。它不
 属于 `BridgeCore`、不构造 `ManifestInspection`、不解码 branch semantic credential，也不改变
-`EvidenceGatedManifestAdapter` 的失败关闭行为。A0 实现批当时仅运行 mock `URLProtocol`；随后一次受控
-A1 在 response metadata gate 停止，仍未生成 semantic/profile capability。
+`EvidenceGatedManifestAdapter` 的失败关闭行为。A0 实现批当时仅运行 mock `URLProtocol`；随后两次受控
+A1 分别在旧 metadata gate、在新 policy 安全 receipt 后停止，仍未生成 semantic/profile capability。
 
 允许：
 
@@ -191,11 +191,16 @@ length 不输出。receipt 还显式携带当前 plan policy SHA 与 shape polic
 
 所有成功/失败/cancel/canary 测试均通过 mock/tripwire `URLProtocol`。第一次真实采样必须先在离线门完成
 build/test，再直接运行已构建 binary；不能以 `swift run` 作为“只有 vendor GET”的网络证据，因为
-SwiftPM 可能先解析依赖或写 `.build`。A0 实现批完成时尚未 live；此后一次受控 A1 data task 已
-通过 HTTP 200 与 exact final URL，随后以旧合并错误 `response-type-rejected` 在 metadata gate 取消，
-response delegate 在允许 body 交付前取消，工具未解析/保存 body，也未发起后续请求。新 policy 尚未再次 live，故不能把旧结果归因到
-content type、encoding 或 length 中某项，也没有保存 raw response/query/branch/package ID/password，
-没有形成 `ObservedEndpointProfile`。
+SwiftPM 可能先解析依赖或写 `.build`。A0 实现批完成时尚未 live；旧 policy 的第一次受控 A1 通过
+HTTP 200/exact final URL 后，以 `response-type-rejected` 在 metadata gate 取消；response delegate 在
+允许 body 交付前取消，工具未解析/保存 body。新 policy 的第二次 A1 成功返回 receipt 后立即硬停止：
+body SHA-256 `1f5d2f9a0feaa0890ec7db02bbc6f426376d5d228be4ae7c872df1eeedf54dbd`、906 bytes、
+branch count 1、observedAt `1787126649`、request
+`dd86fd2a02f70a6188cdf0e471455617ecdfc5c359f1b198168468b4a896ee5d`、policy
+`4b78e4fb1fb711010a90799c145bc08d607f4ad53f4cb70d32438f5ee062cec3`、shape policy 1 / SHA-256
+`a45e5b73aa00286cd3b054b11902a21db83b003f6f360ddb5446c82a82c22633`。两次均未发起后续请求；未保存
+raw body/query/branch/package ID/password/fixture。成功 receipt 只证明该次本地字节与 value-free shape，
+不认证官方真实性，也没有形成 `ObservedEndpointProfile`。
 
 ## Canonical descriptor-only decoder
 
