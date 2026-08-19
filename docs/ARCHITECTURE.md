@@ -30,7 +30,7 @@
 2. `bridge-probe`：只读命令行探针，为本机调试和 CI 提供结构化报告。
 3. `bridge-catalog`：只校验本地未签名开发目录，并明确标记其不受信任。
 4. Catalog 层：验证原始 payload 的 Ed25519 签名、有效期、revision、最低客户端版本、撤销清单和引用完整性；只有 `VerifiedCatalog` 能进入选择器。
-5. Manifest 层：唯一 replay 链为 schema v3 descriptor → owned byte bundle → bounded zstd byte capability → 显式 internal semantic decoder → actual-driven branch/build/chunk/patch/ldiff → `ChunkManifestValidator`/`LdiffSelectionValidator` → factory/candidate → `fileprivate` materialized capability → Registry；Registry 不接受 raw candidate、descriptor、bundle 或仅解压 capability。每层精确绑定 artifact identity、版本、build→chunk/patch→ldiff reference 和 actual-derived observations，direct unavailable 与 empty selection 分离，并在取消、decode 或 equality mismatch 时失败关闭。该链只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 仍未绑定。production generated protobuf→semantic mapper、FS/cache/live 仍未实现；Evidence gate 继续失败关闭。
+5. Manifest 层：目标 replay 链为 schema v3 descriptor → owned byte bundle → bounded zstd byte capability → zero-copy protobuf wire budget receipt → generated decode/recursive unknown check → 显式 internal semantic mapper → actual-driven branch/build/chunk/patch/ldiff → `ChunkManifestValidator`/`LdiffSelectionValidator` → factory/candidate → `fileprivate` materialized capability → Registry。当前完成到 structural wire budget；Registry 不接受 raw candidate、descriptor、bundle、仅解压 capability 或 budget receipt。production generated decode/semantic mapper、FS/cache/live 仍未实现；Evidence gate 继续失败关闭。完整链仍只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 也未绑定。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
@@ -58,6 +58,23 @@ compression symbols。
 膨胀。known frame content size 先预检并在结束时精确复核；unknown size 仍按流式实际输出计数。返回
 owned bytes、输出 SHA-256/size 和 compressed artifact identity 的脱敏 capability，但不提供 protobuf
 或 semantic 授权。限值需待真实国服样本审核后按版本化 profile 校准，不能静默放宽。
+
+## Protobuf wire budget 门
+
+`ManifestProtobufWireBudgetScanner` 在 generated SwiftProtobuf allocation 前，直接借用 zstd capability 的
+owned `Data` 字节视图扫描固定 10 个 message schema，不复制 payload 或构造 field string。它只接受
+known field number 与对应 wire type，拒绝 singular duplicate，并要求 tag、length 和 numeric value 均
+使用 minimal varint；int32/uint32 还执行 protobuf 类型范围与 sign-extension 检查。
+
+默认 provisional budgets 为 depth 3、files 100,000、chunks 1,000,000/每文件 100,000、patches
+500,000/每文件 256、delete groups 256、delete entries 100,000、nodes 1,250,000、单 string field
+最多 1,024 bytes、全部 string bytes 128 MiB。调用方只能收紧。unknown/wrong-wire/duplicate singular
+归为 `schemaDrift`，畸形或 non-minimal wire 归为 `invalidWire`，预算超限归为 `resourceLimit`。
+
+policy v1 脱敏回执绑定 compressed artifact identity、decompressed SHA-256/size 与各计数，并在入口、
+约每 1,024 fields 或 64 KiB 和返回前检查取消。它不检查 UTF-8、required/default、path/hash、flags、
+source filtering 或任何业务关系，不是 semantic mapper/profile。generated decode 及 decoded tree 的
+recursive `unknownFields` 二次检查属于后续批次。
 
 ## 兼容目录选择规则
 

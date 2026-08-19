@@ -37,6 +37,7 @@
 31. 固定 SwiftProtobuf `1.38.1` 与 `SwiftProtobufPlugin` 唯一 codegen gate：从 YAAGL 固定提交生成 internal chunk/ldiff wire 类型，完成 synthetic round-trip、unknown-field 保留和 message-depth 基础验证。
 32. internal semantic materializer/capability：descriptor v3 → owned bundle → explicit decoder → actual-driven branch/build/chunk/patch/ldiff → validators → Factory/Candidate → `fileprivate MaterializedManifestReplayFixture`；identity/version/reference/observations exact、direct/empty 分离、fail-fast/cancellation/redaction。
 33. bounded manifest zstd byte capability：精确固定 upstream zstd 1.5.7、窄 `CZstdBridge`、标准单 frame/no trailing/skippable/dictionary、windowLog 23、每类 256 MiB output 与 actual-consumed 动态 ratio cap、known/unknown content size、owned output/SHA-256、取消和脱敏。
+34. zero-copy protobuf wire budget scanner：zstd capability-only、固定 10-message known-field/wire schema、singular duplicate 与 non-minimal varint 拒绝、int32/uint32 type-aware 编码、depth/count/node/string provisional caps、取消和 policy v1 脱敏回执。
 
 ## 真实状态
 
@@ -54,6 +55,7 @@
 - canonical descriptor bytes 可以解码成 summary/evidence metadata 和 external artifact hash/size/reference 声明，但不含 artifact Data，不能注册或 replay。
 - external artifact `Data` 可生成与声明精确匹配的 owned bundle；materializer 要求显式 decoder 从 actual response 产出的版本/reference/observations 与 artifact identity 和 descriptor exact。它只承诺 fixture response semantic/version/reference 自洽，不认证官方来源，branch→build request/credential chain 仍未绑定。
 - zstd decompressor 已能从 verified chunk/diff artifact 生成 bounded decompressed byte capability，但该 capability 不证明 protobuf/semantic，也不能进入 Registry。production generated protobuf→semantic mapper、安全 fixture 文件 loader、磁盘/cache 和 live endpoint 仍未实现；`SyntheticManifestReplayDecoder` 只位于 Tests，Evidence gate 继续失败关闭。
+- wire scanner 已能在 SwiftProtobuf 分配前递归拒绝 unknown/wrong-wire/duplicate singular，并限制结构预算；它不分配 generated message/string，也不检查字段语义。generated decode、decoded-tree recursive unknown check、semantic mapper/profile 仍未实现，budget receipt 不能进入 Registry。
 - zstd 默认 window/output/ratio limits 是未见真实国服样本前的保守 provisional baseline；bundle cap 在 compressed `Data` 已分配后生效，也不代表文件 loader 已具备 read-before-allocation 边界。
 - selected ldiff 可以为空或只含 unselected/deletion；其 selected object bytes 只表示 ldiff 对象声明量，不是整体 update 下载量。wire `DiffManifest` 到该 source-filtered 领域模型的 decoder 尚未实现。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
@@ -63,7 +65,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：27 个测试套件、232 项测试全部通过；新增 hardcoded zstd frame、known/unknown content size、checksum/truncation、single-frame/trailing/skippable/dictionary（含 dictID 0）、window 23/24、output/actual-consumed ratio、取消/并发/脱敏覆盖。这只证明 bounded byte decompression，不表示 production protobuf→semantic mapper、文件 loader 或 live endpoint 已完成。
+- `env -u PROTOC_PATH swift test`：28 个测试套件、243 项测试全部通过；scanner 11/11，覆盖 generated capability scan、root/nested unknown、wrong wire、duplicate singular、minimal varint/length、int32/uint32、depth/node/count/string exact budgets、取消/并发/脱敏。这只证明 structural wire budget，不表示 generated decode、semantic mapper、文件 loader 或 live endpoint 已完成。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -74,5 +76,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 把 bounded zstd capability 接入 production generated protobuf→semantic mapper，再增加安全文件 loader 与 cache，并补 branch→build request/credential chain 绑定；获得当前脱敏样本、校准 limits 并审核 endpoint profile 后才允许 live 查询。
+4. 在 wire budget receipt 后接入 production generated decode、decoded-tree recursive unknown check 和 protobuf→semantic mapper，再增加安全文件 loader 与 cache，并补 branch→build request/credential chain 绑定；获得当前脱敏样本、校准 limits 并审核 endpoint profile 后才允许 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

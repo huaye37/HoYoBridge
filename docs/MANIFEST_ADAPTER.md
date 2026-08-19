@@ -152,8 +152,9 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前已实现 bounded zstd byte decompressor，但仍未实现 fixture 文件 loader、production generated
-protobuf-to-semantic mapper、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试用
+当前已实现 bounded zstd byte decompressor 与 allocation-before protobuf wire budget scanner，但仍未
+实现 generated decode、decoded-tree recursive unknown check、production protobuf-to-semantic mapper、
+fixture 文件 loader、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试用
 `SyntheticManifestReplayDecoder` 只证明 materializer orchestration/capability gate 和 fixture response
 自洽，不能作为 production default。
 
@@ -290,9 +291,49 @@ debug 和 Mirror 固定脱敏，并已验证并发确定性。默认 limit 只�
 保守基线；未来只能在审核样本并版本化 endpoint profile 后校准，不能因某个 frame 失败而静默放宽。
 
 该 capability 只证明 bounded decompressed bytes 与已验证 compressed artifact 的关联，不解析 generated
-protobuf、不产生 semantic candidate，也不能进入 `ManifestReplayRegistry`。下一层 production mapper
-必须使用 generated chunk/ldiff wire 类型、现有 depth limit 和 semantic validators；该 mapper、文件
-系统 loader、cache/live endpoint 目前仍未实现。
+protobuf、不产生 semantic candidate，也不能进入 `ManifestReplayRegistry`。下一层必须先经过 wire
+budget scanner；generated decode、semantic mapper、文件系统 loader、cache/live endpoint 目前仍未实现。
+
+## Protobuf wire budget scanner
+
+internal `ManifestProtobufWireBudgetScanner` 只接受 `ManifestZstdDecompressedCapability`。它先核对 owned
+`Data.count == byteSize`，再由 compressed artifact kind 选择 chunk `Manifest` 或 ldiff `DiffManifest`
+root。scanner 通过 `withUnsafeBytes` 借用现有 decompressed storage，发生在 SwiftProtobuf 分配 generated
+message、repeated array 或 String 之前；“zero-copy”仅指本次 raw wire scan 不复制 payload。
+
+scanner 内置 fixed proto 的 10-message schema：`Manifest`、`FileInfo`、`ChunkInfo`、`DiffManifest`、
+`DiffFileInfo`、`Patch`、`PatchInfo`、`DeleteFile`、`DeleteFiles`、`DeleteFileInfo`。每层只接受 known
+field number 与精确 wire type；repeated message 可重复，所有 scalar/string/singular message 重复均
+拒绝。root 与 nested unknown field、wrong wire type 和 singular duplicate 统一为 `schemaDrift`。
+
+所有 tag、length 和 numeric value 都必须是 minimal varint；field zero、越界 field number、超过 10-byte
+varint、非法第十字节、截断 length/message 都是 `invalidWire`。int32 仅接受 `Int32.max` 内正值或规范
+10-byte sign-extended negative，拒绝 uint32 alias；uint32 不得超过 `UInt32.max`。int64/uint64 保留完整
+64-bit wire 范围。显式 numeric zero 在结构层合法；scanner 不要求 singular field 必须出现，也不检查
+field ordering。
+
+默认 provisional limits 为：
+
+- file records 100,000。
+- chunks 总数 1,000,000、每文件 100,000。
+- patches 总数 500,000、每文件 256。
+- delete groups 256、delete entries 100,000。
+- message depth 3、总 nodes 1,250,000。
+- 单个 string field 全局最多 1,024 bytes；schema-specific cap 再收紧到 32/128/256/1,024 bytes；
+  所有 string field payload 合计最多 128 MiB。
+
+调用方只能收紧 limits，任一 count/node/depth/string 超限为 `resourceLimit`。scanner 不 decode UTF-8，
+不判断 required/default、path、MD5/xxhash、flags、size 正负、source filtering、tag/name 关系或任何业务
+语义。以上 limits 仍须由真实国服样本校准，不能把 budget pass 写成 schema/profile/semantic pass。
+
+policy version 1 的 `ManifestProtobufWireBudgetSummary` 绑定 compressed artifact identity、decompressed
+SHA-256/byte size、file/chunk/patch/delete group/delete entry/node count 与 total string bytes。它不实现
+`Decodable`，description/debug/Mirror 固定脱敏；入口、约每 1,024 fields 或 64 KiB 和返回前检查
+cancellation，并已验证并发确定性。receipt 只是瞬时 structural budget 证明，不能进入 Registry。
+
+后续必须在 receipt 后执行 generated SwiftProtobuf decode，并递归检查 root 与全部 nested message 的
+`unknownFields` 为空，作为 allocation 后第二道 drift 门；随后才进入经 profile 约束的 semantic mapper
+与现有 validators。generated decode/recursive unknown 和 mapper 都不属于本批实现。
 
 ## Semantic materializer 与纯内存 replay
 
@@ -334,9 +375,10 @@ candidate 和 capability 的 description/debug/Mirror 均固定脱敏；不可�
 `Sendable` 结果已覆盖并发一致性。
 
 `SyntheticManifestReplayDecoder` 只存在于 `Tests/BridgeCoreTests`，以 artifact SHA-256 绑定合成 payload，
-只证明上述 orchestration、fail-fast 和 capability gate。bounded zstd byte capability 已实现，但
-production generated protobuf→semantic mapper、fixture 文件 loader、磁盘 cache 和 live endpoint 仍无
-实现。因此这条链只承诺 fixture response 的 semantic/version/reference 自洽，不认证官方来源；
+只证明上述 orchestration、fail-fast 和 capability gate。bounded zstd byte capability 与 structural
+wire scanner 已实现，但 production generated decode/recursive unknown check、protobuf→semantic mapper、
+fixture 文件 loader、磁盘 cache 和 live endpoint 仍无实现。因此这条链只承诺 fixture response 的
+semantic/version/reference 自洽，不认证官方来源；
 branch→build request/credential chain 仍未绑定。`EvidenceGatedManifestAdapter` 未自动连接 Registry，
 fixture-only 仍返回 `fixtureUnavailable`，其他策略仍返回 `missingEndpointEvidence`。
 
@@ -386,8 +428,9 @@ JSON decoder 只把已采样并列入 profile 的字段映射到领域模型。�
 ## chunk protobuf 模型
 
 当前已经实现的 `ChunkManifestValidator` 不解析 protobuf，也不接触 field number、flags 或 URL；
-它只消费 internal `SemanticChunkManifest`。未来 wire decoder 必须先依据已审核 schema/profile 把
-protobuf 映射为 semantic candidate，未知 flags/wire type 在映射层作为 drift 失败，不能塞进
+它只消费 internal `SemanticChunkManifest`。wire scanner 只完成 allocation-before structural budget，
+尚未生成 `Manifest` message。未来 decoder 必须在 generated decode/recursive unknown check 后，依据
+已审核 schema/profile 把 protobuf 映射为 semantic candidate；未知 flags 或字段语义漂移不能塞进
 validator 猜测。
 
 semantic validator 当前保证：
@@ -531,8 +574,9 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 ## 最小实现与验收顺序
 
 1. 领域模型、semantic validators、evidence gate、descriptor v3、byte integrity bundle、bounded zstd
-   capability、internal materializer/capability 和 in-memory replay 已完成；下一步实现 production
-   generated protobuf→semantic mapper、安全文件 loader，并绑定 branch→build request/credential chain。
+   capability、zero-copy wire budget scanner、internal materializer/capability 和 in-memory replay 已
+   完成；下一步实现 generated decode/recursive unknown check 与 production protobuf→semantic mapper、
+   安全文件 loader，并绑定 branch→build request/credential chain。
 2. synthetic decoder 已覆盖 full、无/有 preload、direct unavailable、empty selection、版本/reference/
    summary/observation mismatch、阶段失败、取消和 secret canary；后续真实 decoder 仍须覆盖 cache
    损坏、schema 漂移和实际 wire 异常。
