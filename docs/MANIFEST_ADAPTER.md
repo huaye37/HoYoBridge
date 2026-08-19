@@ -21,9 +21,9 @@
 
 ## 本阶段范围
 
-当前实现包含公开 validated domain、internal coherence/semantic validators、纯内存 replay registry/
-adapter 和 `EvidenceGatedManifestAdapter`。内存 replay 只接受程序内已构造 candidate；它不读取
-fixture/cache，不解析 JSON/protobuf/zstd，也不访问 live endpoint。
+当前实现包含公开 validated domain、semantic validators、纯内存 replay 和 canonical
+descriptor-only decoder。descriptor decoder 不读取 artifact bytes 或文件系统，也不解析 endpoint
+JSON/protobuf/zstd；live evidence gate 仍失败关闭。
 
 允许：
 
@@ -147,9 +147,45 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前仍未实现不可信 fixture bytes decoder/文件 loader、JSON wire decoder、protobuf schema/
-decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只证明领域模型、
-semantic validators、纯内存 replay 和失败关闭 gate。
+当前仍未实现 artifact Data materializer/hash、fixture 文件 loader、endpoint JSON decoder、protobuf
+schema/decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只证明
+领域模型、semantic validators、descriptor metadata decoder、纯内存 replay 和失败关闭 gate。
+
+## Canonical descriptor-only decoder
+
+internal `ManifestReplayDescriptorDecoder` 只读取 fixture descriptor 的 summary 与 evidence metadata，
+输出 `ValidatedReplayDescriptor`；该类型明确不是 registry fixture，也不能直接 replay。
+
+输入边界：
+
+- 非空且最多 64 KiB。
+- 在 JSON decode 前扫描结构，最大深度 16；字符串内括号不计深度。
+- 只用 private `Codable` DTO 接触不可信 JSON。
+- 重新以 `JSONEncoder(sortedKeys, withoutEscapingSlashes)` 编码后必须与原 bytes 完全相等。
+- 因此拒绝 leading/trailing whitespace、unknown/duplicate key、显式 null 与字段省略差异、key
+  重排和 escaped slash；schema version 当前固定为 1。
+
+decoder 只接受 release `genshinOfficialCN` 和 categories `["game"]`，fixture ID/request/version/
+summary/evidence metadata/observations 都重新走现有 validated initializer/factory。observations 最多
+256 个；profile revision 非零；Unix 时间在 0…9999-12-31 范围，expiresAt 若存在必须晚于
+observedAt。
+
+target 与 patch 的版本身份不从 descriptor 的 summary DTO 自由输入：full/update target 由 official
+slot 派生，pre-download target 由 pre-download slot 派生；patch source 由 intent source 派生，
+target 仍来自 slot。随后调用 `validateInspectionShape`，覆盖 7 种 full/update/pre-download shape。
+
+`expectedEvidenceArtifactKinds` 由 availability/target/patch 形状确定性派生，顺序固定为 branch、
+build、patch、chunk、diff，且不含 fixture descriptor 本身。尤其
+`directPatchUnavailable` 派生 patch-response + diff-manifest，保持“已解析 diff 但 source 缺失”的
+provenance。
+
+descriptor 内不允许自报任何 artifact SHA-256 或 byte size。decoder 只对实际 canonical descriptor
+bytes 自行计算 `fixtureDescriptorSHA256` 与 `fixtureDescriptorByteSize`；独立 known vector 固定摘要
+与 326-byte 长度。其余 expected artifact 只有 kind，没有 Data/hash/size。
+
+因此 validated descriptor 不能进入 `ManifestReplayRegistry`：它缺少构造 exact
+`ManifestEvidenceArtifact` 和 `ManifestInspection` 所需的 artifact bytes/hash。下一批需要显式
+materializer 逐项接收/验证 artifact Data，补齐 evidence 后再经 factory 构造 replay fixture。
 
 ## 纯内存 replay
 
@@ -187,8 +223,8 @@ surface，也不实现 `Decodable`。它们不是 fixture loader：没有读取 
 不可信 bytes，更没有文件系统或网络访问。`EvidenceGatedManifestAdapter` 也未自动连接该 registry，
 fixture-only 请求仍按无依赖 gate 返回 `fixtureUnavailable`。
 
-下一批才实现不可信 fixture bytes 的限长、canonical decoder 和文件布局 loader；在此之前不能把
-纯内存 replay 写成“仓库 fixture 已可加载”。
+descriptor canonical decoder 已实现，但 artifact materializer 与文件布局 loader 尚未完成；在此
+之前仍不能把纯内存 replay 写成“仓库 fixture 已可加载”。
 
 ## Sophon 操作边界
 
@@ -381,8 +417,8 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 领域模型、semantic validators、evidence gate 和 pure in-memory replay 已完成；下一步实现
-   不可信 fixture bytes canonical decoder 与文件 loader，仍保持全程离线。
+1. 领域模型、semantic validators、evidence gate、pure in-memory replay 和 descriptor-only
+   canonical decoder 已完成；下一步实现 artifact Data materializer/hash 与安全文件 loader。
 2. 随后用合成 fixture 覆盖 full、无/有 preload、直接 patch 不可用、patch ID 去重、版本/类别
    不一致、非法大小/哈希/路径、cache 损坏、schema 漂移和 secret canary。
 3. 获得当前官方国服脱敏样本后，评审并新增首个 `ObservedEndpointProfile`；不能直接修改

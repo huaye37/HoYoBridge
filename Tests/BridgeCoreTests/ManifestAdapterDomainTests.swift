@@ -116,6 +116,12 @@ struct ManifestAdapterDomainTests {
     )
     #expect(full.target?.targetVersion == target)
     #expect(full.availability == .available)
+    let unsortedFull = try ManifestInspectionFactory.makeInspection(
+      request: request(.full), availability: .available, branches: branch,
+      target: build, patch: nil, origin: .live,
+      evidence: try evidence([.chunkManifest, .branchResponse, .buildResponse]),
+      observations: [])
+    #expect(unsortedFull.availability == .available)
 
     let patch = try makePatch(source: source, target: target)
     let update = try ManifestInspectionFactory.makeInspection(

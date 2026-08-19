@@ -195,10 +195,18 @@ struct ManifestReplayAdapterTests {
         fixtureID: id, expectedRequest: request, candidate: forgedInspection)
     }
 
-    let unsorted = try makeInspection(
-      request: request, availability: .available,
-      officialVersion: targetVersion, target: makeBuild(targetVersion), patch: nil,
-      artifactKinds: [.fixtureDescriptor, .chunkManifest, .buildResponse, .branchResponse])
+    let unsortedEvidence = ManifestEvidence(
+      release: candidate.evidence.release,
+      profileRevision: candidate.evidence.profileRevision,
+      observedAt: candidate.evidence.observedAt,
+      expiresAt: candidate.evidence.expiresAt,
+      schemaBaseline: candidate.evidence.schemaBaseline,
+      artifacts: Array(candidate.evidence.artifacts.reversed()))
+    let unsorted = ManifestInspection(
+      release: candidate.release, intent: candidate.intent,
+      availability: candidate.availability, branches: candidate.branches,
+      target: candidate.target, patch: candidate.patch, origin: candidate.origin,
+      evidence: unsortedEvidence, observations: candidate.observations)
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestReplayFixture.make(
         fixtureID: id, expectedRequest: request, candidate: unsorted)

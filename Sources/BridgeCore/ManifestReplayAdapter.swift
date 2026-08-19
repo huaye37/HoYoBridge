@@ -90,15 +90,32 @@ private enum ManifestReplayInspectionRebuilder {
     )
     let target = try candidate.target.map(rebuildTarget)
     let patch = try candidate.patch.map(rebuildPatch)
-    let artifacts = try candidate.evidence.artifacts
-      .sorted { evidenceKindOrder($0.kind) < evidenceKindOrder($1.kind) }
-      .map {
-        try ManifestInspectionFactory.makeEvidenceArtifact(
-          kind: $0.kind,
-          sha256: $0.sha256.lowercaseHex,
-          byteSize: $0.byteSize
-        )
+    var artifactsByKind: [ManifestEvidenceArtifactKind: ManifestEvidenceArtifact] = [:]
+    for artifact in candidate.evidence.artifacts {
+      guard artifactsByKind[artifact.kind] == nil else {
+        throw ManifestAdapterError.invalidManifest
       }
+      artifactsByKind[artifact.kind] = artifact
+    }
+    let expectedKinds = ManifestInspectionFactory.expectedEvidenceArtifactKinds(
+      availability: candidate.availability,
+      target: target,
+      patch: patch,
+      includesFixtureDescriptor: true
+    )
+    guard artifactsByKind.count == expectedKinds.count else {
+      throw ManifestAdapterError.invalidManifest
+    }
+    let artifacts = try expectedKinds.map { kind in
+      guard let artifact = artifactsByKind[kind] else {
+        throw ManifestAdapterError.invalidManifest
+      }
+      return try ManifestInspectionFactory.makeEvidenceArtifact(
+        kind: artifact.kind,
+        sha256: artifact.sha256.lowercaseHex,
+        byteSize: artifact.byteSize
+      )
+    }
     let evidence = try ManifestInspectionFactory.makeEvidence(
       release: candidate.evidence.release,
       profileRevision: candidate.evidence.profileRevision,
@@ -170,14 +187,4 @@ private enum ManifestReplayInspectionRebuilder {
     )
   }
 
-  private static func evidenceKindOrder(_ kind: ManifestEvidenceArtifactKind) -> Int {
-    switch kind {
-    case .branchResponse: 0
-    case .buildResponse: 1
-    case .patchResponse: 2
-    case .chunkManifest: 3
-    case .diffManifest: 4
-    case .fixtureDescriptor: 5
-    }
-  }
 }

@@ -183,17 +183,54 @@ enum ManifestInspectionFactory {
     evidence: ManifestEvidence,
     observations: [ManifestObservation]
   ) throws -> ManifestInspection {
-    let codes = observations.map(\.code)
+    try validateInspectionShape(
+      request: request,
+      availability: availability,
+      branches: branches,
+      target: target,
+      patch: patch,
+      observations: observations
+    )
+    let includesFixtureDescriptor: Bool
+    if case .fixture = origin {
+      includesFixtureDescriptor = true
+    } else {
+      includesFixtureDescriptor = false
+    }
     guard evidence.release == request.release,
       originMatches(request.cachePolicy, origin: origin, evidence: evidence),
-      evidenceMatches(
-        availability: availability,
-        target: target,
-        patch: patch,
-        origin: origin,
-        evidence: evidence
-      ),
-      codes == codes.sorted(), Set(codes).count == codes.count,
+      Set(evidence.artifacts.map(\.kind))
+        == Set(
+          expectedEvidenceArtifactKinds(
+            availability: availability,
+            target: target,
+            patch: patch,
+            includesFixtureDescriptor: includesFixtureDescriptor
+          ))
+    else { throw ManifestAdapterError.invalidManifest }
+    return ManifestInspection(
+      release: request.release,
+      intent: request.intent,
+      availability: availability,
+      branches: branches,
+      target: target,
+      patch: patch,
+      origin: origin,
+      evidence: evidence,
+      observations: observations
+    )
+  }
+
+  static func validateInspectionShape(
+    request: ManifestInspectionRequest,
+    availability: ManifestAvailability,
+    branches: BranchSummary,
+    target: BuildManifest?,
+    patch: PatchManifest?,
+    observations: [ManifestObservation]
+  ) throws {
+    let codes = observations.map(\.code)
+    guard codes == codes.sorted(), Set(codes).count == codes.count,
       target.map({ Set($0.categories.keys) == request.categories }) != false,
       patch.map({ Set($0.categories.keys) == request.categories }) != false
     else { throw ManifestAdapterError.invalidManifest }
@@ -216,17 +253,22 @@ enum ManifestInspectionFactory {
         matchesSlot(request.intent, target: target, branches: branches)
       else { throw ManifestAdapterError.invalidManifest }
     }
-    return ManifestInspection(
-      release: request.release,
-      intent: request.intent,
-      availability: availability,
-      branches: branches,
-      target: target,
-      patch: patch,
-      origin: origin,
-      evidence: evidence,
-      observations: observations
-    )
+  }
+
+  static func expectedEvidenceArtifactKinds(
+    availability: ManifestAvailability,
+    target: BuildManifest?,
+    patch: PatchManifest?,
+    includesFixtureDescriptor: Bool
+  ) -> [ManifestEvidenceArtifactKind] {
+    let hasPatchEvidence = patch != nil || availability == .directPatchUnavailable
+    var kinds: [ManifestEvidenceArtifactKind] = [.branchResponse]
+    if target != nil { kinds.append(.buildResponse) }
+    if hasPatchEvidence { kinds.append(.patchResponse) }
+    if target != nil { kinds.append(.chunkManifest) }
+    if hasPatchEvidence { kinds.append(.diffManifest) }
+    if includesFixtureDescriptor { kinds.append(.fixtureDescriptor) }
+    return kinds
   }
 
   static func isSafeASCII(_ value: String) -> Bool {
@@ -257,23 +299,6 @@ enum ManifestInspectionFactory {
     default:
       return false
     }
-  }
-
-  private static func evidenceMatches(
-    availability: ManifestAvailability,
-    target: BuildManifest?,
-    patch: PatchManifest?,
-    origin: ManifestDataOrigin,
-    evidence: ManifestEvidence
-  ) -> Bool {
-    var expected: Set<ManifestEvidenceArtifactKind> = [.branchResponse]
-    if target != nil { expected.formUnion([.buildResponse, .chunkManifest]) }
-    if patch != nil { expected.formUnion([.patchResponse, .diffManifest]) }
-    if availability == .directPatchUnavailable {
-      expected.formUnion([.patchResponse, .diffManifest])
-    }
-    if case .fixture = origin { expected.insert(.fixtureDescriptor) }
-    return Set(evidence.artifacts.map(\.kind)) == expected
   }
 
   private static func sourceVersion(_ intent: ManifestIntent) -> GameVersion? {
