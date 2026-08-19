@@ -25,8 +25,9 @@ selected runtime 必须与 install record 的 runtime ID、runtime definition SH
 SHA-256 精确一致。install record 还必须满足当前 schema、plan policy、tree seal version、摘要
 格式、entry/file count、总字节，以及 version URL 最后一级等于 install ID。
 
-这些检查只验证传入模型的自洽与选择结果的匹配。builder 不打开 `versionURL`、不读取
-`install.json`，也不重新哈希 payload；未来 current writer 必须从 trusted reopen 得到安装能力。
+这些检查只验证传入模型的自洽与选择结果的匹配。builder 不打开 `versionURL`；跨重启调用方可
+先用 `reopenInstalled(installID:in:)` 限长解码 receipt、对账 catalog 并 full rehash payload，再把
+返回的 capability 交给 activation。启动仍必须用最新 catalog/request 重新 selector。
 
 ## `MGBCURRENT` v1
 
@@ -117,7 +118,7 @@ decoder 经 untrusted DTO、ack/tier/activationID 和 canonical exact bytes 检�
 当前没有：
 
 - `current.json` 的安全文件读取、resolve 和重启恢复。
-- 脱离激活事务的独立版本目录 trusted reopen API。
+- current reader/resolve 与重启恢复；installed reopen 已实现但不单独授权启动。
 - 更多 rollback 故障测试、面向用户流程与恢复策略。
 - 失败后的文件系统、版本目录或内容寻址缓存 rollback。
 - Wine prefix 切换、游戏启动、登录、持续运行或性能验收。

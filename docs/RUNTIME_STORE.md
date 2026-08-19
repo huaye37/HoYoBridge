@@ -2,7 +2,7 @@
 
 `VersionedRuntimeStore` 把 managed-download runtime、`SafeArchivePlan` 和受控内容 source 组合成
 一个版本目录。正常路径发布全新版本；若相同 install ID 已存在，只在本次可信 expected receipt
-和 tree 与目标精确一致时复用。store 可创建/CAS current；内部 decoder 只重建自洽 record，仍无文件 reader/resolve、重启恢复或 runtime 启动。
+和 tree 与目标精确一致时复用。store 可按 install ID + `VerifiedCatalog` 安全 reopen installed，也可创建/CAS current；仍无 current resolve 或 runtime 启动。
 
 ## 目录布局
 
@@ -89,8 +89,9 @@ expected seal 完整重哈希。wrapper、target path inode 与 root 终检全�
 任一步失败都返回 `corruptExistingVersion`，保留并且不修改、覆盖、删除或修复 existing target；
 清理范围只限本次本地 wrapper。receipt 或 payload 即使只是同大小内容变化也会失败关闭。
 
-这条路径仍不是独立 trusted reopen API：它先完整执行本次 extraction，才能得到 expected record
-和 seal。脱离 install 输入直接打开、验证和返回已有版本仍是后续能力。
+独立 `reopenInstalled` 不接受裸 runtime/URL：它在同一锁/dirfd 边界内限长 128 MiB 读取 receipt，经 canonical decoder 后与 catalog 中唯一 managed、未 blocked/撤销的 runtime definition/artifact
+对账，再 full reverify payload 与 target/root identity，成功返回 `reopenedExisting`。这只证明
+self-consistency/catalog identity，不是同 uid 篡改的密码学来源证明。
 
 ## 取消与 commit state
 
@@ -134,7 +135,6 @@ A→B→A 为 1→2→3 且产生新 activation ID；stale expected 失败。更
 ## 尚未完成
 
 - 固定版本 libarchive 和真实 ZIP/tar/7z 内容 source。
-- 脱离完整 install 事务的独立 trusted reopen。
-- internal decoder 尚未接入安全文件读取；仍无 trusted reopen/current resolve、重启恢复和启动授权。
+- current reader/resolve 与重启恢复；reopened install 仍须最新 selector 才能启动。
 - 版本/失败 staging GC、保留策略和磁盘配额管理。
 - Wine prefix 创建、游戏启动、登录、持续运行和性能验收。

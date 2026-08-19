@@ -34,7 +34,7 @@
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
-9. Runtime 层：当前完成 `MGBINSTALL` v1 身份、sealed tree 原子发布，以及 `EEXIST` 下的精确已有版本复用；后续负责独立 trusted reopen、current/回滚、GC 和运行时版本管理。
+9. Runtime 层：当前完成 `MGBINSTALL` v1、sealed tree 发布/复用和 catalog-bound `reopenInstalled`；后续负责 GC 和运行时版本管理。
 10. Launcher 层：当前完成 `MGBCURRENT` v1、首次发布、exact CAS、显式 rollback 和内部自洽 record decoder；后续负责文件读取/resolve、重启恢复和启动。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
 
@@ -111,8 +111,8 @@ builder 还要求 runtime 的 artifact SHA-256 与 candidate 一致，candidate 
 `RuntimeInstallRecord` 只支持 `Encodable`，不能把磁盘 JSON 直接 decode 成可信安装能力；记录
 必须从受信 runtime、plan 和 candidate 重新构建。`VersionedRuntimeStore` 当前可在自己拥有的
 staging 中执行 extraction，把 receipt 与 payload 作为一个 fresh version 原子发布；它没有把
-已有 receipt 解码为可信状态；`EEXIST` 复用依赖本次重新生成的预期 record/tree，不是独立 reopen
-API；current 创建与 CAS 更新使用下述独立事务，也仍不构成启动授权。
+已有 receipt 解码为可信状态；`EEXIST` 复用依赖本次重新生成的预期 record/tree。独立 reopen
+使用下述受限 decoder、catalog cross-check 和 payload full verify；current 事务仍不构成启动授权。
 
 ## Runtime 发布与精确复用
 
@@ -189,6 +189,13 @@ generation checked `+1`。A→B→A 生成 1→2→3 和新的 activation ID；s
 128 MiB/64 KiB，解码前限制 depth 64。install 重验 path/default limits/NFC case-fold、tree seal 和
 install ID；activation 重验 ack/tier 与 activation ID。最终 sorted-key 重编码必须逐字节等于输入，
 因此 unknown/duplicate/whitespace 均拒绝。结果只证明自洽，不替代 selector、install 或 launch。
+
+`reopenInstalled` 只接收小写 install ID 与 `VerifiedCatalog`，从 store root 确定性派生路径。在
+`.publish.lock` 下以 dirfd/O_NOFOLLOW 打开目标，限长 128 MiB 读取 receipt，并用内部 canonical
+decoder 重建 record。catalog 必须恰有一个同 ID、managed、未 blocked/撤销且 definition/artifact
+一致的 runtime；随后完整重哈希 payload，终检 target/root identity，返回 `reopenedExisting`。
+它不是同 uid 篡改的密码学来源证明；启动仍需最新 catalog/request 的 selector，current resolve
+也尚未实现。
 
 ## 性能验证
 

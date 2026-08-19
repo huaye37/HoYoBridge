@@ -685,6 +685,158 @@ struct VersionedRuntimeStoreTests {
     }
   }
 
+  @Test
+  func newStoreReopensExactInstalledRuntime() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let installed = try VersionedRuntimeStore(rootURL: root).install(
+        runtime: fixture.runtime,
+        plan: fixture.plan,
+        source: fixture.source()
+      )
+      let catalog = try activationInputs(for: fixture.runtime).catalog
+
+      let reopened = try VersionedRuntimeStore(rootURL: root).reopenInstalled(
+        installID: installed.record.installID,
+        in: catalog
+      )
+      #expect(reopened.disposition == .reopenedExisting)
+      #expect(reopened.versionURL == installed.versionURL)
+      #expect(reopened.record == installed.record)
+    }
+  }
+
+  @Test
+  func reopenRejectsReceiptAndPayloadTampering() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let installed = try VersionedRuntimeStore(rootURL: root).install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let catalog = try activationInputs(for: fixture.runtime).catalog
+      let receipt = installed.versionURL.appendingPathComponent("install.json")
+      var damaged = try Data(contentsOf: receipt)
+      damaged[damaged.count / 2] ^= 1
+      try overwriteStoreFile(receipt, with: damaged)
+      #expect(throws: VersionedRuntimeStoreError.corruptExistingVersion(installed.record.installID))
+      {
+        try VersionedRuntimeStore(rootURL: root).reopenInstalled(
+          installID: installed.record.installID, in: catalog)
+      }
+      #expect(try Data(contentsOf: receipt) == damaged)
+    }
+
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let installed = try VersionedRuntimeStore(rootURL: root).install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let catalog = try activationInputs(for: fixture.runtime).catalog
+      let payload = installed.versionURL.appendingPathComponent("payload/bin/tool")
+      try overwriteStoreFile(payload, with: Data("evil".utf8))
+      #expect(throws: VersionedRuntimeStoreError.corruptExistingVersion(installed.record.installID))
+      {
+        try VersionedRuntimeStore(rootURL: root).reopenInstalled(
+          installID: installed.record.installID, in: catalog)
+      }
+      #expect(try Data(contentsOf: payload) == Data("evil".utf8))
+    }
+  }
+
+  @Test
+  func reopenRejectsUnknownRevokedAndChangedRuntimeIdentity() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let installed = try VersionedRuntimeStore(rootURL: root).install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let other = CatalogTestFixtures.runtime(id: "runtime-other")
+      let unknown = CatalogTestFixtures.verifiedCatalog(
+        CatalogTestFixtures.catalog(runtimes: [other], profiles: []))
+      #expect(throws: VersionedRuntimeStoreError.untrustedRuntime(fixture.runtime.id)) {
+        try VersionedRuntimeStore(rootURL: root).reopenInstalled(
+          installID: installed.record.installID, in: unknown)
+      }
+
+      let trusted = try activationInputs(for: fixture.runtime).catalog
+      let revokedCatalog = copyCatalog(
+        trusted.catalog,
+        runtimes: trusted.catalog.runtimes,
+        revocations: .init(runtimeIDs: [fixture.runtime.id])
+      )
+      let revoked = VerifiedCatalog(
+        catalog: revokedCatalog,
+        payloadSHA256: trusted.payloadSHA256
+      )
+      #expect(throws: VersionedRuntimeStoreError.untrustedRuntime(fixture.runtime.id)) {
+        try VersionedRuntimeStore(rootURL: root).reopenInstalled(
+          installID: installed.record.installID, in: revoked)
+      }
+
+      let changed = RuntimeDefinition(
+        id: fixture.runtime.id, backend: fixture.runtime.backend,
+        version: "changed", verification: fixture.runtime.verification,
+        acquisition: fixture.runtime.acquisition, sourceURL: fixture.runtime.sourceURL,
+        byteSize: fixture.runtime.byteSize, sha256: fixture.runtime.sha256,
+        license: fixture.runtime.license, redistributable: fixture.runtime.redistributable)
+      let changedCatalog = CatalogTestFixtures.verifiedCatalog(
+        CatalogTestFixtures.catalog(runtimes: [changed], profiles: []))
+      #expect(throws: VersionedRuntimeStoreError.untrustedRuntime(fixture.runtime.id)) {
+        try VersionedRuntimeStore(rootURL: root).reopenInstalled(
+          installID: installed.record.installID, in: changedCatalog)
+      }
+      #expect(FileManager.default.fileExists(atPath: installed.versionURL.path))
+    }
+  }
+
+  @Test
+  func reopenRejectsInvalidIDTargetSymlinkAndNoncanonicalReceipt() throws {
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let catalog = try activationInputs(for: fixture.runtime).catalog
+      #expect(throws: VersionedRuntimeStoreError.invalidInstallID) {
+        try VersionedRuntimeStore(rootURL: root).reopenInstalled(installID: "bad", in: catalog)
+      }
+      #expect(throws: VersionedRuntimeStoreError.invalidInstallID) {
+        try VersionedRuntimeStore(rootURL: root).reopenInstalled(
+          installID: String(repeating: "A", count: 64), in: catalog)
+      }
+    }
+
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let catalog = try activationInputs(for: fixture.runtime).catalog
+      let moved = installed.versionURL.deletingLastPathComponent().appendingPathComponent("moved")
+      try FileManager.default.moveItem(at: installed.versionURL, to: moved)
+      try FileManager.default.createSymbolicLink(
+        at: installed.versionURL, withDestinationURL: moved)
+      #expect(throws: VersionedRuntimeStoreError.corruptExistingVersion(installed.record.installID))
+      {
+        try store.reopenInstalled(installID: installed.record.installID, in: catalog)
+      }
+      #expect(
+        try FileManager.default.destinationOfSymbolicLink(atPath: installed.versionURL.path)
+          == moved.path)
+    }
+
+    try withPrivateRoot { root in
+      let fixture = try makeFixture()
+      let store = VersionedRuntimeStore(rootURL: root)
+      let installed = try store.install(
+        runtime: fixture.runtime, plan: fixture.plan, source: fixture.source())
+      let catalog = try activationInputs(for: fixture.runtime).catalog
+      let receipt = installed.versionURL.appendingPathComponent("install.json")
+      var noncanonical = Data([0x20])
+      noncanonical.append(try Data(contentsOf: receipt))
+      try overwriteStoreFile(receipt, with: noncanonical)
+      #expect(throws: VersionedRuntimeStoreError.corruptExistingVersion(installed.record.installID))
+      {
+        try store.reopenInstalled(installID: installed.record.installID, in: catalog)
+      }
+      #expect(try Data(contentsOf: receipt) == noncanonical)
+    }
+  }
+
   private struct Fixture {
     let runtime: RuntimeDefinition
     let plan: SafeArchivePlan
@@ -743,6 +895,20 @@ struct VersionedRuntimeStoreTests {
     return ActivationInputs(
       catalog: CatalogTestFixtures.verifiedCatalog(catalog),
       request: CatalogTestFixtures.request(mode: .standard)
+    )
+  }
+
+  private func copyCatalog(
+    _ catalog: CompatibilityCatalog,
+    runtimes: [RuntimeDefinition],
+    revocations: RevocationList
+  ) -> CompatibilityCatalog {
+    CompatibilityCatalog(
+      schemaVersion: catalog.schemaVersion, revision: catalog.revision,
+      catalogVersion: catalog.catalogVersion, channel: catalog.channel,
+      issuedAt: catalog.issuedAt, expiresAt: catalog.expiresAt,
+      minimumClientVersion: catalog.minimumClientVersion, games: catalog.games,
+      runtimes: runtimes, profiles: catalog.profiles, revocations: revocations
     )
   }
 
