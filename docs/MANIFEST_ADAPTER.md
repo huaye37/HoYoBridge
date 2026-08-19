@@ -23,8 +23,9 @@
 
 当前实现包含公开 domain、semantic validators、纯内存 replay、canonical descriptor schema v3、
 manifest reference digest 和 Data-only byte-integrity bundle。descriptor 声明外部 bytes/hash/reference，
-bundle 核对 actual bytes，但都不做 endpoint semantic 解析，也不访问文件系统；live evidence gate
-仍失败关闭。
+bundle 核对 actual bytes，internal materializer 再通过显式 decoder 重建 response semantics 并签发
+Registry capability。当前 concrete decoder 仅存在于 Tests，不访问文件系统；live evidence gate 仍
+失败关闭。
 
 允许：
 
@@ -151,9 +152,9 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前仍未实现 artifact semantic materializer、fixture 文件 loader、endpoint JSON decoder、
-protobuf-to-semantic decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过
-只证明领域模型、semantic validators、descriptor/reference/bundle 本地自洽、纯内存 replay 和 gate。
+当前仍未实现 fixture 文件 loader、production endpoint JSON/protobuf-to-semantic decoder、zstd、
+磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试用 `SyntheticManifestReplayDecoder` 只证明
+materializer orchestration/capability gate 和 fixture response 自洽，不能作为 production default。
 
 ## Canonical descriptor-only decoder
 
@@ -239,57 +240,66 @@ Mirror 仅显示 `<redacted>`，不会泄漏 canary bytes。same-size 内容变�
 
 这里有三个明确的非认证边界：`ManifestReferenceDigest` 只承诺调用方提供的 reference 字段，canonical
 descriptor 只承诺自身声明，byte bundle 只证明 actual Data 与声明相同。三者都不认证数据来自官方
-endpoint。相同 manifest bytes 仍可伴随不同的 reference claim；未来 semantic materializer 必须解析
-actual build/patch response，重新计算 reference digest，并与 chunk/diff binding 精确比较。当前也尚未
-绑定 branch response 选出的身份到随后 build request/response 的 request 链。
+endpoint。相同 manifest bytes 仍可伴随不同的 reference claim；semantic materializer 因此要求显式
+decoder 从 actual build/patch response 产出 reference digest，并与 chunk/diff binding 精确比较。该
+decoder 是受信 internal dependency；当前 production 尚无实现。materialized capability 仍只承诺
+fixture response 的 semantic/version/reference 自洽，且尚未绑定 branch response 选出的 credential
+到随后 build request/response 的 request 链。
 
 重要分配边界：此 API 接收的是已经预分配的 Foundation `Data`。per-kind/total cap 只能阻止后续
 snapshot/hash 工作，不能挽回调用方此前的大内存分配。未来文件 loader 必须先用安全 fd/stat
 读取所有文件大小、做 exact-kind 与 total preflight，再按上限分配或流式读取；不能先
 `Data(contentsOf:)` 再依赖本 validator。
 
-byte-only bundle 仍缺少 endpoint JSON semantic decode、protobuf/zstd materialization、actual response
-reference 重算和 chunk/diff candidate equality，因此不能构造 `ManifestReplayFixture`、注册 registry
-或执行 replay。
+byte-only bundle 本身仍不能构造 `MaterializedManifestReplayFixture`、注册 Registry 或执行 replay；
+它必须经过下一节的显式 decoder、semantic validators 和 exact equality 链。production endpoint JSON/
+protobuf semantic decoder、zstd 与安全文件 loader 仍未实现。
 
-## 纯内存 replay
+## Semantic materializer 与纯内存 replay
 
-internal `ManifestReplayFixture.make` 要求 expected request 使用与 fixture 完全相同的
-`.fixtureOnly(id)`。它不直接信任传入 `ManifestInspection`，而是依次通过 factory 重建：
+internal replay 的唯一可注册链为：
 
-1. branch summary。
-2. target chunk size summary、chunk summary 和 build manifest。
-3. patch diff size summary、diff summary 和 patch manifest。
-4. 每项 evidence artifact、完整 evidence 和 observation。
-5. 最终 inspection 的 availability、slot、origin、expiry 和 exact evidence 组合。
+1. canonical schema v3 descriptor。
+2. 与 descriptor claims 精确匹配的 owned byte bundle。
+3. 调用方显式传入的 internal `ManifestReplaySemanticDecoding`。
+4. 依实际 artifact 顺序解码 branch、build、chunk、patch、ldiff。
+5. chunk/ldiff semantic candidate 分别经过 `ChunkManifestValidator` 和
+   `LdiffSelectionValidator`。
+6. `ManifestInspectionFactory` 与 `ManifestReplayCandidate.make` 完整重建并 exact equality。
+7. materializer 签发构造器为 `fileprivate` 的 `MaterializedManifestReplayFixture`，再交给 Registry。
 
-evidence artifact 按固定逻辑顺序 `branch → build → patch → chunk → diff → fixture` 重建；最终
-rebuilt inspection 必须与原 candidate 完全相等。因此 candidate 中伪造的 summary、错误 intent 或
-非稳定 artifact 顺序都会失败，不能借由 replay 绕过 factory。
+每个 decoder 结果必须回传完整 `ManifestReplayArtifactIdentity`，materializer 将 kind、actual SHA-256、
+byte size 和可选 reference 与对应 owned artifact 精确比较。actual branch 决定 official/pre-download
+target；build target 必须相同，其 response reference 必须等于 chunk artifact reference。带来源版本时，
+patch source/target 必须精确，ldiff response reference 必须等于 diff artifact reference；chunk/ldiff
+内容再由现有 semantic validators 产生公开 summary。
 
-`ManifestReplayRegistry` 按 fixture ID 建立不可变索引，重复 ID 失败。查询必须是
-`.fixtureOnly(id)`，且 release、intent、categories、cache policy 在内的整个 request 必须与 fixture
-expected request 精确相等；未知 ID 或 scope mismatch 都返回脱敏 `fixtureUnavailable(id)`，其他
-cache policy 返回 `missingEndpointEvidence`。
+每一层 decoder 返回的 observations 都重新经过 factory，duplicate code 立即拒绝；最终按 code 排序，
+并与 descriptor observations 精确相等。materializer 还要求 bundle 中每个 artifact 恰好消费一次，
+并要求 actual-driven branches、availability、target、selected ldiff 与 descriptor 全部相同。
 
-`ManifestReplayAdapter.inspect` 在 registry lookup 前后检查 cancellation；registry/fixture 都是
-immutable `Sendable` value，已验证 16 路并发读取返回完全相同 inspection。当前覆盖 7 种路径：
+`directLdiffUnavailable` 只能来自 actual patch response 的显式 outcome，且不会读取 diff manifest。
+descriptor 存在 ldiff 时则必须读取并验证 diff artifact；即使 validator 产出六字段全零，仍是非 nil
+empty selection，不能降格成 unavailable 或 up-to-date。
 
-- full available。
-- update available。
-- update up-to-date。
-- pre-download not published。
-- update direct patch unavailable。
-- pre-download full available。
-- pre-download exact-source patch available。
+`ManifestReplayCandidate.make` 会再次重建 branch、target/selected summary、evidence、observations 和
+最终 inspection。raw candidate 仍不是 capability；`ManifestReplayRegistry` 的唯一 initializer 只接受
+`[MaterializedManifestReplayFixture]`，没有 raw candidate、descriptor 或 bundle overload。Registry 按
+fixture ID 建立不可变索引，重复 ID 失败；查询的 release、intent、categories、cache policy 必须与
+expected request 完全相同。
 
-这些 replay 类型不含 URL/path/token/password/package/header/cookie/transport/session/file-manager
-surface，也不实现 `Decodable`。它们不是 fixture loader：没有读取 `fixture.json`、目录、blob 或任何
-不可信 bytes，更没有文件系统或网络访问。`EvidenceGatedManifestAdapter` 也未自动连接该 registry，
-fixture-only 请求仍按无依赖 gate 返回 `fixtureUnavailable`。
+materializer 在入口、每次取 artifact、decode 前后、validator 前后和签发 capability 前检查取消；
+decode/identity/reference/summary mismatch 立即失败且不返回部分 capability。`schemaDrift` 与
+`CancellationError` 保留，其他 decoder error 统一失败为 `invalidManifest`。decoded semantic values、
+candidate 和 capability 的 description/debug/Mirror 均固定脱敏；不可解码 value 与 immutable
+`Sendable` 结果已覆盖并发一致性。
 
-descriptor decoder 与 Data-only integrity bundle 已实现，但 semantic materializer 与文件 loader
-尚未完成；仍不能把纯内存 replay 写成“仓库 fixture 已可加载”。
+`SyntheticManifestReplayDecoder` 只存在于 `Tests/BridgeCoreTests`，以 artifact SHA-256 绑定合成 payload，
+只证明上述 orchestration、fail-fast 和 capability gate。production 没有 default JSON/protobuf semantic
+decoder，也没有 zstd、fixture 文件 loader、磁盘 cache 或 live endpoint。因此这条链只承诺 fixture
+response 的 semantic/version/reference 自洽，不认证官方来源；branch→build request/credential chain
+仍未绑定。`EvidenceGatedManifestAdapter` 未自动连接 Registry，fixture-only 仍返回
+`fixtureUnavailable`，其他策略仍返回 `missingEndpointEvidence`。
 
 ## Sophon 操作边界
 
@@ -481,10 +491,12 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 领域模型、semantic validators、evidence gate、in-memory replay、descriptor decoder 和 byte
-   integrity bundle 已完成；下一步实现 semantic artifact materializer 与安全文件 loader。
-2. 随后用合成 fixture 覆盖 full、无/有 preload、直接 patch 不可用、patch ID 去重、版本/类别
-   不一致、非法大小/哈希/路径、cache 损坏、schema 漂移和 secret canary。
+1. 领域模型、semantic validators、evidence gate、descriptor v3、byte integrity bundle、internal
+   materializer/capability 和 in-memory replay 已完成；下一步实现安全文件 loader 与 production
+   endpoint JSON/protobuf semantic decoder、zstd，并绑定 branch→build request/credential chain。
+2. synthetic decoder 已覆盖 full、无/有 preload、direct unavailable、empty selection、版本/reference/
+   summary/observation mismatch、阶段失败、取消和 secret canary；后续真实 decoder 仍须覆盖 cache
+   损坏、schema 漂移和实际 wire 异常。
 3. 获得当前官方国服脱敏样本后，评审并新增首个 `ObservedEndpointProfile`；不能直接修改
    默认 URL 常量，因为在此之前不存在可用 live 默认值。
 4. live 集成测试必须证明网络请求只到 branches/build/patch-build/manifest 元数据，未触及

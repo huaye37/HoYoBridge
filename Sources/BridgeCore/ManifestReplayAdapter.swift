@@ -1,4 +1,4 @@
-struct ManifestReplayFixture: Equatable, Sendable {
+struct ManifestReplayCandidate: Equatable, Sendable {
   let fixtureID: ManifestFixtureID
   let expectedRequest: ManifestInspectionRequest
   let inspection: ManifestInspection
@@ -17,7 +17,7 @@ struct ManifestReplayFixture: Equatable, Sendable {
     fixtureID: ManifestFixtureID,
     expectedRequest: ManifestInspectionRequest,
     candidate: ManifestInspection
-  ) throws -> ManifestReplayFixture {
+  ) throws -> ManifestReplayCandidate {
     guard case .fixtureOnly(let requestFixtureID) = expectedRequest.cachePolicy,
       requestFixtureID == fixtureID
     else {
@@ -30,7 +30,7 @@ struct ManifestReplayFixture: Equatable, Sendable {
     guard rebuilt == candidate else {
       throw ManifestAdapterError.invalidManifest
     }
-    return ManifestReplayFixture(
+    return ManifestReplayCandidate(
       fixtureID: fixtureID,
       expectedRequest: expectedRequest,
       inspection: rebuilt
@@ -38,11 +38,13 @@ struct ManifestReplayFixture: Equatable, Sendable {
   }
 }
 
-struct ManifestReplayRegistry: Sendable {
-  private let fixtures: [ManifestFixtureID: ManifestReplayFixture]
+extension ManifestReplayCandidate: ManifestReplayRedactedValue {}
 
-  init(_ fixtures: [ManifestReplayFixture]) throws {
-    var indexed: [ManifestFixtureID: ManifestReplayFixture] = [:]
+struct ManifestReplayRegistry: Sendable {
+  private let fixtures: [ManifestFixtureID: MaterializedManifestReplayFixture]
+
+  init(_ fixtures: [MaterializedManifestReplayFixture]) throws {
+    var indexed: [ManifestFixtureID: MaterializedManifestReplayFixture] = [:]
     indexed.reserveCapacity(fixtures.count)
     for fixture in fixtures {
       guard indexed[fixture.fixtureID] == nil else {

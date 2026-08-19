@@ -256,27 +256,15 @@ struct ManifestReplayArtifactBundleValidatorTests {
 
   @Test
   func replaysEmptySelectedLdiffAcrossDescriptorAndBundle() async throws {
-    let descriptor = try descriptor(.emptyUpdate)
-    let bundle = try ManifestReplayArtifactBundleValidator.validate(
-      descriptor: descriptor, artifacts: artifacts(for: descriptor))
+    let fixture = try MaterializerTestFixture.make(.emptyUpdate, id: "bundle-empty-update")
+    let descriptor = fixture.bundle.descriptor
     #expect(
       descriptor.expectedArtifactKinds == [
         .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
       ])
-    let id = descriptor.fixtureID
-    let inspection = try ManifestInspectionFactory.makeInspection(
-      request: descriptor.expectedRequest,
-      availability: descriptor.availability,
-      branches: descriptor.branches,
-      target: descriptor.target,
-      selectedLdiff: descriptor.selectedLdiff,
-      origin: .fixture(id),
-      evidence: bundle.byteEvidence,
-      observations: descriptor.observations
-    )
-    let fixture = try ManifestReplayFixture.make(
-      fixtureID: id, expectedRequest: descriptor.expectedRequest, candidate: inspection)
-    let adapter = ManifestReplayAdapter(registry: try ManifestReplayRegistry([fixture]))
+    let materialized = try ManifestReplayMaterializer.materialize(
+      fixture.bundle, using: fixture.decoder)
+    let adapter = ManifestReplayAdapter(registry: try ManifestReplayRegistry([materialized]))
     let replayed = try await adapter.inspect(descriptor.expectedRequest)
     let summary = try #require(replayed.selectedLdiff?.categories[.game])
     #expect(summary.manifestFileRecordCount == 0)
