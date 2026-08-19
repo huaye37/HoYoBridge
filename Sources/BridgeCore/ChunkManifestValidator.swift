@@ -19,9 +19,10 @@ struct SemanticChunkObject: Equatable, Sendable {
     uncompressedMD5: String,
     compressedChecksum: String
   ) throws {
-    guard Self.isOpaque(id, maximumBytes: 256), compressedBytes > 0,
-      uncompressedBytes > 0, let md5 = Self.normalizedMD5(uncompressedMD5),
-      Self.isOpaque(compressedChecksum, maximumBytes: 128)
+    guard ManifestSemanticValidation.isOpaque(id, maximumBytes: 256), compressedBytes > 0,
+      uncompressedBytes > 0,
+      let md5 = ManifestSemanticValidation.normalizedMD5(uncompressedMD5),
+      ManifestSemanticValidation.isOpaque(compressedChecksum, maximumBytes: 128)
     else {
       throw ManifestAdapterError.invalidManifest
     }
@@ -32,21 +33,6 @@ struct SemanticChunkObject: Equatable, Sendable {
     self.compressedChecksum = compressedChecksum
   }
 
-  private static func isOpaque(_ value: String, maximumBytes: Int) -> Bool {
-    !value.isEmpty && value.utf8.count <= maximumBytes
-      && value == value.trimmingCharacters(in: .whitespacesAndNewlines)
-      && value.utf8.elementsEqual(value.precomposedStringWithCanonicalMapping.utf8)
-      && !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
-  }
-
-  static func normalizedMD5(_ value: String) -> String? {
-    guard value.utf8.count == 32,
-      value.utf8.allSatisfy({
-        (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
-      })
-    else { return nil }
-    return value.lowercased()
-  }
 }
 
 struct SemanticChunkReference: Equatable, Sendable {
@@ -117,8 +103,11 @@ enum ChunkManifestValidator {
     var referencedCompressedBytes: UInt64 = 0
 
     for file in candidate.files {
-      let path = try normalizePath(file.path, kind: file.kind)
-      let canonical = canonicalPath(path)
+      let path = try ManifestSemanticValidation.normalizeArchivePath(
+        file.path,
+        kind: file.kind == .file ? .file : .directory
+      )
+      let canonical = ManifestSemanticValidation.canonicalPath(path)
       guard canonicalPaths[canonical] == nil else {
         throw ManifestAdapterError.invalidManifest
       }
@@ -128,13 +117,13 @@ enum ChunkManifestValidator {
         guard file.installedBytes == 0, file.wholeMD5 == nil, file.references.isEmpty else {
           throw ManifestAdapterError.invalidManifest
         }
-        directoryCount = try add(directoryCount, 1)
+        directoryCount = try ManifestSemanticValidation.checkedAdd(directoryCount, 1)
         normalizedFiles.append(
           ValidatedChunkFile(
             path: path, kind: .directory, installedBytes: 0,
             wholeMD5: nil, references: []))
       case .file:
-        guard let wholeMD5 = file.wholeMD5.flatMap(SemanticChunkObject.normalizedMD5),
+        guard let wholeMD5 = file.wholeMD5.flatMap(ManifestSemanticValidation.normalizedMD5),
           file.installedBytes == 0 || !file.references.isEmpty
         else {
           throw ManifestAdapterError.invalidManifest
@@ -158,8 +147,8 @@ enum ChunkManifestValidator {
               objectID: object.id,
               fileOffset: reference.fileOffset
             ))
-          referenceCount = try add(referenceCount, 1)
-          referencedCompressedBytes = try add(
+          referenceCount = try ManifestSemanticValidation.checkedAdd(referenceCount, 1)
+          referencedCompressedBytes = try ManifestSemanticValidation.checkedAdd(
             referencedCompressedBytes,
             object.compressedBytes
           )
@@ -178,8 +167,9 @@ enum ChunkManifestValidator {
           }
         }
         validatedReferences.sort { $0.fileOffset < $1.fileOffset }
-        fileCount = try add(fileCount, 1)
-        targetInstalledBytes = try add(targetInstalledBytes, file.installedBytes)
+        fileCount = try ManifestSemanticValidation.checkedAdd(fileCount, 1)
+        targetInstalledBytes = try ManifestSemanticValidation.checkedAdd(
+          targetInstalledBytes, file.installedBytes)
         normalizedFiles.append(
           ValidatedChunkFile(
             path: path, kind: .file, installedBytes: file.installedBytes,
@@ -203,7 +193,8 @@ enum ChunkManifestValidator {
     }
     var uniqueCompressedBytes: UInt64 = 0
     for object in objectsByID.values {
-      uniqueCompressedBytes = try add(uniqueCompressedBytes, object.compressedBytes)
+      uniqueCompressedBytes = try ManifestSemanticValidation.checkedAdd(
+        uniqueCompressedBytes, object.compressedBytes)
     }
     guard let uniqueCount = UInt64(exactly: objectsByID.count) else {
       throw ManifestAdapterError.invalidManifest
@@ -220,58 +211,10 @@ enum ChunkManifestValidator {
       uniqueChunkObjectCount: uniqueCount,
       sizes: sizes
     )
-    normalizedFiles.sort { utf8Less($0.path, $1.path) }
-    let objects = objectsByID.values.sorted { utf8Less($0.id, $1.id) }
+    normalizedFiles.sort { ManifestSemanticValidation.utf8Less($0.path, $1.path) }
+    let objects = objectsByID.values.sorted {
+      ManifestSemanticValidation.utf8Less($0.id, $1.id)
+    }
     return ValidatedChunkManifest(summary: summary, files: normalizedFiles, objects: objects)
-  }
-
-  private static func normalizePath(_ raw: String, kind: ChunkEntryKind) throws -> String {
-    guard !raw.isEmpty, raw == raw.trimmingCharacters(in: .whitespacesAndNewlines),
-      !raw.hasPrefix("/"), !raw.hasPrefix("~"), !raw.contains("\\"), !raw.contains(":"),
-      !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
-    else {
-      throw ManifestAdapterError.invalidManifest
-    }
-    var path = raw
-    if path.hasSuffix("/") {
-      guard kind == .directory else { throw ManifestAdapterError.invalidManifest }
-      path.removeLast()
-    }
-    let components = path.split(separator: "/", omittingEmptySubsequences: false)
-    guard !components.isEmpty, components.count <= 32 else {
-      throw ManifestAdapterError.invalidManifest
-    }
-    var normalizedComponents: [String] = []
-    normalizedComponents.reserveCapacity(components.count)
-    for rawComponent in components {
-      let component = String(rawComponent)
-      let normalized = component.precomposedStringWithCanonicalMapping
-      guard !component.isEmpty, component != ".", component != "..",
-        component == component.trimmingCharacters(in: .whitespacesAndNewlines),
-        !component.hasSuffix("."), normalized.utf8.count <= 255
-      else {
-        throw ManifestAdapterError.invalidManifest
-      }
-      normalizedComponents.append(normalized)
-    }
-    let normalizedPath = normalizedComponents.joined(separator: "/")
-    guard normalizedPath.utf8.count <= 1_024 else {
-      throw ManifestAdapterError.invalidManifest
-    }
-    return normalizedPath
-  }
-
-  private static func canonicalPath(_ path: String) -> String {
-    path.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-  }
-
-  private static func add(_ left: UInt64, _ right: UInt64) throws -> UInt64 {
-    let (result, overflow) = left.addingReportingOverflow(right)
-    guard !overflow else { throw ManifestAdapterError.invalidManifest }
-    return result
-  }
-
-  private static func utf8Less(_ left: String, _ right: String) -> Bool {
-    left.utf8.lexicographicallyPrecedes(right.utf8)
   }
 }

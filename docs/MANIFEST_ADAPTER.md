@@ -21,9 +21,9 @@
 
 ## 本阶段范围
 
-当前首批实现只包含公开 validated request/summary 领域模型、internal coherence factory 和
-`EvidenceGatedManifestAdapter`。它不读取 fixture 或 cache，不解析 JSON/protobuf/zstd，也不访问
-live endpoint。以下完整协议链仍是后续目标，不代表已经实现。
+当前实现包含公开 validated request/summary、internal coherence factory、pure semantic chunk/diff
+validators 和 `EvidenceGatedManifestAdapter`。它不读取 fixture/cache，不解析 JSON/protobuf/zstd，
+也不访问 live endpoint。以下完整协议链仍是后续目标，不代表已经实现。
 
 允许：
 
@@ -146,9 +146,9 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前仍未实现 Replay fixture loader、diff leaf validator、JSON decoder、protobuf schema/
-decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只证明领域模型和
-失败关闭 gate。
+当前仍未实现 Replay fixture loader、JSON decoder、protobuf schema/decoder、zstd、磁盘 cache、
+ObservedEndpointProfile 或 live endpoint。测试通过只证明领域模型、semantic validators 和失败
+关闭 gate。
 
 ## Sophon 操作边界
 
@@ -234,6 +234,31 @@ semantic validator 当前保证：
 
 ## ldiff protobuf 模型
 
+当前 `DiffManifestValidator` 与 chunk validator 一样只接收 internal semantic candidate，不解析
+protobuf field number、flags、URL 或压缩字节。future wire decoder 负责依据已审核 profile 映射；
+validator 不猜 wire schema。
+
+semantic diff validator 当前保证：
+
+- 只接受 `.game`，requested source 必须与 target 不同，candidate target 必须精确相等；changed
+  files + deleted paths 总数不超过 100,000，所有来源 patch 总数不超过 1,000,000。
+- 每个 changed/deleted path 都经过 archive-relative path、NFC、固定 case-fold 和 file-ancestor
+  检查；两组路径取 union 后必须唯一，隐式目录允许，任何 leaf 不能成为另一 leaf 的祖先。
+- target/original MD5 规范为小写 32-hex；patch length 大于零，build ID 为 1–256 bytes opaque 值。
+- patch object ID 为 1–256 bytes opaque 值，object bytes 大于零，checksum 为 1–128 bytes opaque
+  值。同 object ID 在所有 selected/unselected source 中的 bytes/checksum 都必须完全一致。
+- 每个文件的 sourceVersion 只能出现一次，`infoTag == sourceVersion`，patch source 不能等于
+  target。只精确选择 requested source，不排序版本、不猜 multi-hop。
+- `patchOffset + patchLength` 使用 checked arithmetic，slice 必须完全落在 object bytes 内。
+- 任一 changed file 缺少 requested source 时返回 internal `.directPatchUnavailable`；重复 source、
+  tag 不一致、非法 slice/path/object 等 malformed 情况仍抛 `invalidManifest`，不能降级成 unavailable。
+- available 时每个 changed file 精确对应一个 selected patch reference；
+  `selectedPatchObjectBytes` 按 selected object ID 去重后 checked sum。changed file 存在时 transfer
+  estimate 等于该下界并标 `.lowerBound`；delete-only 为 exact 0；空 manifest 拒绝。
+- internal files/deleted paths/objects 按 UTF-8 稳定排序；public `DiffManifest` 仍只暴露 count、
+  selected object bytes、estimate/confidence，不暴露 path、object ID、MD5、checksum、build ID 或
+  slice leaf。
+
 固定证据中的 `DiffManifest` 映射为：
 
 - `DiffFile.targetBytes` / `targetMD5` 是补丁完成后的文件大小与 MD5。
@@ -313,8 +338,8 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 领域模型、summary coherence factory、evidence gate 和 pure semantic chunk validator 已完成；
-   下一步先实现 ReplayTransport、fixture loader 与 diff leaf validator，仍保持全程离线。
+1. 领域模型、summary coherence factory、evidence gate 和 pure semantic chunk/diff validators 已
+   完成；下一步先实现 ReplayTransport 与 fixture loader，仍保持全程离线。
 2. 随后用合成 fixture 覆盖 full、无/有 preload、直接 patch 不可用、patch ID 去重、版本/类别
    不一致、非法大小/哈希/路径、cache 损坏、schema 漂移和 secret canary。
 3. 获得当前官方国服脱敏样本后，评审并新增首个 `ObservedEndpointProfile`；不能直接修改

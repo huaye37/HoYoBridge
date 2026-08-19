@@ -28,6 +28,7 @@
 22. `resolveCurrent`：单一发布锁、64 KiB bounded canonical current、两次 locked installed reopen、最新 catalog/request selector/ack、同 generation builder exact equality，以及 final current/root identity。
 23. ManifestAdapter 首批领域模型：public validated request/summary output、internal coherence factory、四种 availability、cache-origin-expiry 与 exact evidence 绑定、无敏感字段，以及 `EvidenceGatedManifestAdapter` 失败关闭入口。
 24. internal `ChunkManifestValidator`：纯 semantic candidate、安全 archive path/NFC case-fold/祖先、100,000 entry/1,000,000 reference、连续全覆盖范围、同 object ID 元数据一致和 checked target/referenced/unique 聚合。
+25. internal `DiffManifestValidator`：精确 source patch 选择、direct unavailable/malformed 分离、changed+deleted path union、100,000 entry/1,000,000 patch、slice/object 不变量和 selected object checked 去重聚合。
 
 ## 真实状态
 
@@ -41,14 +42,14 @@
 - installed version 可跨 store 实例以 `reopenedExisting` 恢复，但这不是同 uid 篡改的密码学来源证明；尚无版本 GC，也未通过真实 libarchive 下载/解压运行时。
 - activation 可首次创建、CAS、rollback，并可由新 store 实例 resolve current；rollback 已覆盖 A→B→A，更多故障测试与产品流程仍待补充。
 - install/current reader 已分别接入 reopen/resolve full verify，但 resolved 结果只是锁内 snapshot，不授权长期启动；启动仍须最新可信 catalog/request 与紧邻复验。
-- ManifestAdapter 可离线验证 chunk semantic candidate 并生成 public summary；fixture loader、diff leaf validator、JSON/protobuf/zstd decoder、cache store 和 live endpoint 仍未实现，gate 不会触网。
+- ManifestAdapter 可离线验证 chunk/diff semantic candidate 并生成 public summary；fixture loader、JSON/protobuf/zstd decoder、cache store 和 live endpoint 仍未实现，gate 不会触网。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：19 个测试套件、175 项测试全部通过；除原有覆盖外，新增 chunk 去重/稳定排序、非法路径/case-fold/祖先、object 冲突、溢出/越界/重叠/稀疏范围、file/dir 语义、规模上限、opaque ID/hash 和 public summary 无 leaf 覆盖。
+- `swift test`：20 个测试套件、183 项测试全部通过；除原有覆盖外，新增 diff source 精确选择、direct unavailable/malformed、slice 越界/溢出、object 冲突、changed/delete path union、delete-only、规模/聚合上限、opaque fields 和 public summary 无 leaf 覆盖。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -59,5 +60,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 为国服 ManifestAdapter 增加 Replay fixture loader 与纯 diff leaf validator，再实现 JSON/protobuf/zstd decoder 和 cache；获得当前脱敏样本并审核 endpoint profile 后才允许只读 live 查询。
+4. 为国服 ManifestAdapter 增加 Replay fixture loader，再实现 JSON/protobuf/zstd decoder 和 cache；获得当前脱敏样本并审核 endpoint profile 后才允许只读 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。
