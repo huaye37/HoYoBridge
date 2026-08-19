@@ -124,24 +124,29 @@ package enum ManifestSamplingCanonicalJSON {
 package struct BranchDiscoveryClient: @unchecked Sendable {
   package static let requiredNetworkGate = "ALLOW_BRANCH_CN_V1"
   package static let requiredShapeReportNetworkGate = "ALLOW_BRANCH_CN_SHAPE_V1"
+  package static let requiredMainBuildNetworkGate = "ALLOW_BRANCH_BUILD_MAIN_CN_V1"
   package static let networkGateEnvironmentKey = "MGB_MANIFEST_SAMPLE_NETWORK"
   package static let maximumResponseBytes: UInt64 = 1 * 1_024 * 1_024
 
   private let configuration: URLSessionConfiguration?
   private let now: @Sendable () -> Date
+  private let mainBuildSemanticPolicy: BranchSemanticPolicy
 
   package init() {
     configuration = nil
     now = Date.init
+    mainBuildSemanticPolicy = .observedCNV1
   }
 
   init(
     configuration: URLSessionConfiguration,
-    now: @escaping @Sendable () -> Date = Date.init
+    now: @escaping @Sendable () -> Date = Date.init,
+    mainBuildSemanticPolicy: BranchSemanticPolicy = .observedCNV1
   ) {
     let copiedConfiguration = configuration.copy() as! URLSessionConfiguration
     self.configuration = copiedConfiguration
     self.now = now
+    self.mainBuildSemanticPolicy = mainBuildSemanticPolicy
   }
 
   package static func plan() -> BranchDiscoveryPlan {
@@ -150,6 +155,10 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
 
   package static func shapeReportPlan() -> BranchShapeReportPlan {
     BranchShapeDiscoveryProfile.plan
+  }
+
+  package static func mainBuildShapePlan() -> MainBuildShapePlan {
+    MainBuildShapeDiscoveryProfile.plan
   }
 
   package func sampleCN(
@@ -168,10 +177,14 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
         profileID: profile.profileID,
         url: profile.url,
         requestIdentitySHA256: profile.requestIdentitySHA256,
-        policySHA256: profile.plan.policySHA256
+        policySHA256: profile.plan.policySHA256,
+        maximumResponseBytes: Self.maximumResponseBytes
       ),
-      reportLimits: nil
+      mode: .branches(reportLimits: nil, semanticPolicy: nil)
     )
+    guard case .branches(let shape, _) = result.document else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
     return BranchDiscoveryReceipt(
       schemaVersion: 1,
       profileID: result.profileID,
@@ -181,9 +194,9 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       observedAtUnixSeconds: result.observedAtUnixSeconds,
       bodySHA256: result.bodySHA256,
       byteSize: result.byteSize,
-      valueFreeShapePolicyVersion: result.shape.policyVersion,
-      valueFreeShapeSHA256: result.shape.sha256,
-      gameBranchEntryCount: result.shape.gameBranchEntryCount
+      valueFreeShapePolicyVersion: shape.policyVersion,
+      valueFreeShapeSHA256: shape.sha256,
+      gameBranchEntryCount: shape.gameBranchEntryCount
     )
   }
 
@@ -204,11 +217,14 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
         profileID: plan.profileID,
         url: base.url,
         requestIdentitySHA256: plan.requestIdentitySHA256,
-        policySHA256: plan.policySHA256
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: Self.maximumResponseBytes
       ),
-      reportLimits: .standard
+      mode: .branches(reportLimits: .standard, semanticPolicy: nil)
     )
-    guard let report = result.shape.safeReport else {
+    guard case .branches(let shape, _) = result.document,
+      let report = shape.safeReport
+    else {
       throw ManifestSamplingError.shapeReportLimit
     }
     let receipt = BranchShapeReportReceipt(
@@ -220,16 +236,16 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       observedAtUnixSeconds: result.observedAtUnixSeconds,
       bodySHA256: result.bodySHA256,
       byteSize: result.byteSize,
-      valueFreeShapePolicyVersion: result.shape.policyVersion,
-      valueFreeShapeSHA256: result.shape.sha256,
-      gameBranchEntryCount: result.shape.gameBranchEntryCount,
+      valueFreeShapePolicyVersion: shape.policyVersion,
+      valueFreeShapeSHA256: shape.sha256,
+      gameBranchEntryCount: shape.gameBranchEntryCount,
       reportPolicyVersion: report.policyVersion,
       reportSHA256: report.sha256,
       canonicalReportByteSize: report.canonicalByteSize,
       matchesPriorShape: BranchShapeDiscoveryProfile.matchesPriorShape(
-        policyVersion: result.shape.policyVersion,
-        sha256: result.shape.sha256,
-        gameBranchEntryCount: result.shape.gameBranchEntryCount
+        policyVersion: shape.policyVersion,
+        sha256: shape.sha256,
+        gameBranchEntryCount: shape.gameBranchEntryCount
       ),
       shape: report.root
     )
@@ -240,9 +256,94 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     return receipt
   }
 
+  package func sampleCNMainBuildShape(
+    acknowledgedPlanSHA256: String,
+    networkGate: String?
+  ) async throws -> MainBuildShapeReceipt {
+    try Task.checkCancellation()
+    let plan = MainBuildShapeDiscoveryProfile.plan
+    guard networkGate == Self.requiredMainBuildNetworkGate,
+      acknowledgedPlanSHA256 == plan.policySHA256
+    else {
+      throw ManifestSamplingError.executionGateClosed
+    }
+    let base = BranchDiscoveryProfile.cn
+    let branchResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-branches",
+        url: base.url,
+        requestIdentitySHA256: plan.branchRequestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: plan.maximumBranchResponseBytes
+      ),
+      mode: .branches(
+        reportLimits: .standard,
+        semanticPolicy: mainBuildSemanticPolicy
+      )
+    )
+    guard case .branches(let branchShape, let capability) = branchResult.document,
+      let branchReport = branchShape.safeReport,
+      let capability
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    let buildRequest = try MainBuildShapeDiscoveryProfile.makeBuildRequest(
+      capability: capability
+    )
+    let buildResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-build",
+        url: buildRequest.url,
+        requestIdentitySHA256: buildRequest.requestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: plan.maximumBuildResponseBytes
+      ),
+      mode: .rootData(reportLimits: .standard)
+    )
+    guard case .rootData(let buildShape) = buildResult.document,
+      let buildReport = buildShape.safeReport
+    else {
+      throw ManifestSamplingError.shapeReportLimit
+    }
+    let (totalBytes, overflow) = branchResult.byteSize.addingReportingOverflow(
+      buildResult.byteSize
+    )
+    guard !overflow, totalBytes <= plan.maximumTotalResponseBytes else {
+      throw ManifestSamplingError.oversized
+    }
+    let receipt = MainBuildShapeReceipt(
+      schemaVersion: 1,
+      profileID: plan.profileID,
+      policySHA256: plan.policySHA256,
+      branchRequestIdentitySHA256: plan.branchRequestIdentitySHA256,
+      buildRequestTemplateSHA256: plan.buildRequestTemplateSHA256,
+      branchObservedAtUnixSeconds: branchResult.observedAtUnixSeconds,
+      branchBodySHA256: branchResult.bodySHA256,
+      branchByteSize: branchResult.byteSize,
+      branchShapeSHA256: branchShape.sha256,
+      branchReportSHA256: branchReport.sha256,
+      buildObservedAtUnixSeconds: buildResult.observedAtUnixSeconds,
+      buildStatusCode: buildResult.statusCode,
+      buildBodySHA256: buildResult.bodySHA256,
+      buildByteSize: buildResult.byteSize,
+      buildShapePolicyVersion: buildShape.policyVersion,
+      buildShapeSHA256: buildShape.sha256,
+      buildReportPolicyVersion: buildReport.policyVersion,
+      buildReportSHA256: buildReport.sha256,
+      canonicalBuildReportByteSize: buildReport.canonicalByteSize,
+      requestCount: 2,
+      shape: buildReport.root
+    )
+    let canonical = try ManifestSamplingCanonicalJSON.encode(receipt)
+    guard canonical.count <= MainBuildShapeDiscoveryProfile.maximumCanonicalReceiptBytes else {
+      throw ManifestSamplingError.shapeReportLimit
+    }
+    return receipt
+  }
+
   private func sample(
     profile: BranchTransportProfile,
-    reportLimits: SafeJSONShapeReportLimits?
+    mode: JSONDiscoveryMode
   ) async throws -> BranchTransportResult {
     try Task.checkCancellation()
 
@@ -264,7 +365,7 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     let sessionConfiguration = Self.makeSessionConfiguration(baseConfiguration)
     let delegate = BranchDiscoveryDelegate(
       profile: profile,
-      reportLimits: reportLimits,
+      mode: mode,
       now: now
     )
     let queue = OperationQueue()
@@ -322,10 +423,11 @@ enum BranchDiscoveryAuthenticationPolicy {
     host: String,
     protocolName: String?,
     port: Int,
-    previousFailureCount: Int
+    previousFailureCount: Int,
+    expectedHost: String = "hyp-api.mihoyo.com"
   ) -> Bool {
     authenticationMethod == NSURLAuthenticationMethodServerTrust
-      && host.lowercased() == "hyp-api.mihoyo.com"
+      && host.lowercased() == expectedHost.lowercased()
       && protocolName?.lowercased() == "https"
       && port == 443
       && previousFailureCount == 0
@@ -510,7 +612,10 @@ private struct BranchTransportProfile: Sendable {
   let url: URL
   let requestIdentitySHA256: String
   let policySHA256: String
+  let maximumResponseBytes: UInt64
 }
+
+extension BranchTransportProfile: ManifestSamplingRedactedValue {}
 
 private struct BranchTransportResult: Sendable {
   let profileID: String
@@ -520,16 +625,29 @@ private struct BranchTransportResult: Sendable {
   let observedAtUnixSeconds: Int64
   let bodySHA256: String
   let byteSize: UInt64
-  let shape: JSONValueFreeShape
+  let document: JSONDiscoveredDocument
 }
 
 extension BranchTransportResult: ManifestSamplingRedactedValue {}
+
+private enum JSONDiscoveryMode: Sendable {
+  case branches(
+    reportLimits: SafeJSONShapeReportLimits?,
+    semanticPolicy: BranchSemanticPolicy?
+  )
+  case rootData(reportLimits: SafeJSONShapeReportLimits?)
+}
+
+private enum JSONDiscoveredDocument: Sendable {
+  case branches(JSONValueFreeShape, ValidatedCNBranchCapability?)
+  case rootData(JSONRootDataValueFreeShape)
+}
 
 private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
   URLSessionTaskDelegate, @unchecked Sendable
 {
   private let profile: BranchTransportProfile
-  private let reportLimits: SafeJSONShapeReportLimits?
+  private let mode: JSONDiscoveryMode
   private let now: @Sendable () -> Date
   private let lock = NSLock()
   private var body = Data()
@@ -543,11 +661,11 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
 
   init(
     profile: BranchTransportProfile,
-    reportLimits: SafeJSONShapeReportLimits?,
+    mode: JSONDiscoveryMode,
     now: @escaping @Sendable () -> Date
   ) {
     self.profile = profile
-    self.reportLimits = reportLimits
+    self.mode = mode
     self.now = now
     body.reserveCapacity(64 * 1_024)
   }
@@ -634,7 +752,7 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
           rawLength.utf8.allSatisfy({ (48...57).contains($0) }),
           let length = UInt64(rawLength), length > 0
         {
-          guard length <= BranchDiscoveryClient.maximumResponseBytes else {
+          guard length <= profile.maximumResponseBytes else {
             throw ManifestSamplingError.oversized
           }
           if response.expectedContentLength == Int64(length) {
@@ -665,7 +783,7 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
   ) {
     guard terminalError == nil, receivedResponse else { return }
     let (next, overflow) = UInt64(body.count).addingReportingOverflow(UInt64(data.count))
-    guard !overflow, next <= BranchDiscoveryClient.maximumResponseBytes else {
+    guard !overflow, next <= profile.maximumResponseBytes else {
       recordTerminalError(ManifestSamplingError.oversized)
       dataTask.cancel()
       return
@@ -706,11 +824,36 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
         throw ManifestSamplingError.contentLengthRejected
       }
       let bodySHA256 = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-      let fingerprint = try StrictJSONSchemaScanner.scan(
-        body,
-        reportLimits: reportLimits,
-        cancellationCheck: cancellationToken.check
-      )
+      let document: JSONDiscoveredDocument
+      switch mode {
+      case .branches(let reportLimits, let semanticPolicy):
+        let shape = try StrictJSONSchemaScanner.scan(
+          body,
+          reportLimits: reportLimits,
+          cancellationCheck: cancellationToken.check
+        )
+        let capability: ValidatedCNBranchCapability?
+        if let semanticPolicy {
+          capability = try StrictCNBranchSemanticDecoder.decode(
+            body,
+            requestIdentitySHA256: profile.requestIdentitySHA256,
+            transportPolicySHA256: profile.policySHA256,
+            semanticPolicy: semanticPolicy,
+            cancellationCheck: cancellationToken.check
+          )
+        } else {
+          capability = nil
+        }
+        document = .branches(shape, capability)
+      case .rootData(let reportLimits):
+        document = .rootData(
+          try StrictJSONSchemaScanner.scanRootData(
+            body,
+            reportLimits: reportLimits,
+            cancellationCheck: cancellationToken.check
+          )
+        )
+      }
       let observedAt = now().timeIntervalSince1970
       guard observedAt.isFinite,
         observedAt >= 0, observedAt <= 253_402_300_799
@@ -725,7 +868,7 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
         observedAtUnixSeconds: Int64(observedAt),
         bodySHA256: bodySHA256,
         byteSize: UInt64(body.count),
-        shape: fingerprint
+        document: document
       )
       body.removeAll(keepingCapacity: false)
       finish(.success(receipt))
@@ -753,7 +896,8 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
       host: challenge.protectionSpace.host,
       protocolName: challenge.protectionSpace.protocol,
       port: challenge.protectionSpace.port,
-      previousFailureCount: challenge.previousFailureCount
+      previousFailureCount: challenge.previousFailureCount,
+      expectedHost: profile.url.host ?? ""
     ) {
       completionHandler(.performDefaultHandling, nil)
     } else {

@@ -242,7 +242,16 @@ production observed policy 只接受本次 A1b pins；没有 CLI/live transport/
 getBuild response 的首层结构发现使用新增 root-data scanner mode：仍严格要求 root `retcode == 0` 和
 `data` object，并复用 duplicate-aware RFC 8259、shape digest 与 bounded safe report，但不要求
 `data.game_branches`。branches mode 的既有 SHA/receipt 不变。当前该模式只有 mock/known-vector 测试，
-没有 getBuild transport、URL 或 live receipt。
+scanner 本身不持有 getBuild transport 或 URL；下层 transaction 只在 mock 中消费该模式，仍无 live receipt。
+
+mock-only main getBuild transaction 由独立 `plan-build-main-cn` / `sample-build-main-cn` 与
+`ALLOW_BRANCH_BUILD_MAIN_CN_V1` gate 控制。plan policy `dd0ab612…4277d` 绑定 fresh branches semantic
+pins、exact `api-takumi` origin/path、ordered query names、build request template SHA
+`a44a5523…e306d`、1/8/9 MiB branch/build/total caps、root-data report policy 与
+`buildReceiptOnlyNoManifestNoPayload`。事务先重新获取 branches 并在内存中签发 capability，再以 capability
+内的 branch/package/password 构造一次 getBuild GET。receipt 刻意不输出 actual build URL、actual request
+digest 或 capability binding，只记录 safe branch/build body/shape/report evidence 与 requestCount=2。任一
+branch semantic 失败都在首请求后停止；build 成功也不继续 manifest/payload。当前仅 mock，尚未 live。
 
 ## Canonical descriptor-only decoder
 

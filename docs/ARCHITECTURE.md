@@ -100,7 +100,15 @@ consumer，Swift `String` 也不承诺内存 zeroize。
 未来 getBuild response 不复用 branches anchor：同一 scanner 已新增 root-data 模式，只要求 root
 `retcode == 0` 与 `data` object，并继续执行完整 RFC 8259/duplicate/limits/value-free report；它不要求
 `data.game_branches`。该模式目前只有独立 known vector、anchor reject、value-free determinism 与取消测试，
-尚未接任何 getBuild URLSession task。
+scanner 本身不发请求；下层 transaction 只在 mock 中调用该模式。
+
+下一层 mock-only transaction 暴露独立 `plan-build-main-cn` / `sample-build-main-cn` 和
+`ALLOW_BRANCH_BUILD_MAIN_CN_V1` gate。它顺序执行 fresh branches → observed semantic pins → internal
+capability → exact `https://api-takumi.mihoyo.com/downloader/sophon_chunk/api/getBuild` GET；query names
+固定为 `branch/package_id/password`，values 只来自 capability，完整 URL 与 actual request digest 都不进入
+receipt。branch/build/total response caps 为 1/8/9 MiB，两个 operation 都复用 TLS/auth/redirect/content/
+cookie 失败关闭门。build response 只做 root-data safe shape report，随后以
+`buildReceiptOnlyNoManifestNoPayload` 硬停止。当前全部由独立 `URLProtocol` mock 验证，尚未 live。
 
 ## Manifest zstd 字节门
 
