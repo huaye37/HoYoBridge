@@ -131,8 +131,10 @@ v1 policy `fc596584…79e8` 的首次受控 live 在两个 GET 后以无值
 同样没有 receipt/第三请求。v3 不再要求完整 build capability，而是签发更窄的
 origin-only reference：继续精确绑定 shape/report、fresh branch tag 和唯一 `matching_field=game`，
 但只读取/验证 url_prefix，不消费 password、checksum 或 size。v3 policy SHA 为
-`626daa27d87bc10a41afce9e833249d7d662157675b4cf3a7772233704e62dde`，目前仅 mock 验证，
-并仍以 `originReceiptOnlyNoManifestRequest` 硬停止。
+`626daa27d87bc10a41afce9e833249d7d662157675b4cf3a7772233704e62dde`。一次受控 v3 live 在两个 GET 后
+返回 `https://autopatchcn.yuanshen.com`、5 个 path components、path SHA
+`ea1f952ad03a4218f39f3c89567aac56d03b1bd88252f116f1781249cd7b0485` 与 `requestCount=2`，
+随后按 `originReceiptOnlyNoManifestRequest` 硬停止。该 host/path 证据未自动进入下载 allowlist。
 
 ## Manifest zstd 字节门
 

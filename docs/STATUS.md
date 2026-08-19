@@ -46,7 +46,7 @@
 40. root-data JSON shape scanner：为 getBuild response 提供 `retcode == 0` + `data` object anchor，不要求 `game_branches`；继续复用 strict JSON、shape/report limits、known vector 与取消边界。scanner 自身不发请求，已由下层 mock transaction 消费。
 41. main getBuild shape transaction：独立 plan/command/gate 顺序执行 fresh branches semantic capability → exact `api-takumi` getBuild GET → root-data safe report；query values 只来自 capability，receipt 不含 actual URL/request digest/credential，并以 no-manifest/no-payload 硬停止。mock 验证后已完成一次受控 live 两请求并硬停止。
 42. strict main build semantic decoder：8 MiB root-data exact pins → private DTO → branch/build tag binding → unique game category → bounded manifest/download references；输出 internal non-Encodable/redacted capability，binding 覆盖 branch capability 与全部 build evidence/raw values。
-43. manifest origin discovery：独立 plan/command/gate 只重跑 fresh branches + getBuild，然后从 origin-only reference 失败关闭验证 HTTPS/lowercase ASCII DNS/no IP/no port/no credential/no query/no fragment/no dot-segment 的 bounded prefix；receipt 只输出 safe origin、path component count/SHA，以 no-manifest/no-payload 硬停止。v1 以 `semantic-value-rejected` 停止，v2 定位为 `build-download-reference-rejected`；两次都只执行两个 GET，没有 receipt/第三请求。v3 只消费 exact shape/report、fresh tag、unique game 与 url_prefix，不要求无关 password/checksum/size，当前 mock 通过。
+43. manifest origin discovery：独立 plan/command/gate 只重跑 fresh branches + getBuild，然后从 origin-only reference 失败关闭验证 HTTPS/lowercase ASCII DNS/no IP/no port/no credential/no query/no fragment/no dot-segment 的 bounded prefix；receipt 只输出 safe origin、path component count/SHA，以 no-manifest/no-payload 硬停止。v1 以 `semantic-value-rejected` 停止，v2 定位为 `build-download-reference-rejected`；两次都只执行两个 GET，没有 receipt/第三请求。v3 只消费 exact shape/report、fresh tag、unique game 与 url_prefix，一次受控 live 成功返回 `https://autopatchcn.yuanshen.com`、5 个 path components 和 path SHA `ea1f952a…0485`，随后停止，未访问 manifest/payload。
 
 ## 真实状态
 
@@ -72,7 +72,7 @@
 - A1b 已新增独立 `plan-branches-shape-cn` / `sample-branches-shape-cn`、`ALLOW_BRANCH_CN_SHAPE_V1` gate 与 policy SHA `e7eb…20e4`。一次受控 live 返回 `matchesPriorShape=true` 后硬停止：body SHA/size 仍为 `1f5d…54dbd` / 906 bytes，report SHA `bb82a7b942898063b3d5abc09d9e7e62a372dfba5c7e30181658aab683de6b25`、canonical report 2,178 bytes、observedAt `1787129607`。安全树确认唯一 branch 含 `game{id,biz}`、`main{tag,branch,package_id,password}`、`pre_download=null` 及 8 个分布在 nested 结构中的 hashed-key fields；未输出 scalar value，未发后续请求，也未构造 getBuild credential capability。
 - strict branch capability 已在受门控的 main getBuild live 事务中短暂生成并仅用于构造 exact getBuild request；没有 standalone credential 输出、持久化或缓存。
 - main getBuild transaction 的受控 live 恰好执行 branches+getBuild 两个 GET：build 200/4,518 bytes、observedAt `1787132716`、body SHA `c8bae16d…90a0`、shape SHA `21e89e02…b851`、report SHA `ab0d7df7…778f`、canonical report 4,521 bytes。receipt 不含 actual URL/request digest/credential，未访问 manifest/payload。safe tree 已确认 tag/build_id/manifests 与 manifest/download descriptor 层次；剩余 hashed keys 尚未审核，不能据此启用 manifest fetch。
-- strict full build decoder 继续保持 production pins 与完整 field/value gate；manifest-origin v3 不放宽或签发该 capability，而是另用最小权限 origin decoder 读取 url_prefix。仍没有 manifest URL builder 或第三个 request。
+- strict full build decoder 继续保持 production pins 与完整 field/value gate；manifest-origin v3 不放宽或签发该 capability，而是另用最小权限 origin decoder 读取 url_prefix。已观测到 safe origin，但仍没有 manifest URL builder 或第三个 request。
 - zstd 默认 window/output/ratio limits 是未见真实国服样本前的保守 provisional baseline；bundle cap 单独使用时仍发生在 compressed `Data` 已分配后，safe fixture loader 则已在 artifact Data 分配前完成 size/cap/total preflight。
 - fixed-baseline mapper 已将 wire `DiffManifest` 全量校验并映射为 source-filtered 领域结果；selection 可以为空或只含 unselected/deletion，其 selected object bytes 只表示 ldiff 对象声明量，不是整体 update 下载量。profile-authorized 国服 full decoder 仍未实现。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
@@ -93,5 +93,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 先在独立 gate 下用 v3 origin-only decoder 重跑一次两请求受控采样；若成功则审核 exact host/path evidence。之后再为 manifest GET 单独建 plan/gate，不自动跟随 response-derived origin。在 safe loader/structural mapper 前后补 production endpoint full decoder 与 `ObservedEndpointProfile`，再增 cache，并补 branch→build request/credential chain 绑定；获得当前脱敏样本、验证 xxhash/name/path 语义、校准 limits 后才能启用 manifest/payload live 链。
+4. 对已观测的 exact origin + path count/SHA 做独立离线 allowlist 评审，再为 manifest GET 单独建 plan/gate，不自动跟随 response-derived origin。在 safe loader/structural mapper 前后补 production endpoint full decoder 与 `ObservedEndpointProfile`，再增 cache，并补 branch→build request/credential chain 绑定；获得当前脱敏样本、验证 xxhash/name/path 语义、校准 limits 后才能启用 manifest/payload live 链。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

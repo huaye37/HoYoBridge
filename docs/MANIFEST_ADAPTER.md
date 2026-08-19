@@ -293,8 +293,12 @@ origin reference，不是完整 build capability；v3 policy SHA 为
 
 origin receipt 只保留 branch/build body/shape/report SHA、safe `https://host`、path component count、
 percent-encoded path SHA-256、time 和 `requestCount=2`；不输出 path、manifest ID/checksum/password、
-actual build URL/request digest 或 capability binding。v3 已通过 mock/tripwire 验证，尚未产生成功
-live receipt；无论 semantic/origin 检查成功与否都不创建 manifest 或 payload 请求。safe origin
+actual build URL/request digest 或 capability binding。一次受控 v3 live 以 policy
+`626daa27…dde` 完成两个 GET，返回 safe origin `https://autopatchcn.yuanshen.com`、path
+component count `5`、path SHA-256
+`ea1f952ad03a4218f39f3c89567aac56d03b1bd88252f116f1781249cd7b0485`、observedAt
+`1787135597` 和 `requestCount=2`。branch/build body/shape/report SHA 均与上一次成功 getBuild
+receipt 相同；输出后立即停止，没有 manifest 或 payload 请求。safe origin
 也不是官方真实性或该 host 已获下载授权的证明。
 
 ## Canonical descriptor-only decoder
