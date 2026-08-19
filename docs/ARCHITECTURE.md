@@ -82,8 +82,12 @@ A1b 的 safe shape report core 复用同一次 strict parse：known-key policy v
 相关性，也不把重复数量写进 schema。默认 report cap 为 4,096 nodes、256 unique array shapes、1,024
 unknown keys 和 256 KiB canonical bytes；超限不返回截断树。独立 `plan-branches-shape-cn` /
 `sample-branches-shape-cn` 使用 `ALLOW_BRANCH_CN_SHAPE_V1` gate，plan 绑定 known-key allowlist、prior
-A1 shape/count、report/receipt caps 与 `receiptOnlyNoCapabilityNoFollowup`。当前仅 mock 验证，尚未执行
-A1b live，也没有 semantic branch capability 或 getBuild 接线。
+A1 shape/count、report/receipt caps 与 `receiptOnlyNoCapabilityNoFollowup`。一次受控 A1b live 产生
+`matchesPriorShape=true` 的安全树后立即硬停止：body SHA/size 与 A1 相同，report SHA 为
+`bb82a7b942898063b3d5abc09d9e7e62a372dfba5c7e30181658aab683de6b25`，canonical report 2,178 bytes。
+树确认唯一 branch 具有 `game{id,biz}`、`main{tag,branch,package_id,password}` 与
+`pre_download=null`，其余字段只保留 key SHA-256/shape。没有 semantic branch capability 或 getBuild
+接线，也未发后续请求。
 
 ## Manifest zstd 字节门
 

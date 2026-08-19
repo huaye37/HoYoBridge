@@ -209,9 +209,24 @@ A1b 的 safe shape report core 继续使用同一 strict parser，不创建通�
 sorted unique element shapes。默认 report cap 为 4,096 nodes、256 unique array shapes、1,024 unknown
 keys 和 256 KiB canonical bytes，任一超限均整体返回 `shape-report-limit`，不会输出部分树。
 `plan-branches-shape-cn` / `sample-branches-shape-cn` 使用独立 `ALLOW_BRANCH_CN_SHAPE_V1` gate；plan
-绑定 known-key allowlist、prior A1 shape/count、report/receipt caps 与 receipt-only 硬停止。当前只有
-mock/known-vector 测试，尚未执行 A1b live；它不解析或输出 credential，也不会产生 semantic
-branch/getBuild capability。
+绑定 known-key allowlist、prior A1 shape/count、report/receipt caps 与 receipt-only 硬停止。一次受控
+A1b live 返回 `matchesPriorShape=true` 后立即结束：body SHA/size 仍为 `1f5d…54dbd` / 906 bytes，
+report SHA `bb82a7b942898063b3d5abc09d9e7e62a372dfba5c7e30181658aab683de6b25`、canonical report 2,178 bytes、
+observedAt `1787129607`。安全树确认 root 为 `retcode:number/message:string/data:object`，唯一 branch 为
+`game{id:string,biz:string}`、`main{tag,branch,password,package_id:string}`、`pre_download:null`，另有
+8 个分布在 branch/main/nested array object 中、只以 key SHA-256 表示的附加字段。receipt 不含任何 scalar value；工具未产生 semantic
+branch/getBuild capability，也未发后续请求。
+
+本次 safe tree 对附加 key 的完整 shape 证据为：branch-level boolean
+`f8e41a2808921ab7d62f7bfaeac050ace4692c3d9acb070de12d57ebf397d858`；main-level string
+`4b5fca649bee6407593ea89121c7ce1dbe747fd6880630d12b38f48c229ce882`、string-array
+`d11ab92d9dc587371e23399aeccf990dea2fa5125ec4229abca9914afb246000`、object-array
+`a6216ea03e578f212dd604ec5d675c5274a86891bac4e87f80bea10ef511f533`；该 object-array 的 element 内含
+三个 string keys `1303c06b0b014d0ce7b988ab173a13f31227d417058ff4bbe6f8c222b4ad913c`、
+`4f0d62547aaf2c61a51170253e29edfd54b207b55fc2173bf72819e039ec9a24`、
+`8570d988c20fcdbaaae3ea7c529915ea055688a7a588a807d99f5ccfb9fab1f6`，以及一个 string-array key
+`d1a1c362651af80e00f3edf924ede8060c24213db5ca58086ae20b9beb820496`。这些 hash 只允许用于冻结/比对
+schema，不可反向猜 key 名或据此读取 scalar value。
 
 ## Canonical descriptor-only decoder
 
