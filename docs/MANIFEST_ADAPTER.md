@@ -148,13 +148,15 @@ object ID 或 branch ID 等敏感命名。
 
 `EvidenceGatedManifestAdapter` 没有 transport、cache 或 fixture dependency，也不会尝试网络请求：
 
-- `.fixtureOnly(id)` 返回 `fixtureUnavailable(id)`，因为 Replay fixture loader 尚未实现。
+- `.fixtureOnly(id)` 仍返回 `fixtureUnavailable(id)`：safe loader 已实现，但本 adapter 没有自动注入
+  loader 或 trusted descriptor pin，也不存在 unpinned fallback。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
 当前已实现 bounded zstd byte decompressor、allocation-before protobuf wire budget scanner 和固定
 YAAGL baseline 的 structural mapper，但仍未实现 production endpoint JSON/branch-build-patch full
-decoder、fixture 文件 loader、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试用
+decoder、磁盘 cache、ObservedEndpointProfile 或 live endpoint。safe fixture file loader 已实现但不由
+Evidence gate 自动注入。测试用
 `SyntheticManifestReplayDecoder` 只证明 materializer orchestration/capability gate 和 fixture response
 自洽，不能作为 production default。
 
@@ -249,14 +251,53 @@ fixture response 的 semantic/version/reference 自洽，且尚未绑定 branch 
 到随后 build request/response 的 request 链。
 
 重要分配边界：此 API 接收的是已经预分配的 Foundation `Data`。per-kind/total cap 只能阻止后续
-snapshot/hash 工作，不能挽回调用方此前的大内存分配。未来文件 loader 必须先用安全 fd/stat
-读取所有文件大小、做 exact-kind 与 total preflight，再按上限分配或流式读取；不能先
-`Data(contentsOf:)` 再依赖本 validator。
+snapshot/hash 工作，不能挽回调用方此前的大内存分配。下一节的 safe file loader 已在 artifact Data
+分配前用 fd/stat 完成 exact-kind、per-kind 与 total preflight；直接调用本 validator 仍不具备该边界。
 
 byte-only bundle 本身仍不能构造 `MaterializedManifestReplayFixture`、注册 Registry 或执行 replay。
-chunk/diff artifact 可先经过下一节取得 bounded decompressed byte capability；之后仍须 production
-generated protobuf→semantic mapper、semantic validators 和 exact equality 链。安全文件 loader 尚未
-实现。
+chunk/diff artifact 可继续经过 bounded zstd、wire scanner、fixed-baseline structural mapper 和
+validators；production endpoint/full decoder 与 `ObservedEndpointProfile` 尚未实现。
+
+## Safe flat fixture file loader
+
+internal `ManifestReplayFixtureFileLoader` 没有 unpinned API。`load(id:expectedDescriptorSHA256:)` 强制要求
+调用方同时提供 validated fixture ID 与预先信任的 descriptor SHA-256；如果 pin 从同一个不可信目录
+临时读取，就没有增加信任。pin 只绑定精确 descriptor bytes，不是官方签名或服务端来源证明。
+
+flat layout v1 不读取任意文件名，只允许：
+
+- `fixture.json`。
+- `branch-response.redacted.json`。
+- `build-response.redacted.json`。
+- `patch-response.redacted.json`。
+- `chunk-manifest.pb.zst`。
+- `ldiff-manifest.pb.zst`。
+
+descriptor 的 external binding shape 决定其中哪些文件必须存在；inventory 必须精确且最多 6 项，
+missing/extra/duplicate/其他名称均拒绝。descriptor 先限长 64 KiB 读取并匹配 trusted pin，再走 canonical
+schema v3 decoder；decoded self SHA/size 与 requested fixture ID 仍须精确相等。
+
+root URL 必须是无 `.`/`..`/空 component 的绝对 file path，最多 64 components。loader 从 `/` 开始以
+`fstatat(..., AT_SYMLINK_NOFOLLOW)` 和 `openat(..., O_DIRECTORY|O_NOFOLLOW)` 逐级取得 dirfd，拒绝 symlink
+ancestor。最终 root、fixture 与所有文件必须由 euid 拥有；fixture/files 与 root 同 device。directory
+要求 owner rwx、无 group/world write、setuid/setgid/sticky；file 要求 regular、`nlink == 1`、owner
+readable、无 execute/group-world write/special bits。已验证 canonical `0755/0644` 和 private
+`0700/0600` 两组模式。
+
+读取 descriptor 后先验证 exact inventory，并为全部 expected artifact 打开 FD、核对 declared size、
+per-kind cap 与 descriptor+artifacts 128 MiB total，全部通过后才为任何 artifact 分配 `Data`。每个文件
+以 64 KiB `pread` 填入 owned buffer，同一 chunk 同步送入 SHA-256；拒绝 short read 和 expected size
+后的 extra byte。读完后同时复验 opened FD 与 path 的 device/inode、mode/size、ctime/mtime，再匹配
+descriptor SHA claim。
+
+全部 raw bytes 随后仍进入 `ManifestReplayArtifactBundleValidator`，确保 descriptor bindings、actual
+owned snapshots 和 evidence 一致；返回前再次验证 flat inventory、fixture dir identity 和通过原路径
+重新打开的 root identity。loader 全程 read-only，不创建、修改、删除或联网；取消会关闭 preflight/
+active FDs，loader/hooks/errors 默认打印脱敏，并已验证并发 snapshot 不受调用后文件修改影响。
+
+成功只返回 `ValidatedReplayArtifactBundle`。它不做 zstd decompress、wire scan/map、materialize、Registry
+或 network/live request。POSIX mode 规则未审计 macOS ACL，同 uid 对手仍可竞争；当前 loader Data 与
+BundleValidator 二次 owned snapshot 还会形成 peak memory，这些都属于后续加固边界。
 
 ## Bounded zstd decompression capability
 
@@ -423,7 +464,7 @@ candidate 和 capability 的 description/debug/Mirror 均固定脱敏；不可�
 `SyntheticManifestReplayDecoder` 只存在于 `Tests/BridgeCoreTests`，以 artifact SHA-256 绑定合成 payload，
 只证明上述 orchestration、fail-fast 和 capability gate。bounded zstd、wire scanner 与 fixed-baseline
 structural mapper 已实现，但 production endpoint JSON/branch-build-patch full decoder、
-`ObservedEndpointProfile`、fixture 文件 loader、磁盘 cache 和 live endpoint 仍无实现。因此这条链
+`ObservedEndpointProfile`、磁盘 cache 和 live endpoint 仍无实现。因此这条链
 只承诺 fixture response 的 semantic/version/reference 自洽，不认证官方来源；
 branch→build request/credential chain 仍未绑定。`EvidenceGatedManifestAdapter` 未自动连接 Registry，
 fixture-only 仍返回 `fixtureUnavailable`，其他策略仍返回 `missingEndpointEvidence`。
@@ -623,9 +664,10 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 ## 最小实现与验收顺序
 
 1. 领域模型、semantic validators、evidence gate、descriptor v3、byte integrity bundle、bounded zstd
-   capability、zero-copy wire budget scanner、fixed-baseline structural mapper、internal materializer/
-   capability 和 in-memory replay 已完成；下一步实现 production endpoint JSON/branch-build-patch full
-   decoder、`ObservedEndpointProfile` 和安全文件 loader，并绑定 branch→build request/credential chain。
+   capability、zero-copy wire budget scanner、fixed-baseline structural mapper、safe fixture file loader、
+   internal materializer/capability 和 in-memory replay 已完成；下一步实现 production endpoint JSON/
+   branch-build-patch full decoder、`ObservedEndpointProfile` 和 cache，并绑定 branch→build request/
+   credential chain。
 2. synthetic decoder 已覆盖 full、无/有 preload、direct unavailable、empty selection、版本/reference/
    summary/observation mismatch、阶段失败、取消和 secret canary；后续真实 decoder 仍须覆盖 cache
    损坏、schema 漂移和实际 wire 异常。

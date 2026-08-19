@@ -30,7 +30,7 @@
 2. `bridge-probe`：只读命令行探针，为本机调试和 CI 提供结构化报告。
 3. `bridge-catalog`：只校验本地未签名开发目录，并明确标记其不受信任。
 4. Catalog 层：验证原始 payload 的 Ed25519 签名、有效期、revision、最低客户端版本、撤销清单和引用完整性；只有 `VerifiedCatalog` 能进入选择器。
-5. Manifest 层：目标 replay 链为 schema v3 descriptor → owned byte bundle → actual-driven endpoint decoder → factory/candidate → `fileprivate` materialized capability → Registry；其中 chunk/ldiff leaf 子链固定为 bounded zstd capability → zero-copy wire budget receipt → generated decode/recursive unknown check → fixed-baseline structural mapper/source selection → `ChunkManifestValidator`/`LdiffSelectionValidator`。当前完成 generated manifest 的 structural capability；Registry 不接受 raw candidate、descriptor、bundle、仅解压 capability、budget receipt 或 structural capability。production endpoint JSON/branch-build-patch full decoder、`ObservedEndpointProfile`、FS/cache/live 仍未实现；Evidence gate 继续失败关闭。完整链仍只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 也未绑定。
+5. Manifest 层：目标 replay 链为 trusted descriptor pin → safe flat fixture loader → schema v3 descriptor/owned byte bundle → actual-driven endpoint decoder → factory/candidate → `fileprivate` materialized capability → Registry；其中 chunk/ldiff leaf 子链固定为 bounded zstd capability → zero-copy wire budget receipt → generated decode/recursive unknown check → fixed-baseline structural mapper/source selection → `ChunkManifestValidator`/`LdiffSelectionValidator`。当前 loader 只返回 byte bundle，Registry 不接受 raw candidate、descriptor、bundle、仅解压 capability、budget receipt 或 structural capability。production endpoint JSON/branch-build-patch full decoder、`ObservedEndpointProfile`、cache/live 仍未实现；Evidence gate 继续失败关闭。完整链仍只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 也未绑定。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
@@ -94,6 +94,31 @@ reason，exact deletion group 选择也不合并。`patch_name` 与 `original_na
 返回的 structural chunk/ldiff capability 含 receipt、candidate 和 validator result，构造受限且
 description/debug/Mirror 脱敏，不实现 `Decodable`。它只证明固定 YAAGL baseline 的结构映射，不是
 `ObservedEndpointProfile`、国服样本验证或 Registry/launch 授权。
+
+## Safe fixture file loader
+
+`ManifestReplayFixtureFileLoader.load` 强制接收 `ManifestFixtureID` 与 trusted descriptor SHA-256，不提供
+unpinned overload。flat layout v1 只允许 `fixture.json`、`branch-response.redacted.json`、
+`build-response.redacted.json`、`patch-response.redacted.json`、`chunk-manifest.pb.zst` 和
+`ldiff-manifest.pb.zst`；实际 exact inventory 由 canonical descriptor shape 决定。
+
+root 从 `/` 开始按最多 64 个绝对 path components 用 dirfd、`fstatat(..., NOFOLLOW)` 与
+`openat(..., O_DIRECTORY|O_NOFOLLOW)` 逐级打开；最终 root、fixture 和文件必须属于 euid，fixture/files
+与 root 同 device。root/fixture 要求 owner rwx、无 group/world write 与 setuid/setgid/sticky；文件必须
+regular、`nlink == 1`、owner-readable、无 execute/group-world write/special bits。canonical supported
+mode pairs 为 `0755/0644` 与 `0700/0600`。
+
+loader 先按 pin 读取/哈希最多 64 KiB descriptor，要求 canonical schema v3、自身 SHA/size 与 requested
+fixture ID exact；随后验证 flat inventory，并在任何 artifact Data 分配前打开全部 expected files，完成
+declared size、per-kind cap 与 128 MiB total preflight。每个文件再以 64 KiB `pread` 填充 owned Data，
+同一 chunk 更新 SHA-256，拒绝 short/extra bytes，并以 fd/path device+inode、mode/size、ctime/mtime
+复验。之后仍进入 BundleValidator，结束前再次验证 inventory、fixture directory 与重新打开的 root。
+
+loader 全程 read-only，支持 cancellation、FD cleanup、并发 deterministic snapshot；loader/hooks/errors
+默认打印均脱敏。返回值只到 `ValidatedReplayArtifactBundle`，不会 zstd decompress、wire scan/map、
+materialize、Registry、network 或游戏文件访问。descriptor pin 若来自同一不可信目录就没有信任意义，
+也不等于官方签名；mode checks 不审计 ACL，同 uid 对手和 BundleValidator 二次 owned snapshot 的 peak
+memory 仍属后续边界。
 
 ## 兼容目录选择规则
 

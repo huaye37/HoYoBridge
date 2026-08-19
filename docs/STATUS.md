@@ -39,6 +39,7 @@
 33. bounded manifest zstd byte capability：精确固定 upstream zstd 1.5.7、窄 `CZstdBridge`、标准单 frame/no trailing/skippable/dictionary、windowLog 23、每类 256 MiB output 与 actual-consumed 动态 ratio cap、known/unknown content size、owned output/SHA-256、取消和脱敏。
 34. zero-copy protobuf wire budget scanner：zstd capability-only、固定 10-message known-field/wire schema、singular duplicate 与 non-minimal varint 拒绝、int32/uint32 type-aware 编码、depth/count/node/string provisional caps、取消和 policy v1 脱敏回执。
 35. fixed-baseline structural protobuf mapper：scope schemaBaseline + reference/kind 绑定、scanner、SwiftProtobuf depth 4、recursive unknown reject、全 raw chunk/patch/delete 映射与 exact receipt recount、source/deletion exact selection、现有 validators，以及脱敏 structural capability。
+36. safe flat fixture file loader：mandatory trusted descriptor SHA pin、固定文件名/inventory、从 `/` dirfd + `O_NOFOLLOW` 打开的 euid-owned same-device roots/files、mode/type/nlink policy、all-file size/cap/total preflight、64 KiB pread/hash、post-read/final anchors 和 byte-bundle-only 返回。
 
 ## 真实状态
 
@@ -55,10 +56,12 @@
 - ManifestAdapter 只有 materialized capability 能进入 Registry；raw candidate、descriptor 和 byte bundle 均不能注册。它能用显式 internal decoder 完成纯内存 semantic materialization/replay，但这不是 fixture 文件 loader。
 - canonical descriptor bytes 可以解码成 summary/evidence metadata 和 external artifact hash/size/reference 声明，但不含 artifact Data，不能注册或 replay。
 - external artifact `Data` 可生成与声明精确匹配的 owned bundle；materializer 要求显式 decoder 从 actual response 产出的版本/reference/observations 与 artifact identity 和 descriptor exact。它只承诺 fixture response semantic/version/reference 自洽，不认证官方来源，branch→build request/credential chain 仍未绑定。
-- zstd decompressor 已能从 verified chunk/diff artifact 生成 bounded decompressed byte capability；scanner + generated decode + fixed-baseline structural mapper 已能继续消费，但 zstd capability 本身仍不证明 protobuf/semantic，也不能进入 Registry。未实现的是 profile-authorized endpoint/full decoder、国服实际语义确认、安全 fixture 文件 loader、磁盘/cache 和 live endpoint；Evidence gate 继续失败关闭。
+- zstd decompressor 已能从 verified chunk/diff artifact 生成 bounded decompressed byte capability；scanner + generated decode + fixed-baseline structural mapper 已能继续消费，但 zstd capability 本身仍不证明 protobuf/semantic，也不能进入 Registry。未实现的是 profile-authorized endpoint/full decoder、国服实际语义确认、磁盘 cache 和 live endpoint；Evidence gate 继续失败关闭。
 - wire scanner 已能在 SwiftProtobuf 分配前递归拒绝 unknown/wrong-wire/duplicate singular，并限制结构预算；structural mapper 随后完成 depth-4 generated decode、decoded-tree recursive unknown check、全 raw mapping/source selection 和 validators。budget receipt 与 structural capability 都不能进入 Registry。
-- mapper 仅绑定固定 YAAGL structural baseline，不是国服 `ObservedEndpointProfile`。production endpoint JSON/branch-build-patch full decoder、安全 fixture 文件 loader、磁盘/cache 和 live endpoint 仍未实现；actual XXH64 校验语义与 name/path 关系仍待真实样本。
-- zstd 默认 window/output/ratio limits 是未见真实国服样本前的保守 provisional baseline；bundle cap 在 compressed `Data` 已分配后生效，也不代表文件 loader 已具备 read-before-allocation 边界。
+- mapper 仅绑定固定 YAAGL structural baseline，不是国服 `ObservedEndpointProfile`。production endpoint JSON/branch-build-patch full decoder、磁盘 cache 和 live endpoint 仍未实现；actual XXH64 校验语义与 name/path 关系仍待真实样本。
+- fixture file loader 已实现且只允许调用方提供 trusted descriptor SHA-256 后读取 flat v1；它只返回 `ValidatedReplayArtifactBundle`，未自动连接 zstd/mapper/materializer/Registry。production endpoint full decoder、`ObservedEndpointProfile`、cache/live 仍未实现。
+- pin 不是官方签名或 same-uid provenance；ACL 未审计，artifact Data 加 BundleValidator owned snapshot 的 peak memory 仍待优化。`EvidenceGatedManifestAdapter` 没有自动注入 loader，继续失败关闭。
+- zstd 默认 window/output/ratio limits 是未见真实国服样本前的保守 provisional baseline；bundle cap 单独使用时仍发生在 compressed `Data` 已分配后，safe fixture loader 则已在 artifact Data 分配前完成 size/cap/total preflight。
 - fixed-baseline mapper 已将 wire `DiffManifest` 全量校验并映射为 source-filtered 领域结果；selection 可以为空或只含 unselected/deletion，其 selected object bytes 只表示 ldiff 对象声明量，不是整体 update 下载量。profile-authorized 国服 full decoder 仍未实现。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
@@ -67,7 +70,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：29 个测试套件、252 项测试全部通过；structural mapper 8 项覆盖 xxhash UInt64 bounds/receipt、A/B source与deletion选择、empty ldiff、nonselected raw patch/delete校验、unknown/wire/envelope/baseline、target-source拒绝、取消/并发/脱敏。这只证明 fixed-baseline structural mapping，不表示国服 profile、production full decoder、文件 loader 或 live endpoint 已完成。
+- `env -u PROTOC_PATH swift test`：30 个测试套件、261 项测试全部通过；fixture loader 9项覆盖 flat layouts/0755-0644/0700-0600、descriptor pin/canonical/ID、inventory/bytes、mode/symlink/hardlink/special type、ancestor/fixture link、preflight/read/final replacement、same-inode mutation、FD cleanup/cancel/concurrency/snapshot/redaction。这只证明 pinned local byte loading，不表示官方签名、国服 profile、production full decoder 或 live endpoint 已完成。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -78,5 +81,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 在 structural mapper 前后补 production endpoint JSON/branch-build-patch full decoder 与 `ObservedEndpointProfile`，再增加安全文件 loader 与 cache，并补 branch→build request/credential chain 绑定；获得当前脱敏样本、验证 xxhash/name/path 语义、校准 limits 后才允许 live 查询。
+4. 在 safe loader/structural mapper 前后补 production endpoint JSON/branch-build-patch full decoder 与 `ObservedEndpointProfile`，再增加 cache，并补 branch→build request/credential chain 绑定；获得当前脱敏样本、验证 xxhash/name/path 语义、校准 limits 后才允许 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。
