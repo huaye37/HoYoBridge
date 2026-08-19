@@ -77,6 +77,23 @@ struct RootDataJSONShapeScannerTests {
       )
     }
   }
+
+  @Test
+  func enforcesIndependentEightMiBInputBoundary() throws {
+    let base = data(#"{"retcode":0,"data":{}}"#)
+    var exact = base
+    exact.append(
+      Data(
+        repeating: 0x20,
+        count: StrictJSONSchemaScanner.maximumRootDataInputBytes - base.count
+      )
+    )
+    #expect(try StrictJSONSchemaScanner.scanRootData(exact).sha256.count == 64)
+    exact.append(0x20)
+    #expect(throws: ManifestSamplingError.resourceLimit) {
+      try StrictJSONSchemaScanner.scanRootData(exact)
+    }
+  }
 }
 
 private func data(_ value: String) -> Data {

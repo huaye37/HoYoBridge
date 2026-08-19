@@ -19,6 +19,8 @@ package struct JSONRootDataValueFreeShape: Equatable, Sendable {
 extension JSONRootDataValueFreeShape: ManifestSamplingRedactedValue {}
 
 package enum StrictJSONSchemaScanner {
+  package static let maximumRootDataInputBytes = 8 * 1_024 * 1_024
+
   package static func scan(
     _ data: Data,
     reportLimits: SafeJSONShapeReportLimits? = nil,
@@ -57,7 +59,7 @@ package enum StrictJSONSchemaScanner {
     }
   ) throws -> JSONRootDataValueFreeShape {
     try cancellationCheck()
-    guard data.count <= JSONSchemaParser.maximumInputBytes else {
+    guard data.count <= maximumRootDataInputBytes else {
       throw ManifestSamplingError.resourceLimit
     }
     var parser = JSONSchemaParser(

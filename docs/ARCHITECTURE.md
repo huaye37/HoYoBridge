@@ -112,6 +112,13 @@ cookie 失败关闭门。build response 只做 root-data safe shape report，随
 两个 GET 并停止：build 200/4,518 bytes，body/shape/report SHA 分别为
 `c8bae16d…90a0` / `21e89e02…b851` / `ab0d7df7…778f`。未访问 manifest URL 或 payload。
 
+`StrictMainBuildSemanticDecoder` 以该 build shape/report/size 作为 production observed pins。它 detached-copy
+body 并复跑 8 MiB root-data scanner 后，private DTO 才读取 `data.tag/build_id/manifests`；tag 必须等于
+fresh branch capability，且 `matching_field=game` 必须唯一。选中 manifest 的 id/checksum/compressed/
+uncompressed size 与 manifest_download password/url_prefix 仅进入 bounded、non-Encodable、全 surface
+脱敏 capability；domain-separated binding 覆盖 branch capability、transport/body/shape/report 与全部 raw
+values。当前仅 synthetic/mock 验证，尚无 manifest fetch consumer。
+
 ## Manifest zstd 字节门
 
 SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。

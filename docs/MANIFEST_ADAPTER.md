@@ -268,6 +268,14 @@ receipt requestCount=2；未输出 actual build URL/request digest/credential，
 `category_name` `be6f7c55…d391`、`compression` `d18f849b…c16b`。其余 hash 继续保持 opaque；不得猜
 URL 组合或直接请求 manifest。
 
+internal `StrictMainBuildSemanticDecoder` 固定本次 build shape policy/SHA、report policy/SHA/size 与
+`matching_field=game`。输入先 detached-copy，再通过 8 MiB root-data scanner exact pins，之后 private DTO
+才读取 `data.tag/build_id/manifests`；build tag 必须等于 fresh branch capability，game category 必须唯一。
+manifest id/checksum/compressed/uncompressed size 与 manifest_download password/url_prefix 分别经过非空、
+首尾空白/control、UTF-8 byte/total caps 后进入 non-Encodable/redacted capability。binding 覆盖 branch
+capability、transport/body/shape/report 与全部选中 raw values。该 decoder 目前仅由 synthetic policy/mock
+tests 验证；production pins 未直接消费保存的 raw build body，也没有 manifest fetch CLI/live consumer。
+
 ## Canonical descriptor-only decoder
 
 internal `ManifestReplayDescriptorDecoder` 读取 fixture descriptor 的 summary、evidence metadata 和
