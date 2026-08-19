@@ -21,9 +21,9 @@
 
 ## 本阶段范围
 
-当前实现包含公开 validated request/summary、internal coherence factory、pure semantic chunk/diff
-validators 和 `EvidenceGatedManifestAdapter`。它不读取 fixture/cache，不解析 JSON/protobuf/zstd，
-也不访问 live endpoint。以下完整协议链仍是后续目标，不代表已经实现。
+当前实现包含公开 validated domain、internal coherence/semantic validators、纯内存 replay registry/
+adapter 和 `EvidenceGatedManifestAdapter`。内存 replay 只接受程序内已构造 candidate；它不读取
+fixture/cache，不解析 JSON/protobuf/zstd，也不访问 live endpoint。
 
 允许：
 
@@ -146,9 +146,48 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前仍未实现 Replay fixture loader、JSON decoder、protobuf schema/decoder、zstd、磁盘 cache、
-ObservedEndpointProfile 或 live endpoint。测试通过只证明领域模型、semantic validators 和失败
-关闭 gate。
+当前仍未实现不可信 fixture bytes decoder/文件 loader、JSON wire decoder、protobuf schema/
+decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只证明领域模型、
+semantic validators、纯内存 replay 和失败关闭 gate。
+
+## 纯内存 replay
+
+internal `ManifestReplayFixture.make` 要求 expected request 使用与 fixture 完全相同的
+`.fixtureOnly(id)`。它不直接信任传入 `ManifestInspection`，而是依次通过 factory 重建：
+
+1. branch summary。
+2. target chunk size summary、chunk summary 和 build manifest。
+3. patch diff size summary、diff summary 和 patch manifest。
+4. 每项 evidence artifact、完整 evidence 和 observation。
+5. 最终 inspection 的 availability、slot、origin、expiry 和 exact evidence 组合。
+
+evidence artifact 按固定逻辑顺序 `branch → build → patch → chunk → diff → fixture` 重建；最终
+rebuilt inspection 必须与原 candidate 完全相等。因此 candidate 中伪造的 summary、错误 intent 或
+非稳定 artifact 顺序都会失败，不能借由 replay 绕过 factory。
+
+`ManifestReplayRegistry` 按 fixture ID 建立不可变索引，重复 ID 失败。查询必须是
+`.fixtureOnly(id)`，且 release、intent、categories、cache policy 在内的整个 request 必须与 fixture
+expected request 精确相等；未知 ID 或 scope mismatch 都返回脱敏 `fixtureUnavailable(id)`，其他
+cache policy 返回 `missingEndpointEvidence`。
+
+`ManifestReplayAdapter.inspect` 在 registry lookup 前后检查 cancellation；registry/fixture 都是
+immutable `Sendable` value，已验证 16 路并发读取返回完全相同 inspection。当前覆盖 7 种路径：
+
+- full available。
+- update available。
+- update up-to-date。
+- pre-download not published。
+- update direct patch unavailable。
+- pre-download full available。
+- pre-download exact-source patch available。
+
+这些 replay 类型不含 URL/path/token/password/package/header/cookie/transport/session/file-manager
+surface，也不实现 `Decodable`。它们不是 fixture loader：没有读取 `fixture.json`、目录、blob 或任何
+不可信 bytes，更没有文件系统或网络访问。`EvidenceGatedManifestAdapter` 也未自动连接该 registry，
+fixture-only 请求仍按无依赖 gate 返回 `fixtureUnavailable`。
+
+下一批才实现不可信 fixture bytes 的限长、canonical decoder 和文件布局 loader；在此之前不能把
+纯内存 replay 写成“仓库 fixture 已可加载”。
 
 ## Sophon 操作边界
 
@@ -338,8 +377,8 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 领域模型、summary coherence factory、evidence gate 和 pure semantic chunk/diff validators 已
-   完成；下一步先实现 ReplayTransport 与 fixture loader，仍保持全程离线。
+1. 领域模型、semantic validators、evidence gate 和 pure in-memory replay 已完成；下一步实现
+   不可信 fixture bytes canonical decoder 与文件 loader，仍保持全程离线。
 2. 随后用合成 fixture 覆盖 full、无/有 preload、直接 patch 不可用、patch ID 去重、版本/类别
    不一致、非法大小/哈希/路径、cache 损坏、schema 漂移和 secret canary。
 3. 获得当前官方国服脱敏样本后，评审并新增首个 `ObservedEndpointProfile`；不能直接修改
