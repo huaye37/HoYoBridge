@@ -27,6 +27,10 @@ bundle 核对 actual bytes，internal materializer 再通过显式 decoder 重�
 Registry capability。当前 concrete decoder 仅存在于 Tests，不访问文件系统；live evidence gate 仍
 失败关闭。
 
+另有独立 A0 `ManifestSamplingCore`/`bridge-manifest-sample`，只用于 branch response 的结构发现。它不
+属于 `BridgeCore`、不构造 `ManifestInspection`、不解码 branch semantic credential，也不改变
+`EvidenceGatedManifestAdapter` 的失败关闭行为。当前仅运行 mock `URLProtocol` 测试，未执行 live。
+
 允许：
 
 - 查询官方国服当前正式版本与预下载是否存在。
@@ -159,6 +163,33 @@ decoder、磁盘 cache、ObservedEndpointProfile 或 live endpoint。safe fixtur
 Evidence gate 自动注入。测试用
 `SyntheticManifestReplayDecoder` 只证明 materializer orchestration/capability gate 和 fixture response
 自洽，不能作为 production default。
+
+## A0 branch-only discovery sampler
+
+`bridge-manifest-sample plan` 是完全离线命令，只输出固定 profile 的 safe origin/path、request identity、
+1 MiB cap、timeouts 和完整安全 policy SHA；不输出 query names/values、body 或 credential。真正的
+`sample-branches-cn` 同时要求当次 policy SHA 与 exact
+`MGB_MANIFEST_SAMPLE_NETWORK=ALLOW_BRANCH_CN_V1`，两道门均在 production URLSession configuration/
+session 构造前检查。没有 arbitrary URL/profile/path/body/output/retry 参数。
+
+transport 使用 ephemeral、无 HTTP cache/cookie/credential/additional headers、最低 TLS 1.2 与系统
+server trust；只对 exact HTTPS host/443/首次 server-trust challenge 使用默认处理，其他 auth 全部取消。
+它创建单个 GET data task，不做应用层 retry，拒绝 redirect、final URL 漂移、非 200、非 allowlisted
+JSON Content-Type、非 identity encoding、Set-Cookie、畸形/不一致 Content-Length，以及超过 1 MiB 的
+stream。这里的“单 task”不声称 CFNetwork/DNS/TLS 只有一个网络包。
+
+raw body 只在 delegate 内存中分块累计并同步 SHA-256，所有失败都会清空；工具不提供显式文件写入。
+严格 scanner 在 1 MiB 内验证 RFC 8259、UTF-8/escape/number、decoded duplicate key、depth/node/string/
+128-byte number token limits，并要求 `retcode == 0`、`data` object 与 `game_branches` array。递归 value-free
+shape digest 保留 object 内字段相关性；array 只绑定 sorted unique element shapes，不绑定顺序或重复同形
+数量，实际 branch entry count 单独写入 receipt。unknown key 只以 key digest 进入 shape，scalar value/
+length 不输出。receipt 还显式携带 shape policy version，不能把该 SHA 直接当作已授权
+`ObservedEndpointProfile` baseline。
+
+所有成功/失败/cancel/canary 测试均通过 mock/tripwire `URLProtocol`。第一次真实采样必须先在离线门完成
+build/test，再直接运行已构建 binary；不能以 `swift run` 作为“只有 vendor GET”的网络证据，因为
+SwiftPM 可能先解析依赖或写 `.build`。截至当前状态，本项目没有执行 A0 live 请求，也没有保存国服 raw
+response、query、branch、package ID 或 password。
 
 ## Canonical descriptor-only decoder
 
@@ -663,7 +694,7 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 领域模型、semantic validators、evidence gate、descriptor v3、byte integrity bundle、bounded zstd
+1. 领域模型、semantic validators、evidence gate、A0 mock-only branch discovery、descriptor v3、byte integrity bundle、bounded zstd
    capability、zero-copy wire budget scanner、fixed-baseline structural mapper、safe fixture file loader、
    internal materializer/capability 和 in-memory replay 已完成；下一步实现 production endpoint JSON/
    branch-build-patch full decoder、`ObservedEndpointProfile` 和 cache，并绑定 branch→build request/

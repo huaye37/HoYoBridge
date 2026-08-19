@@ -1,0 +1,664 @@
+import CryptoKit
+import Foundation
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+package protocol ManifestSamplingRedactedValue: CustomStringConvertible,
+  CustomDebugStringConvertible, CustomReflectable
+{}
+
+extension ManifestSamplingRedactedValue {
+  package var description: String { "<redacted>" }
+  package var debugDescription: String { "<redacted>" }
+  package var customMirror: Mirror {
+    Mirror(self, children: ["redacted": true], displayStyle: .struct)
+  }
+}
+
+package enum ManifestSamplingError: Error, Equatable, Sendable {
+  case invalidCommand
+  case executionGateClosed
+  case requestIdentityMismatch
+  case redirectRejected
+  case authenticationRejected
+  case transportFailure
+  case responseIdentityMismatch
+  case statusRejected
+  case responseTypeRejected
+  case oversized
+  case malformedJSON
+  case duplicateJSONKey
+  case resourceLimit
+
+  package var safeCode: String {
+    switch self {
+    case .invalidCommand: "invalid-command"
+    case .executionGateClosed: "execution-gate-closed"
+    case .requestIdentityMismatch: "request-identity-mismatch"
+    case .redirectRejected: "redirect-rejected"
+    case .authenticationRejected: "authentication-rejected"
+    case .transportFailure: "transport-failure"
+    case .responseIdentityMismatch: "response-identity-mismatch"
+    case .statusRejected: "status-rejected"
+    case .responseTypeRejected: "response-type-rejected"
+    case .oversized: "oversized"
+    case .malformedJSON: "malformed-json"
+    case .duplicateJSONKey: "duplicate-json-key"
+    case .resourceLimit: "resource-limit"
+    }
+  }
+}
+
+extension ManifestSamplingError: ManifestSamplingRedactedValue {}
+
+package struct BranchDiscoveryPlan: Encodable, Equatable, Sendable {
+  package let schemaVersion: UInt8
+  package let profileID: String
+  package let requestIdentitySHA256: String
+  package let policySHA256: String
+  package let method: String
+  package let safeOrigin: String
+  package let path: String
+  package let maximumResponseBytes: UInt64
+  package let tlsPolicy: String
+  package let authenticationPolicy: String
+  package let finalURLPolicy: String
+  package let statusPolicy: String
+  package let contentTypePolicy: String
+  package let contentEncodingPolicy: String
+  package let retryPolicy: String
+  package let cachePolicy: String
+  package let cookiePolicy: String
+  package let redirectPolicy: String
+  package let persistencePolicy: String
+  package let requestTimeoutSeconds: UInt16
+  package let resourceTimeoutSeconds: UInt16
+}
+
+extension BranchDiscoveryPlan: ManifestSamplingRedactedValue {}
+
+package struct BranchDiscoveryReceipt: Encodable, Equatable, Sendable {
+  package let schemaVersion: UInt8
+  package let profileID: String
+  package let requestIdentitySHA256: String
+  package let statusCode: UInt16
+  package let observedAtUnixSeconds: Int64
+  package let bodySHA256: String
+  package let byteSize: UInt64
+  package let valueFreeShapePolicyVersion: UInt8
+  package let valueFreeShapeSHA256: String
+  package let gameBranchEntryCount: UInt64
+}
+
+extension BranchDiscoveryReceipt: ManifestSamplingRedactedValue {}
+
+package enum ManifestSamplingCanonicalJSON {
+  package static func encode<T: Encodable>(_ value: T) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return try encoder.encode(value)
+  }
+}
+
+package struct BranchDiscoveryClient: @unchecked Sendable {
+  package static let requiredNetworkGate = "ALLOW_BRANCH_CN_V1"
+  package static let networkGateEnvironmentKey = "MGB_MANIFEST_SAMPLE_NETWORK"
+  package static let maximumResponseBytes: UInt64 = 1 * 1_024 * 1_024
+
+  private let configuration: URLSessionConfiguration?
+  private let now: @Sendable () -> Date
+
+  package init() {
+    configuration = nil
+    now = Date.init
+  }
+
+  init(
+    configuration: URLSessionConfiguration,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    let copiedConfiguration = configuration.copy() as! URLSessionConfiguration
+    self.configuration = copiedConfiguration
+    self.now = now
+  }
+
+  package static func plan() -> BranchDiscoveryPlan {
+    BranchDiscoveryProfile.cn.plan
+  }
+
+  package func sampleCN(
+    acknowledgedPlanSHA256: String,
+    networkGate: String?
+  ) async throws -> BranchDiscoveryReceipt {
+    try Task.checkCancellation()
+    let profile = BranchDiscoveryProfile.cn
+    guard networkGate == Self.requiredNetworkGate,
+      acknowledgedPlanSHA256 == profile.plan.policySHA256
+    else {
+      throw ManifestSamplingError.executionGateClosed
+    }
+
+    var request = URLRequest(url: profile.url)
+    request.httpMethod = "GET"
+    request.httpBody = nil
+    request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    guard request.url?.absoluteString == profile.url.absoluteString,
+      request.httpMethod == "GET", request.httpBody == nil,
+      BranchDiscoveryProfile.requestIdentity(for: request) == profile.requestIdentitySHA256
+    else {
+      throw ManifestSamplingError.requestIdentityMismatch
+    }
+
+    let baseConfiguration = configuration ?? URLSessionConfiguration.ephemeral
+    let sessionConfiguration = Self.makeSessionConfiguration(baseConfiguration)
+    let delegate = BranchDiscoveryDelegate(profile: profile, now: now)
+    let queue = OperationQueue()
+    queue.maxConcurrentOperationCount = 1
+    queue.qualityOfService = .utility
+    let session = URLSession(
+      configuration: sessionConfiguration,
+      delegate: delegate,
+      delegateQueue: queue
+    )
+    defer { session.invalidateAndCancel() }
+    let task = session.dataTask(with: request)
+    do {
+      let receipt = try await withTaskCancellationHandler {
+        try await delegate.run(task)
+      } onCancel: {
+        delegate.cancel()
+        task.cancel()
+      }
+      try Task.checkCancellation()
+      return receipt
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch let error as ManifestSamplingError {
+      throw error
+    } catch {
+      throw ManifestSamplingError.transportFailure
+    }
+  }
+
+  static func makeSessionConfiguration(
+    _ source: URLSessionConfiguration
+  ) -> URLSessionConfiguration {
+    let configuration = source.copy() as! URLSessionConfiguration
+    configuration.urlCache = nil
+    configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    configuration.httpCookieStorage = nil
+    configuration.httpShouldSetCookies = false
+    configuration.urlCredentialStorage = nil
+    configuration.httpAdditionalHeaders = nil
+    configuration.waitsForConnectivity = false
+    configuration.timeoutIntervalForRequest = 15
+    configuration.timeoutIntervalForResource = 20
+    configuration.httpMaximumConnectionsPerHost = 1
+    configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
+    return configuration
+  }
+}
+
+extension BranchDiscoveryClient: ManifestSamplingRedactedValue {}
+
+enum BranchDiscoveryAuthenticationPolicy {
+  static func allowsDefaultHandling(
+    authenticationMethod: String,
+    host: String,
+    protocolName: String?,
+    port: Int,
+    previousFailureCount: Int
+  ) -> Bool {
+    authenticationMethod == NSURLAuthenticationMethodServerTrust
+      && host.lowercased() == "hyp-api.mihoyo.com"
+      && protocolName?.lowercased() == "https"
+      && port == 443
+      && previousFailureCount == 0
+  }
+}
+
+private struct BranchDiscoveryProfile: Sendable {
+  static let cn = BranchDiscoveryProfile()
+
+  let profileID = "yaagl-ca78abc-cn-getGameBranches-a1"
+  let url: URL
+  let requestIdentitySHA256: String
+  let plan: BranchDiscoveryPlan
+
+  private init() {
+    var components = URLComponents()
+    components.scheme = "https"
+    components.host = "hyp-api.mihoyo.com"
+    components.path = "/hyp/hyp-connect/api/getGameBranches"
+    let exactQueryItems = [
+      URLQueryItem(name: "game_ids[]", value: "1Z8W5NHUQb"),
+      URLQueryItem(name: "launcher_id", value: "jGHBHlcOq1"),
+    ]
+    components.queryItems = exactQueryItems
+    guard components.scheme == "https", components.host == "hyp-api.mihoyo.com",
+      components.port == nil, components.user == nil, components.password == nil,
+      components.path == "/hyp/hyp-connect/api/getGameBranches",
+      components.fragment == nil, components.queryItems == exactQueryItems,
+      let resolvedURL = components.url
+    else {
+      preconditionFailure("Invalid fixed branch discovery profile")
+    }
+    url = resolvedURL
+    var request = URLRequest(url: resolvedURL)
+    request.httpMethod = "GET"
+    request.httpBody = nil
+    request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    let identity = Self.requestIdentity(for: request)
+    requestIdentitySHA256 = identity
+    let planWithoutPolicy = BranchDiscoveryPlan(
+      schemaVersion: 1,
+      profileID: profileID,
+      requestIdentitySHA256: identity,
+      policySHA256: "",
+      method: "GET",
+      safeOrigin: "https://hyp-api.mihoyo.com",
+      path: "/hyp/hyp-connect/api/getGameBranches",
+      maximumResponseBytes: BranchDiscoveryClient.maximumResponseBytes,
+      tlsPolicy: "systemTrustMinimumTLS12",
+      authenticationPolicy: "serverTrustExactHost",
+      finalURLPolicy: "exact",
+      statusPolicy: "exact200",
+      contentTypePolicy: "applicationJSONUTF8",
+      contentEncodingPolicy: "identity",
+      retryPolicy: "singleTaskNoApplicationRetry",
+      cachePolicy: "none",
+      cookiePolicy: "none",
+      redirectPolicy: "reject",
+      persistencePolicy: "responseBodyMemoryOnlyNoExplicitFileWrite",
+      requestTimeoutSeconds: 15,
+      resourceTimeoutSeconds: 20
+    )
+    plan = planWithoutPolicy.replacingPolicySHA256(
+      BranchDiscoveryPolicyHasher.hash(planWithoutPolicy))
+  }
+
+  static func requestIdentity(for request: URLRequest) -> String {
+    guard let url = request.url else { return "" }
+    return sha256(
+      [
+        "MGBMANIFESTSAMPLEREQUEST\0", "1", request.httpMethod ?? "", url.absoluteString,
+        request.value(forHTTPHeaderField: "Accept") ?? "",
+        request.value(forHTTPHeaderField: "Accept-Encoding") ?? "",
+        request.httpBody == nil ? "body=nil" : "body=present",
+      ].joined(separator: "\0")
+    )
+  }
+
+  static func sha256(_ value: String) -> String {
+    sha256(Data(value.utf8))
+  }
+
+  static func sha256(_ value: Data) -> String {
+    SHA256.hash(data: value).map { String(format: "%02x", $0) }.joined()
+  }
+}
+
+private struct BranchDiscoveryPolicyMaterial: Encodable {
+  let schemaVersion: UInt8
+  let profileID: String
+  let requestIdentitySHA256: String
+  let method: String
+  let safeOrigin: String
+  let path: String
+  let maximumResponseBytes: UInt64
+  let tlsPolicy: String
+  let authenticationPolicy: String
+  let finalURLPolicy: String
+  let statusPolicy: String
+  let contentTypePolicy: String
+  let contentEncodingPolicy: String
+  let retryPolicy: String
+  let cachePolicy: String
+  let cookiePolicy: String
+  let redirectPolicy: String
+  let persistencePolicy: String
+  let requestTimeoutSeconds: UInt16
+  let resourceTimeoutSeconds: UInt16
+
+  init(_ plan: BranchDiscoveryPlan) {
+    schemaVersion = plan.schemaVersion
+    profileID = plan.profileID
+    requestIdentitySHA256 = plan.requestIdentitySHA256
+    method = plan.method
+    safeOrigin = plan.safeOrigin
+    path = plan.path
+    maximumResponseBytes = plan.maximumResponseBytes
+    tlsPolicy = plan.tlsPolicy
+    authenticationPolicy = plan.authenticationPolicy
+    finalURLPolicy = plan.finalURLPolicy
+    statusPolicy = plan.statusPolicy
+    contentTypePolicy = plan.contentTypePolicy
+    contentEncodingPolicy = plan.contentEncodingPolicy
+    retryPolicy = plan.retryPolicy
+    cachePolicy = plan.cachePolicy
+    cookiePolicy = plan.cookiePolicy
+    redirectPolicy = plan.redirectPolicy
+    persistencePolicy = plan.persistencePolicy
+    requestTimeoutSeconds = plan.requestTimeoutSeconds
+    resourceTimeoutSeconds = plan.resourceTimeoutSeconds
+  }
+}
+
+enum BranchDiscoveryPolicyHasher {
+  static func hash(_ plan: BranchDiscoveryPlan) -> String {
+    guard
+      let policyJSON = try? ManifestSamplingCanonicalJSON.encode(
+        BranchDiscoveryPolicyMaterial(plan))
+    else {
+      preconditionFailure("Invalid fixed branch discovery policy")
+    }
+    var bytes = Data("MGBMANIFESTSAMPLEPLAN\0".utf8)
+    bytes.append(policyJSON)
+    return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+  }
+}
+
+extension BranchDiscoveryPlan {
+  fileprivate func replacingPolicySHA256(_ value: String) -> BranchDiscoveryPlan {
+    BranchDiscoveryPlan(
+      schemaVersion: schemaVersion,
+      profileID: profileID,
+      requestIdentitySHA256: requestIdentitySHA256,
+      policySHA256: value,
+      method: method,
+      safeOrigin: safeOrigin,
+      path: path,
+      maximumResponseBytes: maximumResponseBytes,
+      tlsPolicy: tlsPolicy,
+      authenticationPolicy: authenticationPolicy,
+      finalURLPolicy: finalURLPolicy,
+      statusPolicy: statusPolicy,
+      contentTypePolicy: contentTypePolicy,
+      contentEncodingPolicy: contentEncodingPolicy,
+      retryPolicy: retryPolicy,
+      cachePolicy: cachePolicy,
+      cookiePolicy: cookiePolicy,
+      redirectPolicy: redirectPolicy,
+      persistencePolicy: persistencePolicy,
+      requestTimeoutSeconds: requestTimeoutSeconds,
+      resourceTimeoutSeconds: resourceTimeoutSeconds
+    )
+  }
+}
+
+private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
+  URLSessionTaskDelegate, @unchecked Sendable
+{
+  private let profile: BranchDiscoveryProfile
+  private let now: @Sendable () -> Date
+  private let lock = NSLock()
+  private var body = Data()
+  private var hasher = SHA256()
+  private var expectedContentLength: UInt64?
+  private var receivedResponse = false
+  private var terminalError: (any Error)?
+  private var continuation: CheckedContinuation<BranchDiscoveryReceipt, any Error>?
+  private var completion: Result<BranchDiscoveryReceipt, any Error>?
+  private let cancellationToken = SamplingCancellationToken()
+
+  init(profile: BranchDiscoveryProfile, now: @escaping @Sendable () -> Date) {
+    self.profile = profile
+    self.now = now
+    body.reserveCapacity(64 * 1_024)
+  }
+
+  func run(_ task: URLSessionDataTask) async throws -> BranchDiscoveryReceipt {
+    try await withCheckedThrowingContinuation { continuation in
+      lock.lock()
+      if let completion {
+        lock.unlock()
+        continuation.resume(with: completion)
+        return
+      }
+      precondition(self.continuation == nil)
+      self.continuation = continuation
+      lock.unlock()
+      task.resume()
+    }
+  }
+
+  func cancel() {
+    cancellationToken.cancel()
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    recordTerminalError(ManifestSamplingError.redirectRejected)
+    completionHandler(nil)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    didReceive challenge: URLAuthenticationChallenge,
+    completionHandler:
+      @escaping @Sendable (
+        URLSession.AuthChallengeDisposition, URLCredential?
+      ) -> Void
+  ) {
+    handle(challenge, completionHandler: completionHandler)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    didReceive challenge: URLAuthenticationChallenge,
+    completionHandler:
+      @escaping @Sendable (
+        URLSession.AuthChallengeDisposition, URLCredential?
+      ) -> Void
+  ) {
+    handle(challenge, completionHandler: completionHandler)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    dataTask: URLSessionDataTask,
+    didReceive response: URLResponse,
+    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+  ) {
+    do {
+      guard !receivedResponse, terminalError == nil,
+        let response = response as? HTTPURLResponse,
+        response.url?.absoluteString == profile.url.absoluteString
+      else {
+        throw ManifestSamplingError.responseIdentityMismatch
+      }
+      guard response.statusCode == 200 else {
+        throw ManifestSamplingError.statusRejected
+      }
+      guard
+        Self.isAllowedJSONContentType(
+          response.value(forHTTPHeaderField: "Content-Type")),
+        Self.isIdentityEncoding(response.value(forHTTPHeaderField: "Content-Encoding")),
+        response.value(forHTTPHeaderField: "Set-Cookie") == nil
+      else {
+        throw ManifestSamplingError.responseTypeRejected
+      }
+      if let rawLength = response.value(forHTTPHeaderField: "Content-Length") {
+        guard let first = rawLength.utf8.first, (49...57).contains(first),
+          rawLength.utf8.allSatisfy({ (48...57).contains($0) }),
+          let length = UInt64(rawLength), length > 0,
+          length <= BranchDiscoveryClient.maximumResponseBytes,
+          response.expectedContentLength == Int64(length)
+        else {
+          throw ManifestSamplingError.oversized
+        }
+        expectedContentLength = length
+      }
+      receivedResponse = true
+      completionHandler(.allow)
+    } catch {
+      recordTerminalError(error)
+      completionHandler(.cancel)
+    }
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    dataTask: URLSessionDataTask,
+    didReceive data: Data
+  ) {
+    guard terminalError == nil, receivedResponse else { return }
+    let (next, overflow) = UInt64(body.count).addingReportingOverflow(UInt64(data.count))
+    guard !overflow, next <= BranchDiscoveryClient.maximumResponseBytes,
+      expectedContentLength.map({ next <= $0 }) != false
+    else {
+      recordTerminalError(ManifestSamplingError.oversized)
+      dataTask.cancel()
+      return
+    }
+    hasher.update(data: data)
+    body.append(data)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    didCompleteWithError error: (any Error)?
+  ) {
+    if let terminalError {
+      finish(.failure(terminalError))
+      return
+    }
+    if let error {
+      if (error as? URLError)?.code == .cancelled {
+        finish(.failure(CancellationError()))
+      } else {
+        finish(.failure(ManifestSamplingError.transportFailure))
+      }
+      return
+    }
+    do {
+      guard receivedResponse, !body.isEmpty,
+        expectedContentLength.map({ $0 == UInt64(body.count) }) != false
+      else {
+        throw ManifestSamplingError.responseIdentityMismatch
+      }
+      let bodySHA256 = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+      let fingerprint = try StrictJSONSchemaScanner.scan(
+        body,
+        cancellationCheck: cancellationToken.check
+      )
+      let observedAt = now().timeIntervalSince1970
+      guard observedAt.isFinite,
+        observedAt >= 0, observedAt <= 253_402_300_799
+      else {
+        throw ManifestSamplingError.transportFailure
+      }
+      let receipt = BranchDiscoveryReceipt(
+        schemaVersion: 1,
+        profileID: profile.profileID,
+        requestIdentitySHA256: profile.requestIdentitySHA256,
+        statusCode: 200,
+        observedAtUnixSeconds: Int64(observedAt),
+        bodySHA256: bodySHA256,
+        byteSize: UInt64(body.count),
+        valueFreeShapePolicyVersion: fingerprint.policyVersion,
+        valueFreeShapeSHA256: fingerprint.sha256,
+        gameBranchEntryCount: fingerprint.gameBranchEntryCount
+      )
+      body.removeAll(keepingCapacity: false)
+      finish(.success(receipt))
+    } catch is CancellationError {
+      body.removeAll(keepingCapacity: false)
+      finish(.failure(CancellationError()))
+    } catch let error as ManifestSamplingError {
+      body.removeAll(keepingCapacity: false)
+      finish(.failure(error))
+    } catch {
+      body.removeAll(keepingCapacity: false)
+      finish(.failure(ManifestSamplingError.malformedJSON))
+    }
+  }
+
+  private func handle(
+    _ challenge: URLAuthenticationChallenge,
+    completionHandler:
+      @escaping @Sendable (
+        URLSession.AuthChallengeDisposition, URLCredential?
+      ) -> Void
+  ) {
+    if BranchDiscoveryAuthenticationPolicy.allowsDefaultHandling(
+      authenticationMethod: challenge.protectionSpace.authenticationMethod,
+      host: challenge.protectionSpace.host,
+      protocolName: challenge.protectionSpace.protocol,
+      port: challenge.protectionSpace.port,
+      previousFailureCount: challenge.previousFailureCount
+    ) {
+      completionHandler(.performDefaultHandling, nil)
+    } else {
+      recordTerminalError(ManifestSamplingError.authenticationRejected)
+      completionHandler(.cancelAuthenticationChallenge, nil)
+    }
+  }
+
+  private func recordTerminalError(_ error: any Error) {
+    lock.lock()
+    if terminalError == nil { terminalError = error }
+    lock.unlock()
+  }
+
+  private func finish(_ result: Result<BranchDiscoveryReceipt, any Error>) {
+    if case .failure = result { body.removeAll(keepingCapacity: false) }
+    lock.lock()
+    guard completion == nil else {
+      lock.unlock()
+      return
+    }
+    completion = result
+    let continuation = continuation
+    self.continuation = nil
+    lock.unlock()
+    continuation?.resume(with: result)
+  }
+
+  private static func isIdentityEncoding(_ value: String?) -> Bool {
+    guard let value else { return true }
+    return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "identity"
+  }
+
+  private static func isAllowedJSONContentType(_ value: String?) -> Bool {
+    guard let value else { return false }
+    let parts = value.split(separator: ";", omittingEmptySubsequences: false)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    guard parts.first == "application/json" else { return false }
+    return parts.count == 1 || (parts.count == 2 && parts[1] == "charset=utf-8")
+  }
+}
+
+extension BranchDiscoveryProfile: ManifestSamplingRedactedValue {}
+extension BranchDiscoveryDelegate: ManifestSamplingRedactedValue {}
+
+private final class SamplingCancellationToken: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+
+  func cancel() {
+    lock.lock()
+    cancelled = true
+    lock.unlock()
+  }
+
+  func check() throws {
+    lock.lock()
+    let isCancelled = cancelled
+    lock.unlock()
+    if isCancelled { throw CancellationError() }
+  }
+}

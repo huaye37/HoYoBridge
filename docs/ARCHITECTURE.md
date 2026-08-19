@@ -31,6 +31,7 @@
 3. `bridge-catalog`：只校验本地未签名开发目录，并明确标记其不受信任。
 4. Catalog 层：验证原始 payload 的 Ed25519 签名、有效期、revision、最低客户端版本、撤销清单和引用完整性；只有 `VerifiedCatalog` 能进入选择器。
 5. Manifest 层：目标 replay 链为 trusted descriptor pin → safe flat fixture loader → schema v3 descriptor/owned byte bundle → actual-driven endpoint decoder → factory/candidate → `fileprivate` materialized capability → Registry；其中 chunk/ldiff leaf 子链固定为 bounded zstd capability → zero-copy wire budget receipt → generated decode/recursive unknown check → fixed-baseline structural mapper/source selection → `ChunkManifestValidator`/`LdiffSelectionValidator`。当前 loader 只返回 byte bundle，Registry 不接受 raw candidate、descriptor、bundle、仅解压 capability、budget receipt 或 structural capability。production endpoint JSON/branch-build-patch full decoder、`ObservedEndpointProfile`、cache/live 仍未实现；Evidence gate 继续失败关闭。完整链仍只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 也未绑定。
+   A0 discovery 由独立 `ManifestSamplingCore` 承担，不依赖也不被 `BridgeCore` 依赖。它只有无网络的 `plan` 与双门固定 `sample-branches-cn`，receipt 是 value-free shape/body identity 证据而非 endpoint profile、semantic branch 或 adapter capability；当前仅通过 mock transport 测试，尚未 live。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
@@ -43,7 +44,25 @@
 - 构建：`env -u PROTOC_PATH swift build`
 - 测试：`env -u PROTOC_PATH swift test`
 - `SwiftProtobufPlugin` 是唯一 codegen 入口，不配置 `protocPath`且不接受外部
-  `PROTOC_PATH`。该门只验证生成类型与 wire 基础行为，不替代 semantic validator。
+`PROTOC_PATH`。该门只验证生成类型与 wire 基础行为，不替代 semantic validator。
+
+## A0 branch discovery 门
+
+`bridge-manifest-sample` 是单独 executable product；`ManifestSamplingCore` 不作为 library product 发布。
+production profile 固定 HTTPS origin/path 与私有 query，外部不能传 URL、profile、请求 body、输出路径或
+retry 参数。`plan` 的 policy SHA 绑定 safe origin/path、系统信任+最低 TLS 1.2、exact final URL/200/JSON/
+identity、redirect/auth/cookie/cache 拒绝、单 data task 无应用层 retry、1 MiB cap、timeouts，以及
+`responseBodyMemoryOnlyNoExplicitFileWrite` 边界。
+
+真实采样前必须先离线完成 build/test，再直接执行已构建 binary；live 阶段不使用裸 `swift run` 作为
+“单请求”证据，因为 SwiftPM 自身可能解析依赖或写 `.build`。工具层的“单请求”只表示创建一个 vendor
+HTTP data task；DNS、TLS/证书状态查询和 CFNetwork 底层重连不等于单个网络包。当前所有测试均由
+`URLProtocol` mock/tripwire 完成，本仓库尚未执行该 live GET。
+
+响应 body 最多 1 MiB，只在内存中增量 SHA 后进入 duplicate-aware RFC 8259 scanner。scanner 输出
+value-free recursive shape SHA 与独立 branch entry count；shape SHA 不含 scalar value、array 顺序或
+重复同形元素数量，也不能直接充当 `ObservedEndpointProfile` schema baseline。receipt 不含 query、
+body、branch、package 或 password。
 
 ## Manifest zstd 字节门
 

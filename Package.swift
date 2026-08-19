@@ -11,6 +11,7 @@ let package = Package(
     .library(name: "BridgeCore", targets: ["BridgeCore"]),
     .executable(name: "bridge-probe", targets: ["BridgeProbe"]),
     .executable(name: "bridge-catalog", targets: ["BridgeCatalog"]),
+    .executable(name: "bridge-manifest-sample", targets: ["BridgeManifestSample"]),
   ],
   dependencies: [
     .package(
@@ -20,7 +21,7 @@ let package = Package(
     .package(
       url: "https://github.com/facebook/zstd.git",
       exact: "1.5.7"
-    )
+    ),
   ],
   targets: [
     .target(
@@ -32,7 +33,7 @@ let package = Package(
       name: "BridgeCore",
       dependencies: [
         "CZstdBridge",
-        .product(name: "SwiftProtobuf", package: "swift-protobuf")
+        .product(name: "SwiftProtobuf", package: "swift-protobuf"),
       ],
       plugins: [
         .plugin(name: "SwiftProtobufPlugin", package: "swift-protobuf")
@@ -40,6 +41,11 @@ let package = Package(
     ),
     .executableTarget(name: "BridgeProbe", dependencies: ["BridgeCore"]),
     .executableTarget(name: "BridgeCatalog", dependencies: ["BridgeCore"]),
+    .target(name: "ManifestSamplingCore"),
+    .executableTarget(
+      name: "BridgeManifestSample",
+      dependencies: ["ManifestSamplingCore"]
+    ),
     .target(
       name: "CZstdTestSupport",
       dependencies: [.product(name: "libzstd", package: "zstd")],
@@ -55,6 +61,10 @@ let package = Package(
         "CZstdTestSupport",
         .product(name: "SwiftProtobuf", package: "swift-protobuf"),
       ]
+    ),
+    .testTarget(
+      name: "ManifestSamplingCoreTests",
+      dependencies: ["ManifestSamplingCore"]
     ),
   ]
 )

@@ -40,6 +40,7 @@
 34. zero-copy protobuf wire budget scanner：zstd capability-only、固定 10-message known-field/wire schema、singular duplicate 与 non-minimal varint 拒绝、int32/uint32 type-aware 编码、depth/count/node/string provisional caps、取消和 policy v1 脱敏回执。
 35. fixed-baseline structural protobuf mapper：scope schemaBaseline + reference/kind 绑定、scanner、SwiftProtobuf depth 4、recursive unknown reject、全 raw chunk/patch/delete 映射与 exact receipt recount、source/deletion exact selection、现有 validators，以及脱敏 structural capability。
 36. safe flat fixture file loader：mandatory trusted descriptor SHA pin、固定文件名/inventory、从 `/` dirfd + `O_NOFOLLOW` 打开的 euid-owned same-device roots/files、mode/type/nlink policy、all-file size/cap/total preflight、64 KiB pread/hash、post-read/final anchors 和 byte-bundle-only 返回。
+37. A0 branch-only discovery sampler：独立非 library-product `ManifestSamplingCore`、`bridge-manifest-sample plan`、policy SHA + exact environment 双门、固定 CN branch GET、ephemeral single-task transport、redirect/auth/cookie/cache/retry 失败关闭、1 MiB streaming cap、duplicate-aware RFC 8259 scanner，以及只含 body/shape identity 与 branch count 的脱敏 receipt。当前全部网络测试使用 mock `URLProtocol`，未执行 live 请求。
 
 ## 真实状态
 
@@ -61,6 +62,7 @@
 - mapper 仅绑定固定 YAAGL structural baseline，不是国服 `ObservedEndpointProfile`。production endpoint JSON/branch-build-patch full decoder、磁盘 cache 和 live endpoint 仍未实现；actual XXH64 校验语义与 name/path 关系仍待真实样本。
 - fixture file loader 已实现且只允许调用方提供 trusted descriptor SHA-256 后读取 flat v1；它只返回 `ValidatedReplayArtifactBundle`，未自动连接 zstd/mapper/materializer/Registry。production endpoint full decoder、`ObservedEndpointProfile`、cache/live 仍未实现。
 - pin 不是官方签名或 same-uid provenance；ACL 未审计，artifact Data 加 BundleValidator owned snapshot 的 peak memory 仍待优化。`EvidenceGatedManifestAdapter` 没有自动注入 loader，继续失败关闭。
+- A0 sampler 已能生成无网络 plan，并在 mock transport 中验证固定请求/响应门；本仓库尚未执行 `sample-branches-cn` live，也未获得当前国服 response、版本 tag、credential 或 `ObservedEndpointProfile`。工具“无显式文件写”不表示操作系统绝对零痕迹，“单 data task”也不表示 DNS/TLS/CFNetwork 只产生一个网络包。
 - zstd 默认 window/output/ratio limits 是未见真实国服样本前的保守 provisional baseline；bundle cap 单独使用时仍发生在 compressed `Data` 已分配后，safe fixture loader 则已在 artifact Data 分配前完成 size/cap/total preflight。
 - fixed-baseline mapper 已将 wire `DiffManifest` 全量校验并映射为 source-filtered 领域结果；selection 可以为空或只含 unselected/deletion，其 selected object bytes 只表示 ldiff 对象声明量，不是整体 update 下载量。profile-authorized 国服 full decoder 仍未实现。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
@@ -68,9 +70,9 @@
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
-- `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
+- `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe`、`bridge-catalog` 和非产品采样 executable `bridge-manifest-sample`，尚无图形应用包。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：30 个测试套件、261 项测试全部通过；fixture loader 9项覆盖 flat layouts/0755-0644/0700-0600、descriptor pin/canonical/ID、inventory/bytes、mode/symlink/hardlink/special type、ancestor/fixture link、preflight/read/final replacement、same-inode mutation、FD cleanup/cancel/concurrency/snapshot/redaction。这只证明 pinned local byte loading，不表示官方签名、国服 profile、production full decoder 或 live endpoint 已完成。
+- `env -u PROTOC_PATH swift test`：33 个测试套件、283 项测试全部通过；fixture loader 9项覆盖 pinned local byte loading；A0 sampler 22项覆盖双门零网络、固定请求、stream/header/redirect/auth/final URL、无应用层 retry/cancel/canary，以及 RFC 8259 duplicate/limits/value-free recursive shape known vector。它们不表示已执行国服 live GET、取得 profile、完成 production full decoder 或验证游戏兼容性。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
