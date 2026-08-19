@@ -329,8 +329,12 @@ canonical decimal `compressed_size` 精确为 `8,521,303`、request path SHA 仍
 response 为 exact `application/octet-stream`、absent/identity encoding 且 Content-Length 与 build 声明完全相等。
 Data 按 transport chunks 做 checked byte count + 同步 SHA-256，short/extra 与头部不符都失败关闭；
 receipt 只输出 body SHA/size、media/encoding 分类和 zstd standard magic/其他 prefix SHA 分类。
-成功后 Data 不保留、不落盘、不解压，也不请求 chunk/payload。当前 5 项 mock 通过，
-尚未执行 live body GET。
+成功后 Data 不保留、不落盘、不解压，也不请求 chunk/payload。5 项 mock 通过后，
+一次受控 live 返回 status `200`、Content-Type `application/octet-stream`、encoding absent、
+declared/actual size `8,521,303`、body SHA-256
+`ca70fab422a2324aaece888534b9f013d4daf6e2c4430c6edf4da30a3e204c82`、
+`frameKind=zstdStandardFrame`、observedAt `1787137904` 和 `requestCount=3`。branch/build/origin/request path
+evidence 与前次一致；receipt 后 Data 已丢弃，未解压或请求 payload。
 
 ## Canonical descriptor-only decoder
 

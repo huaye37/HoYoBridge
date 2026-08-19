@@ -155,8 +155,10 @@ manifest body 读取使用第三个独立 `plan-manifest-body-cn` / `sample-mani
 `compressed_size == 8,521,303`、request path SHA 不变、exact `application/octet-stream`、
 absent/identity encoding 和 exact Content-Length。response body 只在内存 Data 中逐 chunk 计数/更新
 SHA-256，short/extra/header mismatch 均立即失败；完成后只保留 body SHA/size 和前 4 bytes
-magic 分类，不保留 Data、不落盘、不解压、不请求 payload。当前 5 项 mock 通过，
-尚未执行 body live GET。
+magic 分类，不保留 Data、不落盘、不解压、不请求 payload。5 项 mock 通过后，
+一次受控 live 精确读取 `8,521,303` bytes，body SHA-256 为
+`ca70fab422a2324aaece888534b9f013d4daf6e2c4430c6edf4da30a3e204c82`，frame kind 为
+`zstdStandardFrame`，`requestCount=3`。receipt 生成后 Data 已丢弃。
 
 ## Manifest zstd 字节门
 
