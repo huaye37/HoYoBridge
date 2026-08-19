@@ -17,6 +17,7 @@ struct BranchDiscoveryTests {
     SamplingMockURLProtocol.handler = { request in
       #expect(request.httpMethod == "GET")
       #expect(request.httpBody == nil)
+      #expect(!request.httpShouldHandleCookies)
       #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
       #expect(request.value(forHTTPHeaderField: "Accept-Encoding") == "identity")
       #expect(request.url?.scheme == "https")
@@ -31,6 +32,7 @@ struct BranchDiscoveryTests {
           headers: [
             "Content-Type": "application/json; charset=utf-8",
             "Content-Length": "\(body.count)",
+            "Set-Cookie": "canary-cookie=secret",
           ]
         ),
         body,
@@ -46,6 +48,7 @@ struct BranchDiscoveryTests {
     #expect(receipt.observedAtUnixSeconds == 123)
     #expect(receipt.byteSize == UInt64(body.count))
     #expect(receipt.bodySHA256 == digest(body))
+    #expect(receipt.policySHA256 == BranchDiscoveryClient.plan().policySHA256)
     #expect(receipt.valueFreeShapePolicyVersion == 1)
     #expect(receipt.valueFreeShapeSHA256.count == 64)
     #expect(receipt.gameBranchEntryCount == 1)
@@ -54,6 +57,7 @@ struct BranchDiscoveryTests {
     for forbidden in [
       "mihoyo", "game_ids", "launcher_id", "1Z8W5NHUQb", "jGHBHlcOq1",
       "canary-tag", "canary-branch", "canary-package", "canary-password",
+      "canary-cookie",
     ] {
       #expect(!text.contains(forbidden))
     }
@@ -68,14 +72,28 @@ struct BranchDiscoveryTests {
         200, URL(string: "https://example.invalid/wrong")!, ["Content-Type": "application/json"],
         .responseIdentityMismatch
       ),
-      (200, nil, ["Content-Type": "text/html"], .responseTypeRejected),
+      (200, nil, ["Content-Type": "text/html"], .contentTypeRejected),
       (
         200, nil, ["Content-Type": "application/json", "Content-Encoding": "gzip"],
-        .responseTypeRejected
+        .contentEncodingRejected
       ),
       (
-        200, nil, ["Content-Type": "application/json", "Set-Cookie": "secret=x"],
-        .responseTypeRejected
+        200, nil, ["Content-Type": "text/html", "Content-Encoding": "gzip"],
+        .contentTypeAndEncodingRejected
+      ),
+      (
+        200, nil, ["Content-Type": "text/html", "Content-Length": "bad"],
+        .contentTypeAndLengthRejected
+      ),
+      (
+        200, nil,
+        ["Content-Type": "application/json", "Content-Encoding": "gzip", "Content-Length": "bad"],
+        .contentEncodingAndLengthRejected
+      ),
+      (
+        200, nil,
+        ["Content-Type": "text/html", "Content-Encoding": "gzip", "Content-Length": "bad"],
+        .contentTypeEncodingAndLengthRejected
       ),
     ]
     for (index, item) in cases.enumerated() {
@@ -133,11 +151,11 @@ struct BranchDiscoveryTests {
         chunkSize: nil
       )
     }
-    await #expect(throws: ManifestSamplingError.responseIdentityMismatch) {
+    await #expect(throws: ManifestSamplingError.contentLengthRejected) {
       try await sample(client)
     }
 
-    for rawLength in ["0", "01", "abc", "1048577", "1,1"] {
+    for rawLength in ["0", "01", "abc", "1,1"] {
       SamplingMockURLProtocol.reset()
       SamplingMockURLProtocol.handler = { request in
         .response(
@@ -151,9 +169,24 @@ struct BranchDiscoveryTests {
           chunkSize: nil
         )
       }
-      await #expect(throws: ManifestSamplingError.oversized) {
+      await #expect(throws: ManifestSamplingError.contentLengthRejected) {
         try await sample(client)
       }
+    }
+
+    SamplingMockURLProtocol.reset()
+    SamplingMockURLProtocol.handler = { request in
+      .response(
+        mockHTTPResponse(
+          request: request,
+          headers: ["Content-Type": "application/json", "Content-Length": "1048577"]
+        ),
+        body,
+        chunkSize: nil
+      )
+    }
+    await #expect(throws: ManifestSamplingError.oversized) {
+      try await sample(client)
     }
   }
 
@@ -256,6 +289,16 @@ struct BranchDiscoveryTests {
         port: 80,
         previousFailureCount: 0
       ))
+    #expect(ManifestSamplingError.contentTypeRejected.safeCode == "content-type-rejected")
+    #expect(
+      ManifestSamplingError.contentEncodingRejected.safeCode == "content-encoding-rejected")
+    #expect(ManifestSamplingError.contentLengthRejected.safeCode == "content-length-rejected")
+    #expect(
+      ManifestSamplingError.contentTypeAndEncodingRejected.safeCode
+        == "content-type-and-encoding-rejected")
+    #expect(
+      ManifestSamplingError.contentTypeEncodingAndLengthRejected.safeCode
+        == "content-type-encoding-and-length-rejected")
   }
 
   @Test

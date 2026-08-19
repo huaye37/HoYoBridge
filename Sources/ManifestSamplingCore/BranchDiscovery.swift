@@ -26,7 +26,13 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case transportFailure
   case responseIdentityMismatch
   case statusRejected
-  case responseTypeRejected
+  case contentTypeRejected
+  case contentEncodingRejected
+  case contentLengthRejected
+  case contentTypeAndEncodingRejected
+  case contentTypeAndLengthRejected
+  case contentEncodingAndLengthRejected
+  case contentTypeEncodingAndLengthRejected
   case oversized
   case malformedJSON
   case duplicateJSONKey
@@ -42,7 +48,13 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .transportFailure: "transport-failure"
     case .responseIdentityMismatch: "response-identity-mismatch"
     case .statusRejected: "status-rejected"
-    case .responseTypeRejected: "response-type-rejected"
+    case .contentTypeRejected: "content-type-rejected"
+    case .contentEncodingRejected: "content-encoding-rejected"
+    case .contentLengthRejected: "content-length-rejected"
+    case .contentTypeAndEncodingRejected: "content-type-and-encoding-rejected"
+    case .contentTypeAndLengthRejected: "content-type-and-length-rejected"
+    case .contentEncodingAndLengthRejected: "content-encoding-and-length-rejected"
+    case .contentTypeEncodingAndLengthRejected: "content-type-encoding-and-length-rejected"
     case .oversized: "oversized"
     case .malformedJSON: "malformed-json"
     case .duplicateJSONKey: "duplicate-json-key"
@@ -83,6 +95,7 @@ package struct BranchDiscoveryReceipt: Encodable, Equatable, Sendable {
   package let schemaVersion: UInt8
   package let profileID: String
   package let requestIdentitySHA256: String
+  package let policySHA256: String
   package let statusCode: UInt16
   package let observedAtUnixSeconds: Int64
   package let bodySHA256: String
@@ -143,6 +156,7 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     var request = URLRequest(url: profile.url)
     request.httpMethod = "GET"
     request.httpBody = nil
+    request.httpShouldHandleCookies = false
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -251,6 +265,7 @@ private struct BranchDiscoveryProfile: Sendable {
     var request = URLRequest(url: resolvedURL)
     request.httpMethod = "GET"
     request.httpBody = nil
+    request.httpShouldHandleCookies = false
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -273,7 +288,7 @@ private struct BranchDiscoveryProfile: Sendable {
       contentEncodingPolicy: "identity",
       retryPolicy: "singleTaskNoApplicationRetry",
       cachePolicy: "none",
-      cookiePolicy: "none",
+      cookiePolicy: "noSendNoStoreIgnoreResponseSetCookie",
       redirectPolicy: "reject",
       persistencePolicy: "responseBodyMemoryOnlyNoExplicitFileWrite",
       requestTimeoutSeconds: 15,
@@ -291,6 +306,7 @@ private struct BranchDiscoveryProfile: Sendable {
         request.value(forHTTPHeaderField: "Accept") ?? "",
         request.value(forHTTPHeaderField: "Accept-Encoding") ?? "",
         request.httpBody == nil ? "body=nil" : "body=present",
+        request.httpShouldHandleCookies ? "handleCookies=true" : "handleCookies=false",
       ].joined(separator: "\0")
     )
   }
@@ -482,25 +498,35 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
       guard response.statusCode == 200 else {
         throw ManifestSamplingError.statusRejected
       }
-      guard
-        Self.isAllowedJSONContentType(
-          response.value(forHTTPHeaderField: "Content-Type")),
-        Self.isIdentityEncoding(response.value(forHTTPHeaderField: "Content-Encoding")),
-        response.value(forHTTPHeaderField: "Set-Cookie") == nil
-      else {
-        throw ManifestSamplingError.responseTypeRejected
+      var metadataFailures: UInt8 = 0
+      if !Self.isAllowedJSONContentType(response.value(forHTTPHeaderField: "Content-Type")) {
+        metadataFailures |= 0b001
       }
+      if !Self.isIdentityEncoding(response.value(forHTTPHeaderField: "Content-Encoding")) {
+        metadataFailures |= 0b010
+      }
+      var parsedContentLength: UInt64?
       if let rawLength = response.value(forHTTPHeaderField: "Content-Length") {
-        guard let first = rawLength.utf8.first, (49...57).contains(first),
+        if let first = rawLength.utf8.first, (49...57).contains(first),
           rawLength.utf8.allSatisfy({ (48...57).contains($0) }),
-          let length = UInt64(rawLength), length > 0,
-          length <= BranchDiscoveryClient.maximumResponseBytes,
-          response.expectedContentLength == Int64(length)
-        else {
-          throw ManifestSamplingError.oversized
+          let length = UInt64(rawLength), length > 0
+        {
+          guard length <= BranchDiscoveryClient.maximumResponseBytes else {
+            throw ManifestSamplingError.oversized
+          }
+          if response.expectedContentLength == Int64(length) {
+            parsedContentLength = length
+          } else {
+            metadataFailures |= 0b100
+          }
+        } else {
+          metadataFailures |= 0b100
         }
-        expectedContentLength = length
       }
+      guard metadataFailures == 0 else {
+        throw Self.metadataError(metadataFailures)
+      }
+      expectedContentLength = parsedContentLength
       receivedResponse = true
       completionHandler(.allow)
     } catch {
@@ -516,10 +542,13 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
   ) {
     guard terminalError == nil, receivedResponse else { return }
     let (next, overflow) = UInt64(body.count).addingReportingOverflow(UInt64(data.count))
-    guard !overflow, next <= BranchDiscoveryClient.maximumResponseBytes,
-      expectedContentLength.map({ next <= $0 }) != false
-    else {
+    guard !overflow, next <= BranchDiscoveryClient.maximumResponseBytes else {
       recordTerminalError(ManifestSamplingError.oversized)
+      dataTask.cancel()
+      return
+    }
+    guard expectedContentLength.map({ next <= $0 }) != false else {
+      recordTerminalError(ManifestSamplingError.contentLengthRejected)
       dataTask.cancel()
       return
     }
@@ -545,10 +574,13 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
       return
     }
     do {
-      guard receivedResponse, !body.isEmpty,
+      guard receivedResponse else {
+        throw ManifestSamplingError.responseIdentityMismatch
+      }
+      guard !body.isEmpty,
         expectedContentLength.map({ $0 == UInt64(body.count) }) != false
       else {
-        throw ManifestSamplingError.responseIdentityMismatch
+        throw ManifestSamplingError.contentLengthRejected
       }
       let bodySHA256 = hasher.finalize().map { String(format: "%02x", $0) }.joined()
       let fingerprint = try StrictJSONSchemaScanner.scan(
@@ -565,6 +597,7 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
         schemaVersion: 1,
         profileID: profile.profileID,
         requestIdentitySHA256: profile.requestIdentitySHA256,
+        policySHA256: profile.plan.policySHA256,
         statusCode: 200,
         observedAtUnixSeconds: Int64(observedAt),
         bodySHA256: bodySHA256,
@@ -631,6 +664,18 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
   private static func isIdentityEncoding(_ value: String?) -> Bool {
     guard let value else { return true }
     return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "identity"
+  }
+
+  private static func metadataError(_ failures: UInt8) -> ManifestSamplingError {
+    switch failures {
+    case 0b001: .contentTypeRejected
+    case 0b010: .contentEncodingRejected
+    case 0b100: .contentLengthRejected
+    case 0b011: .contentTypeAndEncodingRejected
+    case 0b101: .contentTypeAndLengthRejected
+    case 0b110: .contentEncodingAndLengthRejected
+    default: .contentTypeEncodingAndLengthRejected
+    }
   }
 
   private static func isAllowedJSONContentType(_ value: String?) -> Bool {

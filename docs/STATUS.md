@@ -40,7 +40,7 @@
 34. zero-copy protobuf wire budget scanner：zstd capability-only、固定 10-message known-field/wire schema、singular duplicate 与 non-minimal varint 拒绝、int32/uint32 type-aware 编码、depth/count/node/string provisional caps、取消和 policy v1 脱敏回执。
 35. fixed-baseline structural protobuf mapper：scope schemaBaseline + reference/kind 绑定、scanner、SwiftProtobuf depth 4、recursive unknown reject、全 raw chunk/patch/delete 映射与 exact receipt recount、source/deletion exact selection、现有 validators，以及脱敏 structural capability。
 36. safe flat fixture file loader：mandatory trusted descriptor SHA pin、固定文件名/inventory、从 `/` dirfd + `O_NOFOLLOW` 打开的 euid-owned same-device roots/files、mode/type/nlink policy、all-file size/cap/total preflight、64 KiB pread/hash、post-read/final anchors 和 byte-bundle-only 返回。
-37. A0 branch-only discovery sampler：独立非 library-product `ManifestSamplingCore`、`bridge-manifest-sample plan`、policy SHA + exact environment 双门、固定 CN branch GET、ephemeral single-task transport、redirect/auth/cookie/cache/retry 失败关闭、1 MiB streaming cap、duplicate-aware RFC 8259 scanner，以及只含 body/shape identity 与 branch count 的脱敏 receipt。当前全部网络测试使用 mock `URLProtocol`，未执行 live 请求。
+37. A0 branch-only discovery sampler：独立非 library-product `ManifestSamplingCore`、`bridge-manifest-sample plan`、policy SHA + exact environment 双门、固定 CN branch GET、ephemeral single-task transport、redirect/auth/content metadata 失败关闭、cookie no-send/no-store、1 MiB streaming cap、duplicate-aware RFC 8259 scanner，以及绑定 request/policy/body/shape identity 与 branch count 的脱敏 receipt。
 
 ## 真实状态
 
@@ -62,7 +62,7 @@
 - mapper 仅绑定固定 YAAGL structural baseline，不是国服 `ObservedEndpointProfile`。production endpoint JSON/branch-build-patch full decoder、磁盘 cache 和 live endpoint 仍未实现；actual XXH64 校验语义与 name/path 关系仍待真实样本。
 - fixture file loader 已实现且只允许调用方提供 trusted descriptor SHA-256 后读取 flat v1；它只返回 `ValidatedReplayArtifactBundle`，未自动连接 zstd/mapper/materializer/Registry。production endpoint full decoder、`ObservedEndpointProfile`、cache/live 仍未实现。
 - pin 不是官方签名或 same-uid provenance；ACL 未审计，artifact Data 加 BundleValidator owned snapshot 的 peak memory 仍待优化。`EvidenceGatedManifestAdapter` 没有自动注入 loader，继续失败关闭。
-- A0 sampler 已能生成无网络 plan，并在 mock transport 中验证固定请求/响应门；本仓库尚未执行 `sample-branches-cn` live，也未获得当前国服 response、版本 tag、credential 或 `ObservedEndpointProfile`。工具“无显式文件写”不表示操作系统绝对零痕迹，“单 data task”也不表示 DNS/TLS/CFNetwork 只产生一个网络包。
+- A0 sampler 已能生成无网络 plan，并在 mock transport 中验证固定请求/响应门。一次受控 A1 live data task 已通过 HTTP 200 与 exact final URL，随后在 response metadata gate 以旧合并错误 `response-type-rejected` 停止；response delegate 在允许 body 交付前取消，工具未解析或保存 body、未发后续请求，也未获得版本 tag、credential 或 `ObservedEndpointProfile`。当前 content type/encoding/length 为可组合无值诊断，Set-Cookie 只忽略且不发送/存储/输出；尚未再次 live。工具“无显式文件写”不表示操作系统绝对零痕迹，“单 data task”也不表示 DNS/TLS/CFNetwork 只产生一个网络包。
 - zstd 默认 window/output/ratio limits 是未见真实国服样本前的保守 provisional baseline；bundle cap 单独使用时仍发生在 compressed `Data` 已分配后，safe fixture loader 则已在 artifact Data 分配前完成 size/cap/total preflight。
 - fixed-baseline mapper 已将 wire `DiffManifest` 全量校验并映射为 source-filtered 领域结果；selection 可以为空或只含 unselected/deletion，其 selected object bytes 只表示 ldiff 对象声明量，不是整体 update 下载量。profile-authorized 国服 full decoder 仍未实现。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。

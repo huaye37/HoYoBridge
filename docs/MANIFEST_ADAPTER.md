@@ -29,7 +29,8 @@ Registry capability。当前 concrete decoder 仅存在于 Tests，不访问文�
 
 另有独立 A0 `ManifestSamplingCore`/`bridge-manifest-sample`，只用于 branch response 的结构发现。它不
 属于 `BridgeCore`、不构造 `ManifestInspection`、不解码 branch semantic credential，也不改变
-`EvidenceGatedManifestAdapter` 的失败关闭行为。当前仅运行 mock `URLProtocol` 测试，未执行 live。
+`EvidenceGatedManifestAdapter` 的失败关闭行为。A0 实现批当时仅运行 mock `URLProtocol`；随后一次受控
+A1 在 response metadata gate 停止，仍未生成 semantic/profile capability。
 
 允许：
 
@@ -175,21 +176,26 @@ session 构造前检查。没有 arbitrary URL/profile/path/body/output/retry �
 transport 使用 ephemeral、无 HTTP cache/cookie/credential/additional headers、最低 TLS 1.2 与系统
 server trust；只对 exact HTTPS host/443/首次 server-trust challenge 使用默认处理，其他 auth 全部取消。
 它创建单个 GET data task，不做应用层 retry，拒绝 redirect、final URL 漂移、非 200、非 allowlisted
-JSON Content-Type、非 identity encoding、Set-Cookie、畸形/不一致 Content-Length，以及超过 1 MiB 的
-stream。这里的“单 task”不声称 CFNetwork/DNS/TLS 只有一个网络包。
+JSON Content-Type、非 identity encoding、畸形/不一致 Content-Length，以及超过 1 MiB 的 stream。
+request 显式关闭 cookie handling，session 不发送/存储 cookie；response `Set-Cookie` 只忽略且不输出，
+不作为拒绝项。content type/encoding/length 可组合报告无关联值诊断；`oversized` 只表示大小 cap。这里的
+“单 task”不声称 CFNetwork/DNS/TLS 只有一个网络包。
 
 raw body 只在 delegate 内存中分块累计并同步 SHA-256，所有失败都会清空；工具不提供显式文件写入。
 严格 scanner 在 1 MiB 内验证 RFC 8259、UTF-8/escape/number、decoded duplicate key、depth/node/string/
 128-byte number token limits，并要求 `retcode == 0`、`data` object 与 `game_branches` array。递归 value-free
 shape digest 保留 object 内字段相关性；array 只绑定 sorted unique element shapes，不绑定顺序或重复同形
 数量，实际 branch entry count 单独写入 receipt。unknown key 只以 key digest 进入 shape，scalar value/
-length 不输出。receipt 还显式携带 shape policy version，不能把该 SHA 直接当作已授权
+length 不输出。receipt 还显式携带当前 plan policy SHA 与 shape policy version，不能把该 SHA 直接当作已授权
 `ObservedEndpointProfile` baseline。
 
 所有成功/失败/cancel/canary 测试均通过 mock/tripwire `URLProtocol`。第一次真实采样必须先在离线门完成
 build/test，再直接运行已构建 binary；不能以 `swift run` 作为“只有 vendor GET”的网络证据，因为
-SwiftPM 可能先解析依赖或写 `.build`。截至当前状态，本项目没有执行 A0 live 请求，也没有保存国服 raw
-response、query、branch、package ID 或 password。
+SwiftPM 可能先解析依赖或写 `.build`。A0 实现批完成时尚未 live；此后一次受控 A1 data task 已
+通过 HTTP 200 与 exact final URL，随后以旧合并错误 `response-type-rejected` 在 metadata gate 取消，
+response delegate 在允许 body 交付前取消，工具未解析/保存 body，也未发起后续请求。新 policy 尚未再次 live，故不能把旧结果归因到
+content type、encoding 或 length 中某项，也没有保存 raw response/query/branch/package ID/password，
+没有形成 `ObservedEndpointProfile`。
 
 ## Canonical descriptor-only decoder
 

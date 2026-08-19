@@ -27,10 +27,10 @@ struct ManifestSampleCommandTests {
     #expect(text.contains(BranchDiscoveryClient.plan().policySHA256))
     #expect(
       BranchDiscoveryClient.plan().requestIdentitySHA256
-        == "da56dcf4f0d8e255ad9494ebbe96285867f1cb5c5e3839c401bee8efdf8a0fc7")
+        == "dd86fd2a02f70a6188cdf0e471455617ecdfc5c359f1b198168468b4a896ee5d")
     #expect(
       BranchDiscoveryClient.plan().policySHA256
-        == "ac356f62413e040b38ff04937116ead5988b73f4beae774ff14301fe39e09f45")
+        == "4b78e4fb1fb711010a90799c145bc08d607f4ad53f4cb70d32438f5ee062cec3")
     #expect(
       BranchDiscoveryPolicyHasher.hash(BranchDiscoveryClient.plan())
         == BranchDiscoveryClient.plan().policySHA256)
