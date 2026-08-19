@@ -251,7 +251,22 @@ pins、exact `api-takumi` origin/path、ordered query names、build request temp
 `buildReceiptOnlyNoManifestNoPayload`。事务先重新获取 branches 并在内存中签发 capability，再以 capability
 内的 branch/package/password 构造一次 getBuild GET。receipt 刻意不输出 actual build URL、actual request
 digest 或 capability binding，只记录 safe branch/build body/shape/report evidence 与 requestCount=2。任一
-branch semantic 失败都在首请求后停止；build 成功也不继续 manifest/payload。当前仅 mock，尚未 live。
+branch semantic 失败都在首请求后停止；build 成功也不继续 manifest/payload。一次受控 live 已按该门
+恰好执行 branches+getBuild 两个 GET：build status 200、4,518 bytes、observedAt `1787132716`、body SHA
+`c8bae16dc79ed3430b151972dd6c091cbc00df3441a175adcb92a707b16190a0`、shape SHA
+`21e89e02cc735be6296f7ab41763875a8b7ff86db2e3fcefec32453e131db851`、report SHA
+`ab0d7df71bfd1be62d73d9414184afb58a6495c78a6470a2300283ebb9ee778f`、canonical report 4,521 bytes。
+receipt requestCount=2；未输出 actual build URL/request digest/credential，也未访问 manifest/payload。
+
+该 safe tree 已确认 `data.tag:string`、`data.build_id:string` 与 `data.manifests:array`。manifest element 至少
+含 `category_id`、`category_name`、`matching_field`、`manifest`、`manifest_download`、`chunk_download`
+及其他 hashed-key objects。当前受控字典比对只将以下 key hash 还原为 schema 名：`manifests`
+`c7af7c7a…0a59`、`build_id` `dd68ba69…4134`、`manifest` `05b3abf2…57f`、`manifest_download`
+`1c6f404e…758c`、`chunk_download` `2975726d…e44a`、`url_prefix` `581a608e…b3e6`、
+`compressed_size` `e64d741c…0681`、`uncompressed_size` `9e29f656…852a`、`checksum`
+`96fa8f22…b40b`、`category_id` `4f0d6254…9a24`、`matching_field` `8570d988…b1f6`、
+`category_name` `be6f7c55…d391`、`compression` `d18f849b…c16b`。其余 hash 继续保持 opaque；不得猜
+URL 组合或直接请求 manifest。
 
 ## Canonical descriptor-only decoder
 

@@ -108,7 +108,9 @@ capability → exact `https://api-takumi.mihoyo.com/downloader/sophon_chunk/api/
 固定为 `branch/package_id/password`，values 只来自 capability，完整 URL 与 actual request digest 都不进入
 receipt。branch/build/total response caps 为 1/8/9 MiB，两个 operation 都复用 TLS/auth/redirect/content/
 cookie 失败关闭门。build response 只做 root-data safe shape report，随后以
-`buildReceiptOnlyNoManifestNoPayload` 硬停止。当前全部由独立 `URLProtocol` mock 验证，尚未 live。
+`buildReceiptOnlyNoManifestNoPayload` 硬停止。独立 mock 验证后，一次受控 live 恰好完成 branches+getBuild
+两个 GET 并停止：build 200/4,518 bytes，body/shape/report SHA 分别为
+`c8bae16d…90a0` / `21e89e02…b851` / `ab0d7df7…778f`。未访问 manifest URL 或 payload。
 
 ## Manifest zstd 字节门
 
