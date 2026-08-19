@@ -76,6 +76,13 @@ observedAt `1787126649`、request `dd86fd2a02f70a6188cdf0e471455617ecdfc5c359f1b
 policy `4b78e4fb1fb711010a90799c145bc08d607f4ad53f4cb70d32438f5ee062cec3`、shape policy 1 / SHA-256
 `a45e5b73aa00286cd3b054b11902a21db83b003f6f360ddb5446c82a82c22633`。
 
+A1b 的 safe shape report core 复用同一次 strict parse：known-key policy v1 只输出人工固定的 schema key
+名称，其他 decoded UTF-8 key 只输出小写 SHA-256；scalar 只输出 kind，不输出 value 或 length。object
+按既有 key identity → child shape 排序，array 按 child shape digest 排序去重，因此不会丢失元素内字段
+相关性，也不把重复数量写进 schema。默认 report cap 为 4,096 nodes、256 unique array shapes、1,024
+unknown keys 和 256 KiB canonical bytes；超限不返回截断树。该能力目前只有 mock/known-vector 测试，
+尚无 A1b CLI、live report、semantic branch capability 或 getBuild 接线。
+
 ## Manifest zstd 字节门
 
 SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。

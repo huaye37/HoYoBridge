@@ -202,6 +202,15 @@ branch count 1、observedAt `1787126649`、request
 raw body/query/branch/package ID/password/fixture。成功 receipt 只证明该次本地字节与 value-free shape，
 不认证官方真实性，也没有形成 `ObservedEndpointProfile`。
 
+A1b 的 safe shape report core 继续使用同一 strict parser，不创建通用 scalar AST。policy v1 只将
+`retcode/data/game_branches/message/game/id/biz/main/pre_download/tag/branch/package_id/password`
+作为可输出的 known schema key；其他 decoded key 立即替换为小写 SHA-256。scalar 只输出
+`string/number/boolean/null` kind；object fields 按既有 key identity/child shape 排序，array 只输出
+sorted unique element shapes。默认 report cap 为 4,096 nodes、256 unique array shapes、1,024 unknown
+keys 和 256 KiB canonical bytes，任一超限均整体返回 `shape-report-limit`，不会输出部分树。该 core
+目前只有 mock/known-vector 测试；没有 A1b command/live report，不解析或输出 credential，也不会产生
+semantic branch/getBuild capability。
+
 ## Canonical descriptor-only decoder
 
 internal `ManifestReplayDescriptorDecoder` 读取 fixture descriptor 的 summary、evidence metadata 和

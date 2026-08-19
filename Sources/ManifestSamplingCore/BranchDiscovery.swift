@@ -37,6 +37,7 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case malformedJSON
   case duplicateJSONKey
   case resourceLimit
+  case shapeReportLimit
 
   package var safeCode: String {
     switch self {
@@ -59,6 +60,7 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .malformedJSON: "malformed-json"
     case .duplicateJSONKey: "duplicate-json-key"
     case .resourceLimit: "resource-limit"
+    case .shapeReportLimit: "shape-report-limit"
     }
   }
 }

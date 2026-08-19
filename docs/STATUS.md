@@ -41,6 +41,7 @@
 35. fixed-baseline structural protobuf mapper：scope schemaBaseline + reference/kind 绑定、scanner、SwiftProtobuf depth 4、recursive unknown reject、全 raw chunk/patch/delete 映射与 exact receipt recount、source/deletion exact selection、现有 validators，以及脱敏 structural capability。
 36. safe flat fixture file loader：mandatory trusted descriptor SHA pin、固定文件名/inventory、从 `/` dirfd + `O_NOFOLLOW` 打开的 euid-owned same-device roots/files、mode/type/nlink policy、all-file size/cap/total preflight、64 KiB pread/hash、post-read/final anchors 和 byte-bundle-only 返回。
 37. A0 branch-only discovery sampler：独立非 library-product `ManifestSamplingCore`、`bridge-manifest-sample plan`、policy SHA + exact environment 双门、固定 CN branch GET、ephemeral single-task transport、redirect/auth/content metadata 失败关闭、cookie no-send/no-store、1 MiB streaming cap、duplicate-aware RFC 8259 scanner，以及绑定 request/policy/body/shape identity 与 branch count 的脱敏 receipt。
+38. A1b safe shape report core：strict parser 可选生成只含 known key name、unknown decoded-key SHA-256 与 scalar kind 的递归树；object 保留字段相关性，array 只保留 sorted unique child shapes，并以 4,096 nodes / 256 array shapes / 1,024 unknown keys / 256 KiB canonical report caps 整体失败关闭。当前 mock-only，无 CLI/live/credential capability。
 
 ## 真实状态
 
@@ -63,6 +64,7 @@
 - fixture file loader 已实现且只允许调用方提供 trusted descriptor SHA-256 后读取 flat v1；它只返回 `ValidatedReplayArtifactBundle`，未自动连接 zstd/mapper/materializer/Registry。production endpoint full decoder、`ObservedEndpointProfile`、cache/live 仍未实现。
 - pin 不是官方签名或 same-uid provenance；ACL 未审计，artifact Data 加 BundleValidator owned snapshot 的 peak memory 仍待优化。`EvidenceGatedManifestAdapter` 没有自动注入 loader，继续失败关闭。
 - A0 sampler 已能生成无网络 plan，并在 mock transport 中验证固定请求/响应门。A1 已执行两次受控 live data task：旧 policy 首次通过 HTTP 200/exact final URL 后以 `response-type-rejected` 在 metadata gate 停止；response delegate 在允许 body 交付前取消，工具未解析/保存 body。新 policy 第二次成功返回安全 receipt 后硬停止：body SHA-256 `1f5d2f9a0feaa0890ec7db02bbc6f426376d5d228be4ae7c872df1eeedf54dbd`、906 bytes、branch count 1、observedAt `1787126649`、request `dd86fd2a02f70a6188cdf0e471455617ecdfc5c359f1b198168468b4a896ee5d`、policy `4b78e4fb1fb711010a90799c145bc08d607f4ad53f4cb70d32438f5ee062cec3`、shape policy 1 / SHA-256 `a45e5b73aa00286cd3b054b11902a21db83b003f6f360ddb5446c82a82c22633`。两次均无后续请求；未保存 raw body/query/credential/fixture，未形成 `ObservedEndpointProfile`。工具“无显式文件写”不表示操作系统绝对零痕迹，“单 data task”也不表示 DNS/TLS/CFNetwork 只产生一个网络包。
+- A1b 当前仅完成 safe recursive shape report core 与独立 known vector/limits/cancellation/redaction 测试；没有新增 network command，也没有再次 live。24 个基于固定 YAAGL 线索的人工 shape 变体均未命中 A1 `a45e…2633`，因此不会猜测 semantic schema 或直接构造 getBuild credential capability。
 - zstd 默认 window/output/ratio limits 是未见真实国服样本前的保守 provisional baseline；bundle cap 单独使用时仍发生在 compressed `Data` 已分配后，safe fixture loader 则已在 artifact Data 分配前完成 size/cap/total preflight。
 - fixed-baseline mapper 已将 wire `DiffManifest` 全量校验并映射为 source-filtered 领域结果；selection 可以为空或只含 unselected/deletion，其 selected object bytes 只表示 ldiff 对象声明量，不是整体 update 下载量。profile-authorized 国服 full decoder 仍未实现。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
@@ -72,7 +74,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe`、`bridge-catalog` 和非产品采样 executable `bridge-manifest-sample`，尚无图形应用包。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：33 个测试套件、283 项测试全部通过；fixture loader 9项覆盖 pinned local byte loading；A0 sampler 22项覆盖双门零网络、固定请求、stream/header/redirect/auth/final URL、无应用层 retry/cancel/canary，以及 RFC 8259 duplicate/limits/value-free recursive shape known vector。测试本身不触网；上述两次 A1 是独立受控执行，成功 receipt 仍不等于官方真实性、profile、production full decoder 或游戏兼容性证明。
+- `env -u PROTOC_PATH swift test`：34 个测试套件、289 项测试全部通过；fixture loader 9项覆盖 pinned local byte loading；A0 sampler 22项覆盖双门零网络、固定请求、stream/header/redirect/auth/final URL、无应用层 retry/cancel/canary，以及 RFC 8259 duplicate/limits/value-free recursive shape known vector；A1b shape report 6项覆盖独立 canonical vector、known/unknown key 脱敏、元素相关性、limits、取消与并发。测试本身不触网；上述两次 A1 是独立受控执行，成功 receipt 仍不等于官方真实性、profile、production full decoder 或游戏兼容性证明。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 

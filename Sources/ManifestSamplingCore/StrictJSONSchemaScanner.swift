@@ -5,6 +5,7 @@ package struct JSONValueFreeShape: Equatable, Sendable {
   package let policyVersion: UInt8
   package let sha256: String
   package let gameBranchEntryCount: UInt64
+  package let safeReport: SafeJSONShapeReport?
 }
 
 extension JSONValueFreeShape: ManifestSamplingRedactedValue {}
@@ -12,6 +13,7 @@ extension JSONValueFreeShape: ManifestSamplingRedactedValue {}
 package enum StrictJSONSchemaScanner {
   package static func scan(
     _ data: Data,
+    reportLimits: SafeJSONShapeReportLimits? = nil,
     cancellationCheck: @escaping @Sendable () throws -> Void = {
       try Task.checkCancellation()
     }
@@ -21,7 +23,11 @@ package enum StrictJSONSchemaScanner {
       throw ManifestSamplingError.resourceLimit
     }
 
-    var parser = JSONSchemaParser(bytes: Array(data), cancellationCheck: cancellationCheck)
+    var parser = JSONSchemaParser(
+      bytes: Array(data),
+      reportLimits: reportLimits,
+      cancellationCheck: cancellationCheck
+    )
     return try parser.scan()
   }
 }
@@ -58,6 +64,7 @@ private struct JSONSchemaParser {
   ]
 
   private let bytes: [UInt8]
+  private let reportLimits: SafeJSONShapeReportLimits?
   private let cancellationCheck: @Sendable () throws -> Void
   private var index = 0
   private var nodeCount = 0
@@ -68,8 +75,13 @@ private struct JSONSchemaParser {
   private var sawGameBranches = false
   private var gameBranchEntryCount: UInt64?
 
-  init(bytes: [UInt8], cancellationCheck: @escaping @Sendable () throws -> Void) {
+  init(
+    bytes: [UInt8],
+    reportLimits: SafeJSONShapeReportLimits?,
+    cancellationCheck: @escaping @Sendable () throws -> Void
+  ) {
     self.bytes = bytes
+    self.reportLimits = reportLimits
     self.cancellationCheck = cancellationCheck
   }
 
@@ -90,13 +102,24 @@ private struct JSONSchemaParser {
 
     try cancellationCheckpoint(force: true)
     let digest =
-      rootShape
+      rootShape.digest
       .map { String(format: "%02x", $0) }
       .joined()
+    let safeReport: SafeJSONShapeReport?
+    if let reportLimits, let root = rootShape.reportNode {
+      safeReport = try SafeJSONShapeReportPolicyV1.make(
+        root: root,
+        limits: reportLimits,
+        cancellationCheck: cancellationCheck
+      )
+    } else {
+      safeReport = nil
+    }
     return JSONValueFreeShape(
       policyVersion: Self.policyVersion,
       sha256: digest,
-      gameBranchEntryCount: gameBranchEntryCount
+      gameBranchEntryCount: gameBranchEntryCount,
+      safeReport: safeReport
     )
   }
 
@@ -104,7 +127,7 @@ private struct JSONSchemaParser {
     path: [JSONSchemaPathComponent],
     depth: Int,
     requirement: JSONValueRequirement = .none
-  ) throws -> Data {
+  ) throws -> JSONShapeBuild {
     try cancellationCheckpoint()
     guard depth <= Self.maximumDepth else {
       throw ManifestSamplingError.resourceLimit
@@ -121,7 +144,7 @@ private struct JSONSchemaParser {
     guard let token = currentByte else {
       throw ManifestSamplingError.malformedJSON
     }
-    let shape: Data
+    let shape: JSONShapeBuild
     switch token {
     case JSONByte.leftBrace:
       guard requirement == .none || requirement == .object else {
@@ -178,7 +201,7 @@ private struct JSONSchemaParser {
   private mutating func parseObject(
     path: [JSONSchemaPathComponent],
     depth: Int
-  ) throws -> Data {
+  ) throws -> JSONShapeBuild {
     try consume(JSONByte.leftBrace)
     try skipWhitespace()
     if consumeIfPresent(JSONByte.rightBrace) {
@@ -186,7 +209,7 @@ private struct JSONSchemaParser {
     }
 
     var keys: Set<Data> = []
-    var entries: [(key: Data, childShape: Data)] = []
+    var entries: [(key: JSONShapeKeyMaterial, child: JSONShapeBuild)] = []
     while true {
       try skipWhitespace()
       guard currentByte == JSONByte.quote else {
@@ -210,12 +233,12 @@ private struct JSONSchemaParser {
       } else {
         requirement = .none
       }
-      let childShape = try parseValue(
+      let child = try parseValue(
         path: childPath,
         depth: depth + 1,
         requirement: requirement
       )
-      entries.append((keyIdentity(key), childShape))
+      entries.append((keyMaterial(key), child))
 
       if path.isEmpty, key == Self.retcodeKey {
         sawRetcode = true
@@ -236,20 +259,19 @@ private struct JSONSchemaParser {
   private mutating func parseArray(
     path: [JSONSchemaPathComponent],
     depth: Int
-  ) throws -> Data {
+  ) throws -> JSONShapeBuild {
     try consume(JSONByte.leftBracket)
     try skipWhitespace()
     var itemCount: UInt64 = 0
-    var elementShapes = Set<Data>()
+    var elementShapes: [Data: JSONShapeBuild] = [:]
     if !consumeIfPresent(JSONByte.rightBracket) {
       while true {
         guard itemCount < UInt64.max else {
           throw ManifestSamplingError.resourceLimit
         }
         itemCount += 1
-        elementShapes.insert(
-          try parseValue(path: path + [.arrayItem], depth: depth + 1)
-        )
+        let element = try parseValue(path: path + [.arrayItem], depth: depth + 1)
+        elementShapes[element.digest] = element
         try skipWhitespace()
         if consumeIfPresent(JSONByte.rightBracket) {
           break
@@ -500,13 +522,13 @@ private struct JSONSchemaParser {
   }
 
   private mutating func makeObjectShape(
-    _ entries: [(key: Data, childShape: Data)]
-  ) throws -> Data {
+    _ entries: [(key: JSONShapeKeyMaterial, child: JSONShapeBuild)]
+  ) throws -> JSONShapeBuild {
     let sortedEntries = entries.sorted {
-      if $0.key != $1.key {
-        return $0.key.lexicographicallyPrecedes($1.key)
+      if $0.key.identity != $1.key.identity {
+        return $0.key.identity.lexicographicallyPrecedes($1.key.identity)
       }
-      return $0.childShape.lexicographicallyPrecedes($1.childShape)
+      return $0.child.digest.lexicographicallyPrecedes($1.child.digest)
     }
     var framed = Self.shapeNodeDomain
     framed.append(JSONNodeKind.object.rawValue)
@@ -515,16 +537,33 @@ private struct JSONSchemaParser {
       if entryIndex.isMultiple(of: Self.cancellationNodeStride) {
         try cancellationCheck()
       }
-      framed.appendUInt32(UInt32(entry.key.count))
-      framed.append(entry.key)
-      framed.appendUInt32(UInt32(entry.childShape.count))
-      framed.append(entry.childShape)
+      framed.appendUInt32(UInt32(entry.key.identity.count))
+      framed.append(entry.key.identity)
+      framed.appendUInt32(UInt32(entry.child.digest.count))
+      framed.append(entry.child.digest)
     }
-    return Data(SHA256.hash(data: framed))
+    let reportNode: SafeJSONShapeNode?
+    if reportLimits != nil {
+      let fields = try sortedEntries.map { entry in
+        guard let childNode = entry.child.reportNode else {
+          throw ManifestSamplingError.shapeReportLimit
+        }
+        return SafeJSONShapeField(key: entry.key.reportKey, value: childNode)
+      }
+      reportNode = SafeJSONShapeNode(storage: .object(fields))
+    } else {
+      reportNode = nil
+    }
+    return JSONShapeBuild(
+      digest: Data(SHA256.hash(data: framed)),
+      reportNode: reportNode
+    )
   }
 
-  private mutating func makeArrayShape(_ elementShapes: Set<Data>) throws -> Data {
-    let sortedShapes = elementShapes.sorted { $0.lexicographicallyPrecedes($1) }
+  private mutating func makeArrayShape(
+    _ elementShapes: [Data: JSONShapeBuild]
+  ) throws -> JSONShapeBuild {
+    let sortedShapes = elementShapes.keys.sorted { $0.lexicographicallyPrecedes($1) }
     var framed = Self.shapeNodeDomain
     framed.append(JSONNodeKind.array.rawValue)
     framed.appendUInt32(UInt32(sortedShapes.count))
@@ -535,28 +574,76 @@ private struct JSONSchemaParser {
       framed.appendUInt32(UInt32(shape.count))
       framed.append(shape)
     }
-    return Data(SHA256.hash(data: framed))
+    let reportNode: SafeJSONShapeNode?
+    if reportLimits != nil {
+      let nodes = try sortedShapes.map { shape -> SafeJSONShapeNode in
+        guard let node = elementShapes[shape]?.reportNode else {
+          throw ManifestSamplingError.shapeReportLimit
+        }
+        return node
+      }
+      reportNode = SafeJSONShapeNode(storage: .array(nodes))
+    } else {
+      reportNode = nil
+    }
+    return JSONShapeBuild(
+      digest: Data(SHA256.hash(data: framed)),
+      reportNode: reportNode
+    )
   }
 
-  private func makeScalarShape(_ kind: JSONNodeKind) -> Data {
+  private func makeScalarShape(_ kind: JSONNodeKind) -> JSONShapeBuild {
     var framed = Self.shapeNodeDomain
     framed.append(kind.rawValue)
-    return Data(SHA256.hash(data: framed))
+    let storage: SafeJSONShapeNode.Storage
+    switch kind {
+    case .string: storage = .string
+    case .number: storage = .number
+    case .boolean: storage = .boolean
+    case .null: storage = .null
+    case .object, .array:
+      preconditionFailure("Composite JSON shape must use its dedicated builder")
+    }
+    return JSONShapeBuild(
+      digest: Data(SHA256.hash(data: framed)),
+      reportNode: reportLimits == nil ? nil : SafeJSONShapeNode(storage: storage)
+    )
   }
 
-  private func keyIdentity(_ key: Data) -> Data {
+  private func keyMaterial(_ key: Data) -> JSONShapeKeyMaterial {
+    let reportKey: SafeJSONShapeKey
+    if SafeJSONShapeReportPolicyV1.knownKeyData.contains(key),
+      let knownName = String(data: key, encoding: .utf8)
+    {
+      reportKey = .known(knownName)
+    } else {
+      let keyDigest = SHA256.hash(data: key)
+        .map { String(format: "%02x", $0) }
+        .joined()
+      reportKey = .unknownSHA256(keyDigest)
+    }
     if Self.knownSafeKeys.contains(key) {
       var identity = Data([0x01])
       identity.appendUInt32(UInt32(key.count))
       identity.append(key)
-      return identity
+      return JSONShapeKeyMaterial(identity: identity, reportKey: reportKey)
     }
     let digest = Data(SHA256.hash(data: key))
     var identity = Data([0x02])
     identity.appendUInt32(UInt32(digest.count))
     identity.append(digest)
-    return identity
+    return JSONShapeKeyMaterial(identity: identity, reportKey: reportKey)
   }
+}
+
+private struct JSONShapeBuild {
+  let digest: Data
+  let reportNode: SafeJSONShapeNode?
+}
+
+private struct JSONShapeKeyMaterial {
+  let identity: Data
+  let reportKey: SafeJSONShapeKey
 }
 
 private enum JSONSchemaPathComponent {
