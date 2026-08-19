@@ -71,6 +71,7 @@ enum StrictMainManifestRequestDecoder {
       prefixPathSHA256: request.prefixPathSHA256,
       requestPathSHA256: expectedRequestPathSHA256,
       expectedCompressedSize: compressedSize,
+      manifestID: request.manifestID,
       manifestURL: request.manifestURL
     )
   }
@@ -162,6 +163,7 @@ enum StrictMainManifestRequestDecoder {
       safeOrigin: origin.safeOrigin,
       prefixPathComponentCount: origin.pathComponentCount,
       prefixPathSHA256: origin.pathSHA256,
+      manifestID: manifestID,
       manifestURL: manifestURL
     )
   }
@@ -292,6 +294,7 @@ struct ValidatedMainManifestRequestReference: Equatable, Sendable {
   let safeOrigin: String
   let prefixPathComponentCount: UInt16
   let prefixPathSHA256: String
+  let manifestID: BranchSecretValue
   let manifestURL: URL
 
   fileprivate init(
@@ -305,6 +308,7 @@ struct ValidatedMainManifestRequestReference: Equatable, Sendable {
     safeOrigin: String,
     prefixPathComponentCount: UInt16,
     prefixPathSHA256: String,
+    manifestID: BranchSecretValue,
     manifestURL: URL
   ) {
     self.semanticPolicyVersion = semanticPolicyVersion
@@ -317,6 +321,7 @@ struct ValidatedMainManifestRequestReference: Equatable, Sendable {
     self.safeOrigin = safeOrigin
     self.prefixPathComponentCount = prefixPathComponentCount
     self.prefixPathSHA256 = prefixPathSHA256
+    self.manifestID = manifestID
     self.manifestURL = manifestURL
   }
 }
@@ -332,6 +337,7 @@ struct ValidatedMainManifestBodyRequestReference: Equatable, Sendable {
   let prefixPathSHA256: String
   let requestPathSHA256: String
   let expectedCompressedSize: UInt64
+  let manifestID: BranchSecretValue
   let manifestURL: URL
 
   fileprivate init(
@@ -343,6 +349,7 @@ struct ValidatedMainManifestBodyRequestReference: Equatable, Sendable {
     prefixPathSHA256: String,
     requestPathSHA256: String,
     expectedCompressedSize: UInt64,
+    manifestID: BranchSecretValue,
     manifestURL: URL
   ) {
     self.requestReferenceBindingSHA256 = requestReferenceBindingSHA256
@@ -353,6 +360,7 @@ struct ValidatedMainManifestBodyRequestReference: Equatable, Sendable {
     self.prefixPathSHA256 = prefixPathSHA256
     self.requestPathSHA256 = requestPathSHA256
     self.expectedCompressedSize = expectedCompressedSize
+    self.manifestID = manifestID
     self.manifestURL = manifestURL
   }
 }

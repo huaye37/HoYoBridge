@@ -160,6 +160,17 @@ magic 分类，不保留 Data、不落盘、不解压、不请求 payload。5 �
 `ca70fab422a2324aaece888534b9f013d4daf6e2c4430c6edf4da30a3e204c82`，frame kind 为
 `zstdStandardFrame`，`requestCount=3`。receipt 生成后 Data 已丢弃。
 
+structural inspection 使用 `plan-manifest-structure-cn` / `sample-manifest-structure-cn` 和
+`ALLOW_BRANCH_BUILD_MANIFEST_STRUCTURE_CN_V1`。policy
+`1782e2bb3924c6360c0515603cee6fb7d9067b65b6ce4e486aace2fd914a6af3` 绑定上述
+compressed SHA/size、profile revision `1`、`genshinOfficialCN/game` 和 fixed structural baseline。
+`ManifestSamplingCore` 仍不依赖 `BridgeCore`；只有 `bridge-manifest-sample` executable 同时依赖
+两个 target，把同一 fresh transaction 内的 detached package bytes capability 交给窄
+`ManifestLiveChunkInspector`。façade 重新验证 compressed SHA 后执行现有 bounded zstd、wire
+scanner、generated decode/unknown reject 和 structural mapper/validator。receipt 只输出聚合 SHA/count/bytes，
+不含 path/object/raw Data，不产生 Registry capability 或 payload 请求。当前 5 项 structure-specific sampling/桥接
+定向测试通过，尚未执行 structure live transaction。
+
 ## Manifest zstd 字节门
 
 SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。

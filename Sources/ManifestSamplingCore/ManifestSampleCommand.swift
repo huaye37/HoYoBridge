@@ -4,7 +4,8 @@ package enum ManifestSampleCommandRunner {
   package static func execute(
     arguments: [String],
     environment: [String: String],
-    client: BranchDiscoveryClient = BranchDiscoveryClient()
+    client: BranchDiscoveryClient = BranchDiscoveryClient(),
+    structuralInspector: (any ManifestBodyStructurallyInspecting)? = nil
   ) async throws -> Data {
     if arguments == ["plan"] {
       return try ManifestSamplingCanonicalJSON.encode(BranchDiscoveryClient.plan())
@@ -25,6 +26,11 @@ package enum ManifestSampleCommandRunner {
     }
     if arguments == ["plan-manifest-body-cn"] {
       return try ManifestSamplingCanonicalJSON.encode(BranchDiscoveryClient.manifestBodyPlan())
+    }
+    if arguments == ["plan-manifest-structure-cn"] {
+      return try ManifestSamplingCanonicalJSON.encode(
+        BranchDiscoveryClient.manifestStructurePlan()
+      )
     }
     guard arguments.count == 3,
       arguments[1] == "--ack"
@@ -66,6 +72,16 @@ package enum ManifestSampleCommandRunner {
       let receipt = try await client.sampleCNManifestBody(
         acknowledgedPlanSHA256: arguments[2],
         networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey]
+      )
+      return try ManifestSamplingCanonicalJSON.encode(receipt)
+    case "sample-manifest-structure-cn":
+      guard let structuralInspector else {
+        throw ManifestSamplingError.invalidCommand
+      }
+      let receipt = try await client.sampleCNManifestStructure(
+        acknowledgedPlanSHA256: arguments[2],
+        networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey],
+        inspector: structuralInspector
       )
       return try ManifestSamplingCanonicalJSON.encode(receipt)
     default:

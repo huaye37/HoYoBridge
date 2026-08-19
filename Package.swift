@@ -44,7 +44,7 @@ let package = Package(
     .target(name: "ManifestSamplingCore"),
     .executableTarget(
       name: "BridgeManifestSample",
-      dependencies: ["ManifestSamplingCore"]
+      dependencies: ["ManifestSamplingCore", "BridgeCore"]
     ),
     .target(
       name: "CZstdTestSupport",

@@ -46,6 +46,9 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case buildDownloadReferenceRejected
   case buildValueBudgetRejected
   case originRejected
+  case manifestDecompressionRejected
+  case manifestWireRejected
+  case manifestStructuralRejected
 
   package var safeCode: String {
     switch self {
@@ -77,6 +80,9 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .buildDownloadReferenceRejected: "build-download-reference-rejected"
     case .buildValueBudgetRejected: "build-value-budget-rejected"
     case .originRejected: "origin-rejected"
+    case .manifestDecompressionRejected: "manifest-decompression-rejected"
+    case .manifestWireRejected: "manifest-wire-rejected"
+    case .manifestStructuralRejected: "manifest-structural-rejected"
     }
   }
 }
@@ -142,6 +148,8 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     "ALLOW_BRANCH_BUILD_MANIFEST_METADATA_CN_V1"
   package static let requiredManifestBodyNetworkGate =
     "ALLOW_BRANCH_BUILD_MANIFEST_BODY_CN_V1"
+  package static let requiredManifestStructureNetworkGate =
+    "ALLOW_BRANCH_BUILD_MANIFEST_STRUCTURE_CN_V1"
   package static let networkGateEnvironmentKey = "MGB_MANIFEST_SAMPLE_NETWORK"
   package static let maximumResponseBytes: UInt64 = 1 * 1_024 * 1_024
 
@@ -152,6 +160,7 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
   private let manifestMetadataOriginPin: ManifestOriginPin
   private let manifestBodyExpectedRequestPathSHA256: String
   private let manifestBodyExpectedCompressedSize: UInt64
+  private let manifestStructureExpectedBodySHA256: String
 
   package init() {
     configuration = nil
@@ -161,6 +170,8 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     manifestMetadataOriginPin = ManifestMetadataDiscoveryProfile.originPin
     manifestBodyExpectedRequestPathSHA256 = ManifestBodyDiscoveryProfile.expectedRequestPathSHA256
     manifestBodyExpectedCompressedSize = ManifestBodyDiscoveryProfile.expectedCompressedSize
+    manifestStructureExpectedBodySHA256 =
+      ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256
   }
 
   init(
@@ -172,7 +183,9 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     manifestBodyExpectedRequestPathSHA256: String =
       ManifestBodyDiscoveryProfile.expectedRequestPathSHA256,
     manifestBodyExpectedCompressedSize: UInt64 =
-      ManifestBodyDiscoveryProfile.expectedCompressedSize
+      ManifestBodyDiscoveryProfile.expectedCompressedSize,
+    manifestStructureExpectedBodySHA256: String =
+      ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256
   ) {
     let copiedConfiguration = configuration.copy() as! URLSessionConfiguration
     self.configuration = copiedConfiguration
@@ -182,6 +195,7 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     self.manifestMetadataOriginPin = manifestMetadataOriginPin
     self.manifestBodyExpectedRequestPathSHA256 = manifestBodyExpectedRequestPathSHA256
     self.manifestBodyExpectedCompressedSize = manifestBodyExpectedCompressedSize
+    self.manifestStructureExpectedBodySHA256 = manifestStructureExpectedBodySHA256
   }
 
   package static func plan() -> BranchDiscoveryPlan {
@@ -206,6 +220,10 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
 
   package static func manifestBodyPlan() -> ManifestBodyPlan {
     ManifestBodyDiscoveryProfile.plan
+  }
+
+  package static func manifestStructurePlan() -> ManifestStructurePlan {
+    ManifestStructureDiscoveryProfile.plan
   }
 
   package func sampleCN(
@@ -666,9 +684,12 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
         policySHA256: plan.policySHA256,
         maximumResponseBytes: manifestBodyExpectedCompressedSize
       ),
-      mode: .binaryBody(expectedContentLength: manifestBodyExpectedCompressedSize)
+      mode: .binaryBody(
+        expectedContentLength: manifestBodyExpectedCompressedSize,
+        retainBody: false
+      )
     )
-    guard case .binary(let evidence) = bodyResult.document,
+    guard case .binary(let evidence, nil) = bodyResult.document,
       bodyResult.byteSize == manifestBodyExpectedCompressedSize
     else {
       throw ManifestSamplingError.contentLengthRejected
@@ -692,6 +713,138 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       bodySHA256: bodyResult.bodySHA256,
       byteSize: bodyResult.byteSize,
       frameKind: evidence.frameKind,
+      observedAtUnixSeconds: bodyResult.observedAtUnixSeconds,
+      requestCount: 3
+    )
+  }
+
+  package func sampleCNManifestStructure(
+    acknowledgedPlanSHA256: String,
+    networkGate: String?,
+    inspector: any ManifestBodyStructurallyInspecting
+  ) async throws -> ManifestStructureReceipt {
+    try Task.checkCancellation()
+    let plan = ManifestStructureDiscoveryProfile.plan
+    let bodyPlan = plan.bodyPlan
+    let buildPlan = bodyPlan.metadataPlan.originPlan.mainBuildPlan
+    guard networkGate == Self.requiredManifestStructureNetworkGate,
+      acknowledgedPlanSHA256 == plan.policySHA256
+    else {
+      throw ManifestSamplingError.executionGateClosed
+    }
+    let base = BranchDiscoveryProfile.cn
+    let branchResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-branches",
+        url: base.url,
+        requestIdentitySHA256: buildPlan.branchRequestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: buildPlan.maximumBranchResponseBytes
+      ),
+      mode: .branches(
+        reportLimits: .standard,
+        semanticPolicy: mainBuildSemanticPolicy
+      )
+    )
+    guard case .branches(_, let branchCapability) = branchResult.document,
+      let branchCapability
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    try Task.checkCancellation()
+    let buildRequest = try MainBuildShapeDiscoveryProfile.makeBuildRequest(
+      capability: branchCapability
+    )
+    let buildResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-build",
+        url: buildRequest.url,
+        requestIdentitySHA256: buildRequest.requestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: buildPlan.maximumBuildResponseBytes
+      ),
+      mode: .rootData(
+        reportLimits: .standard,
+        semanticContext: .manifestBodyRequest(
+          branchCapability: branchCapability,
+          policy: mainBuildResponseSemanticPolicy,
+          originPin: manifestMetadataOriginPin,
+          expectedRequestPathSHA256: manifestBodyExpectedRequestPathSHA256,
+          expectedCompressedSize: manifestBodyExpectedCompressedSize
+        )
+      )
+    )
+    guard case .rootData(let buildShape, let semanticDocument) = buildResult.document,
+      let buildReport = buildShape.safeReport,
+      case .some(.manifestBodyRequest(let requestReference)) = semanticDocument
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    let (jsonBytes, overflow) = branchResult.byteSize.addingReportingOverflow(
+      buildResult.byteSize
+    )
+    guard !overflow, jsonBytes <= buildPlan.maximumTotalResponseBytes else {
+      throw ManifestSamplingError.oversized
+    }
+    try Task.checkCancellation()
+    let manifestRequestIdentity = ManifestMetadataDiscoveryProfile.requestIdentity(
+      for: requestReference.manifestURL
+    )
+    guard manifestRequestIdentity.utf8.count == 64 else {
+      throw ManifestSamplingError.requestIdentityMismatch
+    }
+    let bodyResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-manifest",
+        url: requestReference.manifestURL,
+        requestIdentitySHA256: manifestRequestIdentity,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: manifestBodyExpectedCompressedSize
+      ),
+      mode: .binaryBody(
+        expectedContentLength: manifestBodyExpectedCompressedSize,
+        retainBody: true
+      )
+    )
+    guard case .binary(_, let retainedBody?) = bodyResult.document,
+      bodyResult.byteSize == manifestBodyExpectedCompressedSize,
+      bodyResult.bodySHA256 == manifestStructureExpectedBodySHA256
+    else {
+      throw ManifestSamplingError.contentLengthRejected
+    }
+    try Task.checkCancellation()
+    let structural = try inspector.inspect(
+      ManifestLiveBodyInspectionInput(
+        data: retainedBody,
+        compressedSHA256: bodyResult.bodySHA256,
+        byteSize: bodyResult.byteSize,
+        manifestID: requestReference.manifestID.rawValue,
+        plan: plan
+      )
+    )
+    try Task.checkCancellation()
+    return ManifestStructureReceipt(
+      schemaVersion: 1,
+      profileID: plan.profileID,
+      policySHA256: plan.policySHA256,
+      branchBodySHA256: branchResult.bodySHA256,
+      buildBodySHA256: buildResult.bodySHA256,
+      buildShapeSHA256: buildShape.sha256,
+      buildReportSHA256: buildReport.sha256,
+      compressedBodySHA256: bodyResult.bodySHA256,
+      compressedByteSize: bodyResult.byteSize,
+      decompressedBodySHA256: structural.decompressedBodySHA256,
+      decompressedByteSize: structural.decompressedByteSize,
+      wirePolicyVersion: structural.wirePolicyVersion,
+      fileCount: structural.fileCount,
+      directoryCount: structural.directoryCount,
+      chunkReferenceCount: structural.chunkReferenceCount,
+      uniqueChunkObjectCount: structural.uniqueChunkObjectCount,
+      targetInstalledBytes: structural.targetInstalledBytes,
+      referencedChunkCompressedBytes: structural.referencedChunkCompressedBytes,
+      uniqueChunkObjectBytes: structural.uniqueChunkObjectBytes,
+      wireNodeCount: structural.wireNodeCount,
+      wireStringBytes: structural.wireStringBytes,
       observedAtUnixSeconds: bodyResult.observedAtUnixSeconds,
       requestCount: 3
     )
@@ -996,7 +1149,7 @@ private enum JSONDiscoveryMode: Sendable {
     semanticContext: MainBuildSemanticContext?
   )
   case metadataOnly
-  case binaryBody(expectedContentLength: UInt64)
+  case binaryBody(expectedContentLength: UInt64, retainBody: Bool)
 
   var requestAccept: String {
     switch self {
@@ -1010,7 +1163,7 @@ private enum JSONDiscoveredDocument: Sendable {
   case branches(JSONValueFreeShape, ValidatedCNBranchCapability?)
   case rootData(JSONRootDataValueFreeShape, MainBuildSemanticDocument?)
   case metadata(ManifestResponseMetadata)
-  case binary(ManifestBinaryBodyEvidence)
+  case binary(ManifestBinaryBodyEvidence, Data?)
 }
 
 private enum MainBuildSemanticContext: Sendable {
@@ -1168,7 +1321,7 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
         completionHandler(.cancel)
         return
       }
-      if case .binaryBody(let expectedLength) = mode {
+      if case .binaryBody(let expectedLength, _) = mode {
         guard expectedLength > 0, expectedLength <= profile.maximumResponseBytes else {
           throw ManifestSamplingError.oversized
         }
@@ -1354,12 +1507,14 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
         document = .rootData(shape, semanticDocument)
       case .metadataOnly:
         throw ManifestSamplingError.transportFailure
-      case .binaryBody:
+      case .binaryBody(_, let retainBody):
+        let retainedBody = retainBody ? body.withUnsafeBytes { Data($0) } : nil
         document = .binary(
           ManifestBinaryBodyEvidence(
             frameKind: ManifestBodyDiscoveryProfile.classifyFrame(body),
             contentEncodingKind: binaryContentEncodingKind ?? "invalid"
-          )
+          ),
+          retainedBody
         )
       }
       let observedAt = now().timeIntervalSince1970

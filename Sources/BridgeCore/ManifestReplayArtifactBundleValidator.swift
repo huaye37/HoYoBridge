@@ -78,19 +78,6 @@ struct ValidatedReplayArtifactData: Equatable, Sendable {
   let byteSize: UInt64
   let manifestReferenceSHA256: ManifestReferenceDigest?
 
-  fileprivate init(
-    kind: ManifestEvidenceArtifactKind,
-    data: Data,
-    sha256: ManifestSHA256,
-    byteSize: UInt64,
-    manifestReferenceSHA256: ManifestReferenceDigest?
-  ) {
-    self.kind = kind
-    self.data = data
-    self.sha256 = sha256
-    self.byteSize = byteSize
-    self.manifestReferenceSHA256 = manifestReferenceSHA256
-  }
 }
 
 extension ValidatedReplayArtifactData: CustomStringConvertible,

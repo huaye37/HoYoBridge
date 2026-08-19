@@ -168,6 +168,79 @@ struct ManifestBodyDiscoveryTests {
     #expect(BodySamplingURLProtocol.requests.count == 3)
   }
 
+  @Test
+  func structurePlanIsCanonicalAndRequiresItsOwnGate() async throws {
+    BodySamplingURLProtocol.reset()
+    let client = try makeClient()
+    let output = try await ManifestSampleCommandRunner.execute(
+      arguments: ["plan-manifest-structure-cn"],
+      environment: [:],
+      client: client
+    )
+    let plan = BranchDiscoveryClient.manifestStructurePlan()
+    let expected = try ManifestSamplingCanonicalJSON.encode(plan)
+    #expect(output == expected)
+    #expect(
+      plan.policySHA256
+        == "1782e2bb3924c6360c0515603cee6fb7d9067b65b6ce4e486aace2fd914a6af3")
+    #expect(
+      plan.expectedCompressedBodySHA256
+        == ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256)
+    #expect(plan.stopPolicy == "structureReceiptOnlyNoRegistryNoPayload")
+    #expect(!(ManifestStructurePlan.self is any Decodable.Type))
+    #expect(BodySamplingURLProtocol.requests.isEmpty)
+
+    await #expect(throws: ManifestSamplingError.executionGateClosed) {
+      try await client.sampleCNManifestStructure(
+        acknowledgedPlanSHA256: plan.policySHA256,
+        networkGate: BranchDiscoveryClient.requiredManifestBodyNetworkGate,
+        inspector: SyntheticBodyStructuralInspector()
+      )
+    }
+    #expect(BodySamplingURLProtocol.requests.isEmpty)
+  }
+
+  @Test
+  func structureTransactionConsumesOwnedBodyAndReturnsOnlyAggregates() async throws {
+    BodySamplingURLProtocol.reset()
+    let client = try makeClient()
+    let plan = BranchDiscoveryClient.manifestStructurePlan()
+    let receipt = try await client.sampleCNManifestStructure(
+      acknowledgedPlanSHA256: plan.policySHA256,
+      networkGate: BranchDiscoveryClient.requiredManifestStructureNetworkGate,
+      inspector: SyntheticBodyStructuralInspector()
+    )
+    #expect(BodySamplingURLProtocol.requests.count == 3)
+    #expect(receipt.compressedBodySHA256 == sha256(bodyFixture))
+    #expect(receipt.compressedByteSize == UInt64(bodyFixture.count))
+    #expect(receipt.decompressedBodySHA256 == String(repeating: "d", count: 64))
+    #expect(receipt.decompressedByteSize == 456)
+    #expect(receipt.fileCount == 3)
+    #expect(receipt.directoryCount == 1)
+    #expect(receipt.chunkReferenceCount == 4)
+    #expect(receipt.uniqueChunkObjectCount == 2)
+    #expect(receipt.requestCount == 3)
+    #expect(!(ManifestStructureReceipt.self is any Decodable.Type))
+    let output = try ManifestSamplingCanonicalJSON.encode(receipt)
+    let text = String(decoding: output, as: UTF8.self)
+    for forbidden in bodyCanaries { #expect(!text.contains(forbidden)) }
+  }
+
+  @Test
+  func structureInspectorFailureStopsWithoutAdditionalRequest() async throws {
+    BodySamplingURLProtocol.reset()
+    let client = try makeClient()
+    let plan = BranchDiscoveryClient.manifestStructurePlan()
+    await #expect(throws: ManifestSamplingError.manifestStructuralRejected) {
+      try await client.sampleCNManifestStructure(
+        acknowledgedPlanSHA256: plan.policySHA256,
+        networkGate: BranchDiscoveryClient.requiredManifestStructureNetworkGate,
+        inspector: RejectingBodyStructuralInspector()
+      )
+    }
+    #expect(BodySamplingURLProtocol.requests.count == 3)
+  }
+
   private func makeClient() throws -> BranchDiscoveryClient {
     let policies = try makePolicies()
     return BranchDiscoveryClient(
@@ -177,7 +250,8 @@ struct ManifestBodyDiscoveryTests {
       mainBuildResponseSemanticPolicy: policies.build,
       manifestMetadataOriginPin: bodyOriginPin,
       manifestBodyExpectedRequestPathSHA256: bodyRequestPathSHA256,
-      manifestBodyExpectedCompressedSize: UInt64(bodyFixture.count)
+      manifestBodyExpectedCompressedSize: UInt64(bodyFixture.count),
+      manifestStructureExpectedBodySHA256: sha256(bodyFixture)
     )
   }
 
@@ -279,6 +353,47 @@ private func bodySamplingConfiguration() -> URLSessionConfiguration {
 
 private func sha256(_ value: Data) -> String {
   SHA256.hash(data: value).map { String(format: "%02x", $0) }.joined()
+}
+
+private struct SyntheticBodyStructuralInspector: ManifestBodyStructurallyInspecting {
+  func inspect(
+    _ input: ManifestLiveBodyInspectionInput
+  ) throws -> ManifestChunkStructuralEvidence {
+    guard input.data == bodyFixture,
+      input.compressedSHA256 == sha256(bodyFixture),
+      input.byteSize == UInt64(bodyFixture.count),
+      input.manifestID == bodyManifestID,
+      input.profileRevision == 1,
+      input.release == "genshinOfficialCN",
+      input.category == "game",
+      input.schemaBaseline == "yaagl-ca78abc-sophon-protobuf-structural-v1"
+    else {
+      throw ManifestSamplingError.manifestStructuralRejected
+    }
+    return ManifestChunkStructuralEvidence(
+      decompressedBodySHA256: String(repeating: "d", count: 64),
+      decompressedByteSize: 456,
+      wirePolicyVersion: 1,
+      fileCount: 3,
+      directoryCount: 1,
+      chunkReferenceCount: 4,
+      uniqueChunkObjectCount: 2,
+      targetInstalledBytes: 1_000,
+      referencedChunkCompressedBytes: 700,
+      uniqueChunkObjectBytes: 500,
+      wireNodeCount: 9,
+      wireStringBytes: 120
+    )
+  }
+}
+
+private struct RejectingBodyStructuralInspector: ManifestBodyStructurallyInspecting {
+  func inspect(
+    _ input: ManifestLiveBodyInspectionInput
+  ) throws -> ManifestChunkStructuralEvidence {
+    _ = input
+    throw ManifestSamplingError.manifestStructuralRejected
+  }
 }
 
 private final class BodySamplingURLProtocol: URLProtocol, @unchecked Sendable {
