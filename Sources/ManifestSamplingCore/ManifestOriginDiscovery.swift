@@ -21,6 +21,7 @@ package struct ManifestOriginPlan: Encodable, Equatable, Sendable {
   package let maximumPathComponents: UInt64
   package let maximumPathComponentBytes: UInt64
   package let outputPolicy: String
+  package let failurePolicy: String
   package let stopPolicy: String
 }
 
@@ -47,7 +48,7 @@ extension ManifestOriginReceipt: ManifestSamplingRedactedValue {}
 
 enum ManifestOriginDiscoveryProfile {
   static let profileID = "yaagl-ca78abc-cn-main-manifest-origin-v1"
-  static let originPolicyVersion: UInt8 = 1
+  static let originPolicyVersion: UInt8 = 2
   static let maximumPathBytes = 2_048
   static let maximumPathComponents = 32
   static let maximumPathComponentBytes = 128
@@ -115,6 +116,7 @@ enum ManifestOriginDiscoveryProfile {
       maximumPathComponents: UInt64(maximumPathComponents),
       maximumPathComponentBytes: UInt64(maximumPathComponentBytes),
       outputPolicy: "safeOriginPathCountAndSHAOnly",
+      failurePolicy: "safeBuildStageCodeNoValue",
       stopPolicy: "originReceiptOnlyNoManifestRequest"
     )
     return planWithoutPolicy.replacingPolicySHA256(
@@ -194,6 +196,7 @@ extension ManifestOriginPlan {
       maximumPathComponents: maximumPathComponents,
       maximumPathComponentBytes: maximumPathComponentBytes,
       outputPolicy: outputPolicy,
+      failurePolicy: failurePolicy,
       stopPolicy: stopPolicy
     )
   }

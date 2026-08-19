@@ -68,7 +68,7 @@ struct StrictMainBuildSemanticDecoderTests {
 
     let wrongTag = String(decoding: body, as: UTF8.self)
       .replacingOccurrences(of: #""tag":"tag-canary""#, with: #""tag":"wrong-tag""#)
-    #expect(throws: ManifestSamplingError.semanticValueRejected) {
+    #expect(throws: ManifestSamplingError.buildHeaderRejected) {
       try StrictMainBuildSemanticDecoder.decode(
         data(wrongTag),
         branchCapability: branch,
@@ -78,7 +78,7 @@ struct StrictMainBuildSemanticDecoderTests {
     }
     let wrongField = String(decoding: body, as: UTF8.self)
       .replacingOccurrences(of: #""matching_field":"game""#, with: #""matching_field":"audio""#)
-    #expect(throws: ManifestSamplingError.semanticValueRejected) {
+    #expect(throws: ManifestSamplingError.buildSelectionRejected) {
       try StrictMainBuildSemanticDecoder.decode(
         data(wrongField),
         branchCapability: branch,
@@ -88,9 +88,19 @@ struct StrictMainBuildSemanticDecoderTests {
     }
     let emptyID = String(decoding: body, as: UTF8.self)
       .replacingOccurrences(of: "manifest-id-canary", with: "")
-    #expect(throws: ManifestSamplingError.semanticValueRejected) {
+    #expect(throws: ManifestSamplingError.buildManifestReferenceRejected) {
       try StrictMainBuildSemanticDecoder.decode(
         data(emptyID),
+        branchCapability: branch,
+        transportPolicySHA256: transportPolicy,
+        semanticPolicy: policy
+      )
+    }
+    let emptyDownloadPassword = String(decoding: body, as: UTF8.self)
+      .replacingOccurrences(of: "download-password-canary", with: "")
+    #expect(throws: ManifestSamplingError.buildDownloadReferenceRejected) {
+      try StrictMainBuildSemanticDecoder.decode(
+        data(emptyDownloadPassword),
         branchCapability: branch,
         transportPolicySHA256: transportPolicy,
         semanticPolicy: policy

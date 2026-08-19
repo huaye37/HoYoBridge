@@ -63,26 +63,70 @@ enum StrictMainBuildSemanticDecoder {
     guard decoded.retcode == 0, decoded.data.tag == branchCapability.main.tag.rawValue,
       !decoded.data.manifests.isEmpty, decoded.data.manifests.count <= 256
     else {
-      throw ManifestSamplingError.semanticValueRejected
+      throw ManifestSamplingError.buildHeaderRejected
     }
     let selected = decoded.data.manifests.filter {
       $0.matchingField == semanticPolicy.expectedMatchingField
     }
     guard selected.count == 1, let game = selected.first else {
-      throw ManifestSamplingError.semanticValueRejected
+      throw ManifestSamplingError.buildSelectionRejected
     }
 
-    let tag = try makeSecret(decoded.data.tag, maximumBytes: 128)
-    let buildID = try makeSecret(decoded.data.buildID, maximumBytes: 256)
-    let categoryID = try makeSecret(game.categoryID, maximumBytes: 128)
-    let categoryName = try makeSecret(game.categoryName, maximumBytes: 128)
-    let matchingField = try makeSecret(game.matchingField, maximumBytes: 128)
-    let manifestID = try makeSecret(game.manifest.id, maximumBytes: 256)
-    let checksum = try makeSecret(game.manifest.checksum, maximumBytes: 256)
-    let compressedSize = try makeSecret(game.manifest.compressedSize, maximumBytes: 64)
-    let uncompressedSize = try makeSecret(game.manifest.uncompressedSize, maximumBytes: 64)
-    let downloadPassword = try makeSecret(game.manifestDownload.password, maximumBytes: 256)
-    let urlPrefix = try makeSecret(game.manifestDownload.urlPrefix, maximumBytes: 2_048)
+    let tag = try makeSecret(
+      decoded.data.tag,
+      maximumBytes: 128,
+      rejection: .buildSelectionRejected
+    )
+    let buildID = try makeSecret(
+      decoded.data.buildID,
+      maximumBytes: 256,
+      rejection: .buildSelectionRejected
+    )
+    let categoryID = try makeSecret(
+      game.categoryID,
+      maximumBytes: 128,
+      rejection: .buildSelectionRejected
+    )
+    let categoryName = try makeSecret(
+      game.categoryName,
+      maximumBytes: 128,
+      rejection: .buildSelectionRejected
+    )
+    let matchingField = try makeSecret(
+      game.matchingField,
+      maximumBytes: 128,
+      rejection: .buildSelectionRejected
+    )
+    let manifestID = try makeSecret(
+      game.manifest.id,
+      maximumBytes: 256,
+      rejection: .buildManifestReferenceRejected
+    )
+    let checksum = try makeSecret(
+      game.manifest.checksum,
+      maximumBytes: 256,
+      rejection: .buildManifestReferenceRejected
+    )
+    let compressedSize = try makeSecret(
+      game.manifest.compressedSize,
+      maximumBytes: 64,
+      rejection: .buildManifestReferenceRejected
+    )
+    let uncompressedSize = try makeSecret(
+      game.manifest.uncompressedSize,
+      maximumBytes: 64,
+      rejection: .buildManifestReferenceRejected
+    )
+    let downloadPassword = try makeSecret(
+      game.manifestDownload.password,
+      maximumBytes: 256,
+      rejection: .buildDownloadReferenceRejected
+    )
+    let urlPrefix = try makeSecret(
+      game.manifestDownload.urlPrefix,
+      maximumBytes: 2_048,
+      rejection: .buildDownloadReferenceRejected
+    )
     let values = [
       tag, buildID, categoryID, categoryName, matchingField, manifestID, checksum,
       compressedSize, uncompressedSize, downloadPassword, urlPrefix,
@@ -91,7 +135,7 @@ enum StrictMainBuildSemanticDecoder {
     for value in values {
       let (next, overflow) = totalBytes.addingReportingOverflow(value.byteSize)
       guard !overflow, next <= 4_096 else {
-        throw ManifestSamplingError.semanticValueRejected
+        throw ManifestSamplingError.buildValueBudgetRejected
       }
       totalBytes = next
       try cancellationCheck()
@@ -144,14 +188,15 @@ enum StrictMainBuildSemanticDecoder {
 
   private static func makeSecret(
     _ value: String,
-    maximumBytes: Int
+    maximumBytes: Int,
+    rejection: ManifestSamplingError
   ) throws -> BranchSecretValue {
     let byteSize = value.utf8.count
     guard byteSize > 0, byteSize <= maximumBytes,
       value == value.trimmingCharacters(in: .whitespacesAndNewlines),
       !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
     else {
-      throw ManifestSamplingError.semanticValueRejected
+      throw rejection
     }
     return BranchSecretValue(rawValue: value, byteSize: byteSize)
   }

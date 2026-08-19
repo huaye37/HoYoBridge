@@ -25,10 +25,11 @@ struct ManifestOriginDiscoveryTests {
     #expect(OriginSamplingURLProtocol.startCount == 0)
     #expect(
       plan.policySHA256
-        == "fc59658436ba8480bdcad46ab674a2993c294d7bd17897d0cc3bdf9fd69179e8")
+        == "08c747020d8e98ecbe29cfc66feabfce6c712dcd165374e64989af114332d559")
     #expect(
       plan.mainBuildPlan.policySHA256 == BranchDiscoveryClient.mainBuildShapePlan().policySHA256)
     #expect(plan.stopPolicy == "originReceiptOnlyNoManifestRequest")
+    #expect(plan.failurePolicy == "safeBuildStageCodeNoValue")
     let text = String(decoding: output, as: UTF8.self)
     #expect(!text.contains("cdn.example.com"))
     for forbidden in originCanaries { #expect(!text.contains(forbidden)) }
@@ -121,7 +122,42 @@ struct ManifestOriginDiscoveryTests {
     #expect(OriginSamplingURLProtocol.startCount == 0)
   }
 
-  private func makeClient(urlPrefix: String) throws -> BranchDiscoveryClient {
+  @Test
+  func semanticFailureReturnsOnlySafeStageCodeAndStopsAfterBuild() async throws {
+    OriginSamplingURLProtocol.reset()
+    let branchBody = originBranchBody()
+    let buildBody = originBuildBody(
+      urlPrefix: "https://cdn.example.com/a/b",
+      downloadPassword: ""
+    )
+    OriginSamplingURLProtocol.handler = { request in
+      switch request.url?.host {
+      case "hyp-api.mihoyo.com":
+        return .response(mockHTTPResponse(request: request), branchBody, chunkSize: nil)
+      case "api-takumi.mihoyo.com":
+        return .response(mockHTTPResponse(request: request), buildBody, chunkSize: nil)
+      default:
+        return .failure(URLError(.unsupportedURL))
+      }
+    }
+    let client = try makeClient(
+      urlPrefix: "https://cdn.example.com/a/b",
+      downloadPassword: ""
+    )
+    let plan = BranchDiscoveryClient.manifestOriginPlan()
+    await #expect(throws: ManifestSamplingError.buildDownloadReferenceRejected) {
+      try await client.sampleCNManifestOrigin(
+        acknowledgedPlanSHA256: plan.policySHA256,
+        networkGate: BranchDiscoveryClient.requiredManifestOriginNetworkGate
+      )
+    }
+    #expect(OriginSamplingURLProtocol.hosts == ["hyp-api.mihoyo.com", "api-takumi.mihoyo.com"])
+  }
+
+  private func makeClient(
+    urlPrefix: String,
+    downloadPassword: String = "download-password-canary"
+  ) throws -> BranchDiscoveryClient {
     let branchBody = originBranchBody()
     let branchShape = try StrictJSONSchemaScanner.scan(branchBody, reportLimits: .standard)
     let branchReport = try #require(branchShape.safeReport)
@@ -137,7 +173,10 @@ struct ManifestOriginDiscoveryTests {
       expectedCanonicalReportByteSize: branchReport.canonicalByteSize,
       expectedGameID: "1Z8W5NHUQb"
     )
-    let buildBody = originBuildBody(urlPrefix: urlPrefix)
+    let buildBody = originBuildBody(
+      urlPrefix: urlPrefix,
+      downloadPassword: downloadPassword
+    )
     let buildShape = try StrictJSONSchemaScanner.scanRootData(
       buildBody,
       reportLimits: .standard
@@ -217,10 +256,13 @@ private func originBranchBody() -> Data {
   )
 }
 
-private func originBuildBody(urlPrefix: String) -> Data {
+private func originBuildBody(
+  urlPrefix: String,
+  downloadPassword: String = "download-password-canary"
+) -> Data {
   Data(
     """
-    {"retcode":0,"message":"ok","data":{"tag":"tag-canary","build_id":"build-id-canary","manifests":[{"category_id":"game","category_name":"category-name-canary","matching_field":"game","manifest":{"id":"manifest-id-canary","checksum":"checksum-canary","compressed_size":"123","uncompressed_size":"456"},"manifest_download":{"password":"download-password-canary","url_prefix":"\(urlPrefix)"}}]}}
+    {"retcode":0,"message":"ok","data":{"tag":"tag-canary","build_id":"build-id-canary","manifests":[{"category_id":"game","category_name":"category-name-canary","matching_field":"game","manifest":{"id":"manifest-id-canary","checksum":"checksum-canary","compressed_size":"123","uncompressed_size":"456"},"manifest_download":{"password":"\(downloadPassword)","url_prefix":"\(urlPrefix)"}}]}}
     """.utf8
   )
 }

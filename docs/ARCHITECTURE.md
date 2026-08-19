@@ -125,8 +125,11 @@ values。
 无 port/userinfo/query/fragment，且 path 为无 dot segment 的有界绝对路径。receipt 只保留 safe
 origin、path component count 与 percent-encoded path SHA-256，不输出 path、manifest ID、password
 或 actual request URL。policy SHA 为
-`fc59658436ba8480bdcad46ab674a2993c294d7bd17897d0cc3bdf9fd69179e8`；当前仅 mock 验证，
-未为该 gate 执行 live，并以 `originReceiptOnlyNoManifestRequest` 硬停止。
+v1 policy `fc596584…79e8` 的首次受控 live 在两个 GET 后以无值
+`semantic-value-rejected` 停止，没有返回 receipt 或创建第三个请求。v2 只将 build semantic
+失败拆成无值 stage code，不放宽任何 acceptance rule；其 policy SHA 为
+`08c747020d8e98ecbe29cfc66feabfce6c712dcd165374e64989af114332d559`，目前仅 mock 验证，
+并仍以 `originReceiptOnlyNoManifestRequest` 硬停止。
 
 ## Manifest zstd 字节门
 

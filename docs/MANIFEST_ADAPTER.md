@@ -281,13 +281,16 @@ tests 验证；production pins 不依赖保存的 raw build body。
 执行 fresh branches + getBuild 两个 GET，然后在内存中从 actual build capability 读取
 `manifest_download.url_prefix`。它仅接受 HTTPS、lowercase ASCII DNS、非 IP、无 port/userinfo/
 query/fragment，以及最多 32 个 component、每个最多 128 UTF-8 bytes、percent-encoded path 最多
-2,048 bytes 的 no-dot-segment 绝对路径。policy SHA 为
-`fc59658436ba8480bdcad46ab674a2993c294d7bd17897d0cc3bdf9fd69179e8`。
+2,048 bytes 的 no-dot-segment 绝对路径。v1 policy `fc596584…79e8` 的首次受控 live 在两个
+GET 后以无值 `semantic-value-rejected` 停止，没有 receipt 或第三个请求。v2 不放宽
+验证规则，只把 build semantic 失败分为 header/selection/manifest-reference/download-reference/
+value-budget 五个无值 safe code，policy SHA 为
+`08c747020d8e98ecbe29cfc66feabfce6c712dcd165374e64989af114332d559`。
 
 origin receipt 只保留 branch/build body/shape/report SHA、safe `https://host`、path component count、
 percent-encoded path SHA-256、time 和 `requestCount=2`；不输出 path、manifest ID/checksum/password、
-actual build URL/request digest 或 capability binding。当前实现只通过 mock/tripwire 验证，未为该
-gate 执行 live；无论 origin 检查成功与否都不创建 manifest 或 payload 请求。safe origin
+actual build URL/request digest 或 capability binding。v2 已通过 mock/tripwire 验证，尚未产生成功
+live receipt；无论 semantic/origin 检查成功与否都不创建 manifest 或 payload 请求。safe origin
 也不是官方真实性或该 host 已获下载授权的证明。
 
 ## Canonical descriptor-only decoder

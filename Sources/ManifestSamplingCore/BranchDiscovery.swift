@@ -40,6 +40,11 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case shapeReportLimit
   case semanticShapeRejected
   case semanticValueRejected
+  case buildHeaderRejected
+  case buildSelectionRejected
+  case buildManifestReferenceRejected
+  case buildDownloadReferenceRejected
+  case buildValueBudgetRejected
   case originRejected
 
   package var safeCode: String {
@@ -66,6 +71,11 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .shapeReportLimit: "shape-report-limit"
     case .semanticShapeRejected: "semantic-shape-rejected"
     case .semanticValueRejected: "semantic-value-rejected"
+    case .buildHeaderRejected: "build-header-rejected"
+    case .buildSelectionRejected: "build-selection-rejected"
+    case .buildManifestReferenceRejected: "build-manifest-reference-rejected"
+    case .buildDownloadReferenceRejected: "build-download-reference-rejected"
+    case .buildValueBudgetRejected: "build-value-budget-rejected"
     case .originRejected: "origin-rejected"
     }
   }
