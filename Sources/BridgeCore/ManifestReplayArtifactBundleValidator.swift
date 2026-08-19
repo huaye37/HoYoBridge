@@ -49,7 +49,7 @@ struct ManifestReplayArtifactBundleLimits: Equatable, Sendable {
     self.totalBytes = totalBytes
   }
 
-  fileprivate func maximumBytes(for kind: ManifestEvidenceArtifactKind) -> UInt64? {
+  func maximumBytes(for kind: ManifestEvidenceArtifactKind) -> UInt64? {
     switch kind {
     case .branchResponse: branchResponseBytes
     case .buildResponse: buildResponseBytes
@@ -76,17 +76,20 @@ struct ValidatedReplayArtifactData: Equatable, Sendable {
   let data: Data
   let sha256: ManifestSHA256
   let byteSize: UInt64
+  let manifestReferenceSHA256: ManifestReferenceDigest?
 
   fileprivate init(
     kind: ManifestEvidenceArtifactKind,
     data: Data,
     sha256: ManifestSHA256,
-    byteSize: UInt64
+    byteSize: UInt64,
+    manifestReferenceSHA256: ManifestReferenceDigest?
   ) {
     self.kind = kind
     self.data = data
     self.sha256 = sha256
     self.byteSize = byteSize
+    self.manifestReferenceSHA256 = manifestReferenceSHA256
   }
 }
 
@@ -132,6 +135,7 @@ extension ValidatedReplayArtifactBundle: CustomStringConvertible,
 
 enum ManifestReplayArtifactBundleValidationError: Error, Equatable, Sendable {
   case invalidBundle
+  case artifactMismatch
   case oversized
 }
 
@@ -159,6 +163,9 @@ enum ManifestReplayArtifactBundleValidator {
         item.artifact.data,
         expectedCount: item.byteCount
       )
+      guard snapshot.sha256 == item.binding.sha256.lowercaseHex else {
+        throw ManifestReplayArtifactBundleValidationError.artifactMismatch
+      }
       let evidence = try ManifestInspectionFactory.makeEvidenceArtifact(
         kind: item.artifact.kind,
         sha256: snapshot.sha256,
@@ -169,7 +176,8 @@ enum ManifestReplayArtifactBundleValidator {
           kind: item.artifact.kind,
           data: snapshot.data,
           sha256: evidence.sha256,
-          byteSize: item.byteSize
+          byteSize: item.byteSize,
+          manifestReferenceSHA256: item.binding.manifestReferenceSHA256
         ))
       evidenceArtifacts.append(evidence)
     }
@@ -214,7 +222,8 @@ enum ManifestReplayArtifactBundleValidator {
       selectedLdiff: descriptor.selectedLdiff,
       includesFixtureDescriptor: false
     )
-    guard descriptor.expectedArtifactKinds == expectedKinds,
+    let bindings = descriptor.externalArtifactBindings
+    guard bindings.map(\.kind) == expectedKinds,
       !expectedKinds.contains(.fixtureDescriptor),
       Set(expectedKinds).count == expectedKinds.count,
       artifacts.count == expectedKinds.count
@@ -222,17 +231,28 @@ enum ManifestReplayArtifactBundleValidator {
       throw ManifestReplayArtifactBundleValidationError.invalidBundle
     }
     var byKind: [ManifestEvidenceArtifactKind: ManifestReplayArtifactData] = [:]
-    var byteCounts: [ManifestEvidenceArtifactKind: Int] = [:]
     var total = descriptor.fixtureDescriptorByteSize
     for artifact in artifacts {
       guard artifact.kind != .fixtureDescriptor, byKind[artifact.kind] == nil,
         expectedKinds.contains(artifact.kind), !artifact.data.isEmpty,
-        let byteSize = UInt64(exactly: artifact.data.count),
-        let maximumBytes = limits.maximumBytes(for: artifact.kind)
+        UInt64(exactly: artifact.data.count) != nil
       else {
         throw ManifestReplayArtifactBundleValidationError.invalidBundle
       }
-      guard byteSize <= maximumBytes else {
+      byKind[artifact.kind] = artifact
+    }
+    let ordered = try bindings.map { binding -> PreflightArtifact in
+      guard let artifact = byKind[binding.kind],
+        let byteSize = UInt64(exactly: artifact.data.count)
+      else {
+        throw ManifestReplayArtifactBundleValidationError.invalidBundle
+      }
+      guard byteSize == binding.byteSize else {
+        throw ManifestReplayArtifactBundleValidationError.artifactMismatch
+      }
+      guard let maximumBytes = limits.maximumBytes(for: binding.kind),
+        byteSize <= maximumBytes
+      else {
         throw ManifestReplayArtifactBundleValidationError.oversized
       }
       let (nextTotal, overflow) = total.addingReportingOverflow(byteSize)
@@ -240,18 +260,10 @@ enum ManifestReplayArtifactBundleValidator {
         throw ManifestReplayArtifactBundleValidationError.oversized
       }
       total = nextTotal
-      byKind[artifact.kind] = artifact
-      byteCounts[artifact.kind] = artifact.data.count
-    }
-    let ordered = try expectedKinds.map { kind -> PreflightArtifact in
-      guard let artifact = byKind[kind], let byteCount = byteCounts[kind],
-        let byteSize = UInt64(exactly: byteCount)
-      else {
-        throw ManifestReplayArtifactBundleValidationError.invalidBundle
-      }
       return PreflightArtifact(
         artifact: artifact,
-        byteCount: byteCount,
+        binding: binding,
+        byteCount: artifact.data.count,
         byteSize: byteSize
       )
     }
@@ -263,7 +275,7 @@ enum ManifestReplayArtifactBundleValidator {
     expectedCount: Int
   ) throws -> (data: Data, sha256: String) {
     guard source.count == expectedCount else {
-      throw ManifestReplayArtifactBundleValidationError.invalidBundle
+      throw ManifestReplayArtifactBundleValidationError.artifactMismatch
     }
     var snapshot = Data()
     snapshot.reserveCapacity(expectedCount)
@@ -280,7 +292,7 @@ enum ManifestReplayArtifactBundleValidator {
       offset = end
     }
     guard snapshot.count == expectedCount else {
-      throw ManifestReplayArtifactBundleValidationError.invalidBundle
+      throw ManifestReplayArtifactBundleValidationError.artifactMismatch
     }
     let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
     return (snapshot, digest)
@@ -289,6 +301,7 @@ enum ManifestReplayArtifactBundleValidator {
 
 private struct PreflightArtifact {
   let artifact: ManifestReplayArtifactData
+  let binding: ValidatedReplayExternalArtifactBinding
   let byteCount: Int
   let byteSize: UInt64
 }

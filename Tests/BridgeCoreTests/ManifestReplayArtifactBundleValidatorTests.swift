@@ -7,11 +7,12 @@ import Testing
 struct ManifestReplayArtifactBundleValidatorTests {
   @Test
   func hashesOwnedBytesAndBuildsStableFactoryEvidence() throws {
-    let descriptor = try descriptor(.update)
+    let branchBytes = Data("abc".utf8)
+    let descriptor = try descriptor(.update, artifactData: [.branchResponse: branchBytes])
     var inputs = artifacts(for: descriptor)
     let branchIndex = try #require(inputs.firstIndex { $0.kind == .branchResponse })
     inputs[branchIndex] = ManifestReplayArtifactData(
-      kind: .branchResponse, data: Data("abc".utf8))
+      kind: .branchResponse, data: branchBytes)
 
     let bundle = try ManifestReplayArtifactBundleValidator.validate(
       descriptor: descriptor,
@@ -30,6 +31,12 @@ struct ManifestReplayArtifactBundleValidatorTests {
         == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     #expect(branch.byteSize == 3)
     #expect(branch.data == Data("abc".utf8))
+    #expect(branch.manifestReferenceSHA256 == nil)
+    let chunk = try #require(
+      bundle.externalArtifacts.first { $0.kind == .chunkManifest })
+    let chunkBinding = try #require(
+      descriptor.externalArtifactBindings.first { $0.kind == .chunkManifest })
+    #expect(chunk.manifestReferenceSHA256 == chunkBinding.manifestReferenceSHA256)
     let descriptorEvidence = try #require(bundle.byteEvidence.artifacts.last)
     #expect(descriptorEvidence.kind == .fixtureDescriptor)
     #expect(descriptorEvidence.sha256.lowercaseHex == descriptor.fixtureDescriptorSHA256)
@@ -42,7 +49,8 @@ struct ManifestReplayArtifactBundleValidatorTests {
 
   @Test
   func snapshotsDataReferencingMutableStorageBeforeReturn() throws {
-    let descriptor = try descriptor(.unpublished)
+    let descriptor = try descriptor(
+      .unpublished, artifactData: [.branchResponse: Data("abc".utf8)])
     let mutable = NSMutableData(data: Data("abc".utf8))
     let shared = Data(referencing: mutable)
     let bundle = try ManifestReplayArtifactBundleValidator.validate(
@@ -96,7 +104,8 @@ struct ManifestReplayArtifactBundleValidatorTests {
 
   @Test
   func enforcesKindAndTotalCapsAndRejectsLooserLimits() throws {
-    let descriptor = try descriptor(.unpublished)
+    let descriptor = try descriptor(
+      .unpublished, artifactData: [.branchResponse: Data("abc".utf8)])
     let threeBytes = [
       ManifestReplayArtifactData(
         kind: .branchResponse, data: Data("abc".utf8),
@@ -139,34 +148,89 @@ struct ManifestReplayArtifactBundleValidatorTests {
   }
 
   @Test
-  func sameSizeMutationChangesOnlyItsActualByteDigest() throws {
-    let descriptor = try descriptor(.unpublished)
+  func sameSizeArtifactSwapFailsClosedAgainstDescriptorBinding() throws {
+    let firstBytes = Data("abc".utf8)
+    let secondBytes = Data("abd".utf8)
+    let firstDescriptor = try descriptor(
+      .unpublished, artifactData: [.branchResponse: firstBytes])
+    let secondDescriptor = try descriptor(
+      .unpublished, artifactData: [.branchResponse: secondBytes])
     let first = try ManifestReplayArtifactBundleValidator.validate(
-      descriptor: descriptor,
+      descriptor: firstDescriptor,
       artifacts: [
         ManifestReplayArtifactData(
-          kind: .branchResponse, data: Data("abc".utf8),
+          kind: .branchResponse, data: firstBytes,
         )
       ])
     let second = try ManifestReplayArtifactBundleValidator.validate(
-      descriptor: descriptor,
+      descriptor: secondDescriptor,
       artifacts: [
         ManifestReplayArtifactData(
-          kind: .branchResponse, data: Data("abd".utf8),
+          kind: .branchResponse, data: secondBytes,
         )
       ])
 
     #expect(first.externalArtifacts[0].byteSize == second.externalArtifacts[0].byteSize)
     #expect(first.externalArtifacts[0].sha256 != second.externalArtifacts[0].sha256)
     #expect(first.byteEvidence.artifacts[0].sha256 != second.byteEvidence.artifacts[0].sha256)
-    #expect(first.byteEvidence.artifacts[1] == second.byteEvidence.artifacts[1])
-    #expect(first.totalByteSize == second.totalByteSize)
+    #expect(firstDescriptor.fixtureDescriptorSHA256 != secondDescriptor.fixtureDescriptorSHA256)
+    #expect(throws: ManifestReplayArtifactBundleValidationError.artifactMismatch) {
+      try ManifestReplayArtifactBundleValidator.validate(
+        descriptor: firstDescriptor,
+        artifacts: [ManifestReplayArtifactData(kind: .branchResponse, data: secondBytes)])
+    }
+    #expect(throws: ManifestReplayArtifactBundleValidationError.artifactMismatch) {
+      try ManifestReplayArtifactBundleValidator.validate(
+        descriptor: secondDescriptor,
+        artifacts: [ManifestReplayArtifactData(kind: .branchResponse, data: firstBytes)])
+    }
+  }
+
+  @Test
+  func rejectsDeclaredSizeMismatchBeforeHashing() throws {
+    let descriptor = try descriptor(
+      .unpublished, artifactData: [.branchResponse: Data("abc".utf8)])
+    #expect(throws: ManifestReplayArtifactBundleValidationError.artifactMismatch) {
+      try ManifestReplayArtifactBundleValidator.validate(
+        descriptor: descriptor,
+        artifacts: [
+          ManifestReplayArtifactData(kind: .branchResponse, data: Data("ab".utf8))
+        ])
+    }
+  }
+
+  @Test
+  func sameBytesWithDifferentManifestReferenceRemainDistinctDescriptorClaims() throws {
+    // This byte-only layer carries the claim; a future materializer must rederive it.
+    let firstDescriptor = try descriptor(.full)
+    let secondDescriptor = try descriptor(
+      .full,
+      manifestReferences: [.chunkManifest: String(repeating: "e", count: 64)]
+    )
+    let inputs = artifacts(for: firstDescriptor)
+    let first = try ManifestReplayArtifactBundleValidator.validate(
+      descriptor: firstDescriptor, artifacts: inputs)
+    let second = try ManifestReplayArtifactBundleValidator.validate(
+      descriptor: secondDescriptor, artifacts: inputs)
+    let firstChunk = try #require(
+      first.externalArtifacts.first { $0.kind == .chunkManifest })
+    let secondChunk = try #require(
+      second.externalArtifacts.first { $0.kind == .chunkManifest })
+
+    #expect(firstChunk.data == secondChunk.data)
+    #expect(firstChunk.sha256 == secondChunk.sha256)
+    #expect(firstChunk.manifestReferenceSHA256 != secondChunk.manifestReferenceSHA256)
+    #expect(
+      firstDescriptor.fixtureDescriptorSHA256
+        != secondDescriptor.fixtureDescriptorSHA256)
+    #expect(first.byteEvidence.artifacts.dropLast() == second.byteEvidence.artifacts.dropLast())
+    #expect(first.byteEvidence.artifacts.last != second.byteEvidence.artifacts.last)
   }
 
   @Test
   func crossChunkDigestMatchesCryptoKitOneShot() throws {
-    let descriptor = try descriptor(.unpublished)
     let data = Data(repeating: 0xA5, count: 64 * 1_024 + 1)
+    let descriptor = try descriptor(.unpublished, artifactData: [.branchResponse: data])
     let bundle = try ManifestReplayArtifactBundleValidator.validate(
       descriptor: descriptor,
       artifacts: [ManifestReplayArtifactData(kind: .branchResponse, data: data)])
@@ -225,12 +289,15 @@ struct ManifestReplayArtifactBundleValidatorTests {
 
   @Test
   func honorsCancellationAndConcurrentValidation() async throws {
-    let descriptor = try descriptor(.full)
-    let inputs = artifacts(for: descriptor).map { artifact in
-      ManifestReplayArtifactData(
-        kind: artifact.kind,
-        data: Data(repeating: 0x61, count: 128 * 1_024))
-    }
+    let kinds: [ManifestEvidenceArtifactKind] = [
+      .branchResponse, .buildResponse, .chunkManifest,
+    ]
+    let dataByKind = Dictionary(
+      uniqueKeysWithValues: kinds.map {
+        ($0, Data(repeating: 0x61, count: 128 * 1_024))
+      })
+    let descriptor = try descriptor(.full, artifactData: dataByKind)
+    let inputs = artifacts(for: descriptor, artifactData: dataByKind)
     let cancelled = Task { () throws -> ValidatedReplayArtifactBundle in
       withUnsafeCurrentTask { $0?.cancel() }
       return try ManifestReplayArtifactBundleValidator.validate(
@@ -278,7 +345,8 @@ struct ManifestReplayArtifactBundleValidatorTests {
     let canary = "manifest-secret-canary"
     let input = ManifestReplayArtifactData(
       kind: .branchResponse, data: Data(canary.utf8))
-    let descriptor = try descriptor(.unpublished)
+    let descriptor = try descriptor(
+      .unpublished, artifactData: [.branchResponse: Data(canary.utf8)])
     let bundle = try ManifestReplayArtifactBundleValidator.validate(
       descriptor: descriptor, artifacts: [input])
     let values: [Any] = [input, bundle.externalArtifacts[0], bundle]
@@ -293,8 +361,12 @@ struct ManifestReplayArtifactBundleValidatorTests {
     }
   }
 
-  private func descriptor(_ shape: DescriptorShape) throws -> ValidatedReplayDescriptor {
-    let value: BundleTestDescriptor
+  private func descriptor(
+    _ shape: DescriptorShape,
+    artifactData: [ManifestEvidenceArtifactKind: Data] = [:],
+    manifestReferences: [ManifestEvidenceArtifactKind: String] = [:]
+  ) throws -> ValidatedReplayDescriptor {
+    var value: BundleTestDescriptor
     switch shape {
     case .unpublished:
       value = descriptorValue(
@@ -319,7 +391,45 @@ struct ManifestReplayArtifactBundleValidatorTests {
         id: "direct", intent: .init(kind: "update", sourceVersion: "1.0.0"),
         availability: "directLdiffUnavailable", target: targetSummary(), selectedLdiff: nil)
     }
+    let kinds = expectedKinds(
+      availability: value.availability,
+      target: value.target,
+      selectedLdiff: value.selectedLdiff
+    )
+    value.externalArtifactBindings = kinds.map { kind in
+      let data = artifactData[kind] ?? Data(kind.rawValue.utf8)
+      return BundleTestArtifactBinding(
+        kind: kind.rawValue,
+        sha256: sha256(data),
+        byteSize: UInt64(data.count),
+        manifestReferenceSHA256: manifestReferences[kind] ?? defaultReference(for: kind)
+      )
+    }
     return try ManifestReplayDescriptorDecoder.decode(try canonicalData(value))
+  }
+
+  private func expectedKinds(
+    availability: String,
+    target: BundleTestTarget?,
+    selectedLdiff: BundleTestSelectedLdiff?
+  ) -> [ManifestEvidenceArtifactKind] {
+    var kinds: [ManifestEvidenceArtifactKind] = [.branchResponse]
+    guard target != nil else { return kinds }
+    kinds.append(.buildResponse)
+    if selectedLdiff != nil || availability == "directLdiffUnavailable" {
+      kinds.append(.patchResponse)
+    }
+    kinds.append(.chunkManifest)
+    if selectedLdiff != nil { kinds.append(.diffManifest) }
+    return kinds
+  }
+
+  private func defaultReference(for kind: ManifestEvidenceArtifactKind) -> String? {
+    switch kind {
+    case .chunkManifest: String(repeating: "c", count: 64)
+    case .diffManifest: String(repeating: "d", count: 64)
+    default: nil
+    }
   }
 
   private func descriptorValue(
@@ -330,7 +440,7 @@ struct ManifestReplayArtifactBundleValidatorTests {
     selectedLdiff: BundleTestSelectedLdiff?
   ) -> BundleTestDescriptor {
     BundleTestDescriptor(
-      schemaVersion: 2,
+      schemaVersion: 3,
       scope: BundleTestScope(
         fixtureID: id, release: "genshinOfficialCN", intent: intent,
         categories: ["game"]),
@@ -339,6 +449,7 @@ struct ManifestReplayArtifactBundleValidatorTests {
         officialVersion: "2.0.0", preDownloadVersion: nil),
       target: target,
       selectedLdiff: selectedLdiff,
+      externalArtifactBindings: [],
       evidenceMetadata: BundleTestEvidence(
         profileRevision: 1, observedAtUnixSeconds: 1,
         expiresAtUnixSeconds: 2, schemaBaseline: "schema-1"),
@@ -366,11 +477,19 @@ struct ManifestReplayArtifactBundleValidatorTests {
   }
 
   private func artifacts(
-    for descriptor: ValidatedReplayDescriptor
+    for descriptor: ValidatedReplayDescriptor,
+    artifactData: [ManifestEvidenceArtifactKind: Data] = [:]
   ) -> [ManifestReplayArtifactData] {
     descriptor.expectedArtifactKinds.map {
-      ManifestReplayArtifactData(kind: $0, data: Data($0.rawValue.utf8))
+      ManifestReplayArtifactData(
+        kind: $0,
+        data: artifactData[$0] ?? Data($0.rawValue.utf8)
+      )
     }
+  }
+
+  private func sha256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 
   private func limits(
@@ -414,8 +533,16 @@ private struct BundleTestDescriptor: Encodable {
   let branches: BundleTestBranches
   let target: BundleTestTarget?
   let selectedLdiff: BundleTestSelectedLdiff?
+  var externalArtifactBindings: [BundleTestArtifactBinding]
   let evidenceMetadata: BundleTestEvidence
   let observations: [BundleTestObservation]
+}
+
+private struct BundleTestArtifactBinding: Encodable {
+  let kind: String
+  let sha256: String
+  let byteSize: UInt64
+  let manifestReferenceSHA256: String?
 }
 
 private struct BundleTestScope: Encodable {

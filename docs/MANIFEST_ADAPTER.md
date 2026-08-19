@@ -21,9 +21,10 @@
 
 ## 本阶段范围
 
-当前实现包含公开 domain、semantic validators、纯内存 replay、canonical descriptor decoder 和
-Data-only byte-integrity bundle。bundle 只固定实际 bytes/hash/evidence，不做 endpoint semantic
-解析，也不访问文件系统；live evidence gate 仍失败关闭。
+当前实现包含公开 domain、semantic validators、纯内存 replay、canonical descriptor schema v3、
+manifest reference digest 和 Data-only byte-integrity bundle。descriptor 声明外部 bytes/hash/reference，
+bundle 核对 actual bytes，但都不做 endpoint semantic 解析，也不访问文件系统；live evidence gate
+仍失败关闭。
 
 允许：
 
@@ -151,13 +152,14 @@ object ID 或 branch ID 等敏感命名。
   profile；不会把空结果伪装成 cache/live inspection。
 
 当前仍未实现 artifact semantic materializer、fixture 文件 loader、endpoint JSON decoder、
-protobuf schema/decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只
-证明领域模型、semantic validators、descriptor/bundle byte identity、纯内存 replay 和 gate。
+protobuf-to-semantic decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过
+只证明领域模型、semantic validators、descriptor/reference/bundle 本地自洽、纯内存 replay 和 gate。
 
 ## Canonical descriptor-only decoder
 
-internal `ManifestReplayDescriptorDecoder` 只读取 fixture descriptor 的 summary 与 evidence metadata，
-输出 `ValidatedReplayDescriptor`；该类型明确不是 registry fixture，也不能直接 replay。
+internal `ManifestReplayDescriptorDecoder` 读取 fixture descriptor 的 summary、evidence metadata 和
+external artifact binding 声明，输出 `ValidatedReplayDescriptor`；该类型明确不是 registry fixture，
+也不能直接 replay。
 
 输入边界：
 
@@ -166,7 +168,7 @@ internal `ManifestReplayDescriptorDecoder` 只读取 fixture descriptor 的 summ
 - 只用 private `Codable` DTO 接触不可信 JSON。
 - 重新以 `JSONEncoder(sortedKeys, withoutEscapingSlashes)` 编码后必须与原 bytes 完全相等。
 - 因此拒绝 leading/trailing whitespace、unknown/duplicate key、显式 null 与字段省略差异、key
-  重排和 escaped slash；breaking migration 后 schema version 固定为 2，v1 直接拒绝。
+  重排和 escaped slash；binding migration 后 schema version 固定为 3，v2/v1 直接拒绝。
 
 decoder 只接受 release `genshinOfficialCN` 和 categories `["game"]`，fixture ID/request/version/
 summary/evidence metadata/observations 都重新走现有 validated initializer/factory。observations 最多
@@ -175,24 +177,34 @@ observedAt。
 
 target 与 selected ldiff 的版本身份不从 descriptor summary 自由输入：full/update target 由 official
 slot 派生，pre-download target 由 pre-download slot 派生；ldiff source 由 intent source 派生，
-target 仍来自 slot。v2 使用 `selectedLdiff` 六字段 DTO；旧 v1 或旧 `patch` 字段不做兼容转换。
+target 仍来自 slot。v3 保留 `selectedLdiff` 六字段 DTO；v2/v1 或旧 `patch` 字段不做兼容转换。
 
 `expectedEvidenceArtifactKinds` 由 availability/target/selectedLdiff 形状确定性派生，顺序固定为
 branch、build、patch、chunk、diff，且不含 fixture descriptor。非 nil selection 派生 patch + diff；
 `directLdiffUnavailable` 只派生 patch response，表示 response 无 descriptor。
 
-descriptor 内不允许自报任何 artifact SHA-256 或 byte size。decoder 只对实际 canonical descriptor
-bytes 自行计算 `fixtureDescriptorSHA256` 与 `fixtureDescriptorByteSize`；独立 known vector 固定摘要
-与 326-byte 长度。其余 expected artifact 只有 kind，没有 Data/hash/size。
+schema v3 的 `externalArtifactBindings` 必须与该顺序和数量完全相同。每项都声明 exact kind、64 位
+小写 SHA-256 和非零 byte size；size 必须满足 branch/build/patch/chunk/diff `1/8/8/64/64 MiB`
+per-kind cap，descriptor 加全部 external artifact 还必须满足 128 MiB total cap。response binding
+必须省略 `manifestReferenceSHA256`，chunk/diff binding 则必须提供规范小写摘要；显式 null 不能替代
+字段省略。
 
-validated descriptor 本身仍不能进入 `ManifestReplayRegistry`。下一层 byte-integrity bundle 可以
-补齐 actual Data/hash evidence，但仍未把 endpoint bytes 解析成与 summary 一致的 semantic 候选。
+`ManifestReferenceDigest` v1 使用独立 `MGBMANIFESTREF` domain，按长度 framing 绑定 release、category、
+受限 opaque manifest ID、profile revision、chunk/ldiff kind 和 `zstdProtobuf` compression。descriptor
+只保存摘要，不保存 manifest ID。它是调用方字段的确定性本地 commitment，不是官方签名或 endpoint
+来源证明。
+
+decoder 对包含全部 binding 声明的 canonical descriptor bytes 计算
+`fixtureDescriptorSHA256`/`fixtureDescriptorByteSize`，因此任一 claimed hash、size 或 reference 变化
+都会改变 descriptor self-hash；独立 known vector 当前为 471 bytes。validated descriptor 仍不含
+external artifact Data，不能进入 `ManifestReplayRegistry`。下一层 bundle 只能核对 actual Data 与
+这些声明，仍未把 endpoint bytes 解析成与 summary/reference 一致的 semantic 候选。
 
 ## Data-only artifact byte-integrity bundle
 
 internal `ManifestReplayArtifactBundleValidator` 接收 validated descriptor 与调用方提供的
-`ManifestReplayArtifactData`。它只证明实际 bytes identity，不证明 semantic derivation，也不授权
-registry/replay。
+`ManifestReplayArtifactData`。它只证明 actual owned bytes 与 descriptor 声明一致，不证明 semantic
+derivation，也不授权 registry/replay。
 
 默认上限按 kind 固定：
 
@@ -204,32 +216,41 @@ registry/replay。
 - descriptor + 全部 external artifacts 总和：128 MiB。
 
 调用方可收紧但不能放宽默认值。validator 在复制或哈希前做完整 preflight：descriptor size 有效；
-`expectedArtifactKinds` 必须重新等于 factory 派生结果且唯一、不含 fixture descriptor；输入数量、
-kind 集合必须 exact；拒绝 missing/extra/duplicate/fixture-descriptor/empty；每项和总量使用 checked
-arithmetic 并满足 cap。失败后不会返回部分 bundle。
+binding kind 顺序必须重新等于 factory 派生结果且唯一、不含 fixture descriptor；输入数量和 kind
+集合必须 exact；拒绝 missing/extra/duplicate/fixture-descriptor/empty。actual byte size 必须等于
+binding claim，每项和总量使用 checked arithmetic 并同时满足声明时默认 cap 与调用方收紧后的 cap；
+失败后不会返回部分 bundle。
 
-preflight 通过后，每项按 descriptor expected kind 顺序处理。validator 每次取最多 64 KiB
-`ownedChunk`，同一 chunk 同时 append 到独立 snapshot 并送入 SHA-256，避免“复制一份、哈希另一份”
-的竞态。返回后修改原 mutable backing storage 不会改变 snapshot 或 digest；跨 64 KiB 边界摘要
-已与 CryptoKit one-shot 结果验证一致。
+preflight 通过后，每项按 descriptor binding 顺序处理。validator 每次取最多 64 KiB `ownedChunk`，
+同一 chunk 同时 append 到独立 snapshot 并送入 SHA-256，避免“复制一份、哈希另一份”的竞态；最终
+actual SHA-256 必须与 binding claim 相同。返回后修改原 mutable backing storage 不会改变 snapshot
+或 digest；跨 64 KiB 边界摘要已与 CryptoKit one-shot 结果验证一致。
 
-每个 external artifact 通过 factory 生成 `{kind, sha256, byteSize}` evidence；顺序严格等于
-descriptor expected kinds。descriptor 自身 evidence 使用 decoder 对 canonical raw bytes 计算的
-SHA-256/size，并且始终最后追加。完整 `ManifestEvidence` 仍由 factory 构造，profile revision、时间、
-expiry 和 schema baseline 来自 descriptor metadata。total byte size 包含 descriptor 与 external
-artifacts。
+每个 validated external artifact 保存 actual owned Data/SHA-256/byte size，并携带其 binding 中的
+可选 manifest reference；response 为 nil，chunk/diff 为必填。factory evidence 仍只公开
+`{kind, sha256, byteSize}`，顺序严格等于 descriptor bindings。descriptor 自身 evidence 使用 decoder
+对 canonical raw bytes 计算的 SHA-256/size，并且始终最后追加。完整 `ManifestEvidence` 由 factory
+构造，profile revision、时间、expiry 和 schema baseline 来自 descriptor metadata；total byte size
+包含 descriptor 与 external artifacts。
 
 输入、validated snapshot 和 bundle 都不是 `Decodable`，其 `description`、`debugDescription` 与
-Mirror 仅显示 `<redacted>`，不会泄漏 canary bytes。same-size 内容变化只改变对应 actual artifact
-digest，不伪造 descriptor 或其他 artifact identity。
+Mirror 仅显示 `<redacted>`，不会泄漏 canary bytes。same-size 内容变化若不匹配 claimed SHA-256 会
+失败关闭，不能只生成另一份 bundle；修改 claim 又会改变 descriptor self-hash。
+
+这里有三个明确的非认证边界：`ManifestReferenceDigest` 只承诺调用方提供的 reference 字段，canonical
+descriptor 只承诺自身声明，byte bundle 只证明 actual Data 与声明相同。三者都不认证数据来自官方
+endpoint。相同 manifest bytes 仍可伴随不同的 reference claim；未来 semantic materializer 必须解析
+actual build/patch response，重新计算 reference digest，并与 chunk/diff binding 精确比较。当前也尚未
+绑定 branch response 选出的身份到随后 build request/response 的 request 链。
 
 重要分配边界：此 API 接收的是已经预分配的 Foundation `Data`。per-kind/total cap 只能阻止后续
 snapshot/hash 工作，不能挽回调用方此前的大内存分配。未来文件 loader 必须先用安全 fd/stat
 读取所有文件大小、做 exact-kind 与 total preflight，再按上限分配或流式读取；不能先
 `Data(contentsOf:)` 再依赖本 validator。
 
-byte-only bundle 仍缺少 endpoint JSON semantic decode、protobuf/zstd materialization 和
-chunk/diff candidate equality，因此不能构造 `ManifestReplayFixture`、注册 registry 或执行 replay。
+byte-only bundle 仍缺少 endpoint JSON semantic decode、protobuf/zstd materialization、actual response
+reference 重算和 chunk/diff candidate equality，因此不能构造 `ManifestReplayFixture`、注册 registry
+或执行 replay。
 
 ## 纯内存 replay
 

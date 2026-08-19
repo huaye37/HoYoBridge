@@ -14,6 +14,7 @@ struct ManifestReplayDescriptorDecoderTests {
       #expect(descriptor.fixtureID.value == item.dto.scope.fixtureID)
       #expect(descriptor.availability.rawValue == item.dto.availability)
       #expect(descriptor.expectedArtifactKinds == item.expectedKinds)
+      #expect(descriptor.externalArtifactBindings.map(\.kind) == item.expectedKinds)
       #expect(!descriptor.expectedArtifactKinds.contains(.fixtureDescriptor))
       #expect(descriptor.fixtureDescriptorSHA256 == sha256(data))
       #expect(descriptor.fixtureDescriptorByteSize == UInt64(data.count))
@@ -32,16 +33,25 @@ struct ManifestReplayDescriptorDecoderTests {
 
     #expect(
       descriptor.fixtureDescriptorSHA256
-        == "6fe3154562fbaa2a511e01a287a3cbee000bbb9fd663ca6477d7a6d392b95086")
-    #expect(descriptor.fixtureDescriptorByteSize == 326)
+        == "a4c2410ed80200544d0affd98026b0bd1d2012926a36ceb86407fccec74cdbfe")
+    #expect(descriptor.fixtureDescriptorByteSize == 471)
     #expect(descriptor.fixtureID.value == "known")
     #expect(descriptor.availability == .preDownloadNotPublished)
     #expect(descriptor.expectedArtifactKinds == [.branchResponse])
 
-    var versionOne = descriptorCases()[0].dto
-    versionOne.schemaVersion = 1
+    var versionTwo = descriptorCases()[0].dto
+    versionTwo.schemaVersion = 2
     #expect(throws: ManifestReplayDescriptorDecodingError.invalidDescriptor) {
-      try ManifestReplayDescriptorDecoder.decode(try canonicalData(versionOne))
+      try ManifestReplayDescriptorDecoder.decode(try canonicalData(versionTwo))
+    }
+    var legacyObject = try #require(
+      JSONSerialization.jsonObject(with: data) as? [String: Any])
+    legacyObject["schemaVersion"] = 2
+    legacyObject.removeValue(forKey: "externalArtifactBindings")
+    let legacyWithoutBindings = try JSONSerialization.data(
+      withJSONObject: legacyObject, options: [.sortedKeys, .withoutEscapingSlashes])
+    #expect(throws: ManifestReplayDescriptorDecodingError.malformed) {
+      try ManifestReplayDescriptorDecoder.decode(legacyWithoutBindings)
     }
     let updateText = try #require(
       String(
@@ -74,7 +84,7 @@ struct ManifestReplayDescriptorDecoderTests {
     #expect(throws: ManifestReplayDescriptorDecodingError.nonCanonical) {
       try ManifestReplayDescriptorDecoder.decode(unknown)
     }
-    let duplicate = Data(("{\"schemaVersion\":2," + text.dropFirst()).utf8)
+    let duplicate = Data(("{\"schemaVersion\":3," + text.dropFirst()).utf8)
     #expect(throws: (any Error).self) {
       try ManifestReplayDescriptorDecoder.decode(duplicate)
     }
@@ -90,7 +100,7 @@ struct ManifestReplayDescriptorDecoderTests {
       #"{"branches":{"officialVersion":"2.0.0"},"#
       + #""availability":"preDownloadNotPublished","#
       + #""evidenceMetadata":{"observedAtUnixSeconds":1,"profileRevision":1,"#
-      + #""schemaBaseline":"schema-1"},"observations":[],"schemaVersion":2,"#
+      + #""schemaBaseline":"schema-1"},"externalArtifactBindings":[{"byteSize":14,"kind":"branchResponse","sha256":"2408e59e8e5c77a93bdf4648a1dc9fdedb5d7df80500dd90d7fd079912d801d4"}],"observations":[],"schemaVersion":3,"#
       + #""scope":{"categories":["game"],"fixtureID":"known","#
       + #""intent":{"kind":"preDownload"},"release":"genshinOfficialCN"}}"#
     let reordered = Data(reorderedJSON.utf8)
@@ -198,11 +208,88 @@ struct ManifestReplayDescriptorDecoderTests {
   }
 
   @Test
-  func descriptorContainsOnlyActualRawIdentityAndNoUpstreamHashClaims() throws {
+  func rejectsBindingOrderKindHashReferenceAndCapViolations() throws {
+    var swapped = descriptorCases()[1].dto
+    swapped.externalArtifactBindings.swapAt(0, 1)
+    var uppercaseHash = descriptorCases()[0].dto
+    uppercaseHash.externalArtifactBindings[0].sha256 =
+      uppercaseHash.externalArtifactBindings[0].sha256.uppercased()
+    var malformedHash = descriptorCases()[0].dto
+    malformedHash.externalArtifactBindings[0].sha256 = String(repeating: "g", count: 64)
+    var responseReference = descriptorCases()[0].dto
+    responseReference.externalArtifactBindings[0].manifestReferenceSHA256 =
+      String(repeating: "a", count: 64)
+    var missingChunkReference = descriptorCases()[0].dto
+    let chunkIndex = try #require(
+      missingChunkReference.externalArtifactBindings.firstIndex {
+        $0.kind == ManifestEvidenceArtifactKind.chunkManifest.rawValue
+      })
+    missingChunkReference.externalArtifactBindings[chunkIndex].manifestReferenceSHA256 = nil
+    var uppercaseReference = descriptorCases()[0].dto
+    uppercaseReference.externalArtifactBindings[chunkIndex].manifestReferenceSHA256 =
+      String(repeating: "A", count: 64)
+    var zeroSize = descriptorCases()[0].dto
+    zeroSize.externalArtifactBindings[0].byteSize = 0
+    var overKindCap = descriptorCases()[5].dto
+    overKindCap.externalArtifactBindings[0].byteSize =
+      ManifestReplayArtifactBundleLimits.default.branchResponseBytes + 1
+    var overTotalCap = descriptorCases()[1].dto
+    let defaults = ManifestReplayArtifactBundleLimits.default
+    for index in overTotalCap.externalArtifactBindings.indices {
+      let kind = try #require(
+        ManifestEvidenceArtifactKind(
+          rawValue: overTotalCap.externalArtifactBindings[index].kind))
+      overTotalCap.externalArtifactBindings[index].byteSize = try #require(
+        defaults.maximumBytes(for: kind))
+    }
+
+    for invalid in [
+      swapped, uppercaseHash, malformedHash, responseReference,
+      missingChunkReference, uppercaseReference, zeroSize, overKindCap, overTotalCap,
+    ] {
+      #expect(throws: ManifestReplayDescriptorDecodingError.invalidDescriptor) {
+        try ManifestReplayDescriptorDecoder.decode(try canonicalData(invalid))
+      }
+    }
+  }
+
+  @Test
+  func bindingClaimsChangeDescriptorSelfHashAndExplicitNullIsNoncanonical() throws {
+    var bytesB = descriptorCases()[0].dto
+    bytesB.externalArtifactBindings[0].sha256 = String(repeating: "b", count: 64)
+    var sizeB = descriptorCases()[0].dto
+    sizeB.externalArtifactBindings[0].byteSize += 1
+    var referenceB = descriptorCases()[0].dto
+    let chunkIndex = try #require(
+      referenceB.externalArtifactBindings.firstIndex {
+        $0.kind == ManifestEvidenceArtifactKind.chunkManifest.rawValue
+      })
+    referenceB.externalArtifactBindings[chunkIndex].manifestReferenceSHA256 =
+      String(repeating: "e", count: 64)
+    let baseline = try ManifestReplayDescriptorDecoder.decode(
+      try canonicalData(descriptorCases()[0].dto))
+    for changed in [bytesB, sizeB, referenceB] {
+      let descriptor = try ManifestReplayDescriptorDecoder.decode(try canonicalData(changed))
+      #expect(descriptor.fixtureDescriptorSHA256 != baseline.fixtureDescriptorSHA256)
+    }
+
+    let text = knownVectorJSON.replacingOccurrences(
+      of: #""kind":"branchResponse","sha256""#,
+      with: #""kind":"branchResponse","manifestReferenceSHA256":null,"sha256""#
+    )
+    #expect(throws: ManifestReplayDescriptorDecodingError.nonCanonical) {
+      try ManifestReplayDescriptorDecoder.decode(Data(text.utf8))
+    }
+  }
+
+  @Test
+  func descriptorBindsExternalBytesWithoutExposingManifestReferenceIDs() throws {
     let data = try canonicalData(descriptorCases()[6].dto)
     let text = try #require(String(data: data, encoding: .utf8)).lowercased()
-    #expect(!text.contains("sha256"))
-    #expect(!text.contains("artifact"))
+    #expect(text.contains("externalartifactbindings"))
+    #expect(text.contains("sha256"))
+    #expect(!text.contains("http"))
+    #expect(!text.contains("token"))
 
     let descriptor = try ManifestReplayDescriptorDecoder.decode(data)
     #expect(
@@ -291,21 +378,62 @@ struct ManifestReplayDescriptorDecoderTests {
     targetVersion: String?,
     ldiffSource: String?
   ) -> TestDescriptor {
-    TestDescriptor(
-      schemaVersion: 2,
+    let targetValue = targetVersion.map { _ in target() }
+    let selectedLdiffValue = ldiffSource.map { _ in selectedLdiff() }
+    let expectedKinds = expectedKinds(
+      availability: availability,
+      target: targetValue,
+      selectedLdiff: selectedLdiffValue
+    )
+    return TestDescriptor(
+      schemaVersion: 3,
       scope: TestScope(
         fixtureID: id, release: "genshinOfficialCN",
         intent: intent, categories: ["game"]),
       availability: availability,
       branches: TestBranches(
         officialVersion: official, preDownloadVersion: preload),
-      target: targetVersion.map { _ in target() },
-      selectedLdiff: ldiffSource.map { _ in selectedLdiff() },
+      target: targetValue,
+      selectedLdiff: selectedLdiffValue,
+      externalArtifactBindings: expectedKinds.map(binding),
       evidenceMetadata: TestEvidence(
         profileRevision: 1, observedAtUnixSeconds: 1,
         expiresAtUnixSeconds: 2, schemaBaseline: "schema-1"),
       observations: [TestObservation(code: "safe", severity: "info")]
     )
+  }
+
+  private func expectedKinds(
+    availability: String,
+    target: TestTarget?,
+    selectedLdiff: TestSelectedLdiff?
+  ) -> [ManifestEvidenceArtifactKind] {
+    var kinds: [ManifestEvidenceArtifactKind] = [.branchResponse]
+    guard target != nil else { return kinds }
+    kinds.append(.buildResponse)
+    if selectedLdiff != nil || availability == "directLdiffUnavailable" {
+      kinds.append(.patchResponse)
+    }
+    kinds.append(.chunkManifest)
+    if selectedLdiff != nil { kinds.append(.diffManifest) }
+    return kinds
+  }
+
+  private func binding(_ kind: ManifestEvidenceArtifactKind) -> TestArtifactBinding {
+    TestArtifactBinding(
+      kind: kind.rawValue,
+      sha256: sha256(Data(kind.rawValue.utf8)),
+      byteSize: UInt64(kind.rawValue.utf8.count),
+      manifestReferenceSHA256: manifestReference(for: kind)
+    )
+  }
+
+  private func manifestReference(for kind: ManifestEvidenceArtifactKind) -> String? {
+    switch kind {
+    case .chunkManifest: String(repeating: "c", count: 64)
+    case .diffManifest: String(repeating: "d", count: 64)
+    default: nil
+    }
   }
 
   private func target() -> TestTarget {
@@ -341,7 +469,7 @@ struct ManifestReplayDescriptorDecoderTests {
   private var knownVectorJSON: String {
     #"{"availability":"preDownloadNotPublished","branches":{"officialVersion":"2.0.0"},"#
       + #""evidenceMetadata":{"observedAtUnixSeconds":1,"profileRevision":1,"#
-      + #""schemaBaseline":"schema-1"},"observations":[],"schemaVersion":2,"#
+      + #""schemaBaseline":"schema-1"},"externalArtifactBindings":[{"byteSize":14,"kind":"branchResponse","sha256":"2408e59e8e5c77a93bdf4648a1dc9fdedb5d7df80500dd90d7fd079912d801d4"}],"observations":[],"schemaVersion":3,"#
       + #""scope":{"categories":["game"],"fixtureID":"known","#
       + #""intent":{"kind":"preDownload"},"release":"genshinOfficialCN"}}"#
   }
@@ -354,8 +482,16 @@ private struct TestDescriptor: Codable {
   var branches: TestBranches
   var target: TestTarget?
   var selectedLdiff: TestSelectedLdiff?
+  var externalArtifactBindings: [TestArtifactBinding]
   var evidenceMetadata: TestEvidence
   var observations: [TestObservation]
+}
+
+private struct TestArtifactBinding: Codable {
+  var kind: String
+  var sha256: String
+  var byteSize: UInt64
+  var manifestReferenceSHA256: String?
 }
 
 private struct TestScope: Codable {

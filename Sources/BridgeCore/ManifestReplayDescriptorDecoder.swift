@@ -1,6 +1,25 @@
 import CryptoKit
 import Foundation
 
+struct ValidatedReplayExternalArtifactBinding: Equatable, Sendable {
+  let kind: ManifestEvidenceArtifactKind
+  let sha256: ManifestSHA256
+  let byteSize: UInt64
+  let manifestReferenceSHA256: ManifestReferenceDigest?
+
+  fileprivate init(
+    kind: ManifestEvidenceArtifactKind,
+    sha256: ManifestSHA256,
+    byteSize: UInt64,
+    manifestReferenceSHA256: ManifestReferenceDigest?
+  ) {
+    self.kind = kind
+    self.sha256 = sha256
+    self.byteSize = byteSize
+    self.manifestReferenceSHA256 = manifestReferenceSHA256
+  }
+}
+
 /// Canonical summary metadata only. This is not replayable evidence or a registry fixture.
 struct ValidatedReplayDescriptor: Equatable, Sendable {
   let schemaVersion: UInt8
@@ -15,9 +34,13 @@ struct ValidatedReplayDescriptor: Equatable, Sendable {
   let expiresAt: Date?
   let schemaBaseline: ManifestSchemaBaseline
   let observations: [ManifestObservation]
-  let expectedArtifactKinds: [ManifestEvidenceArtifactKind]
+  let externalArtifactBindings: [ValidatedReplayExternalArtifactBinding]
   let fixtureDescriptorSHA256: String
   let fixtureDescriptorByteSize: UInt64
+
+  var expectedArtifactKinds: [ManifestEvidenceArtifactKind] {
+    externalArtifactBindings.map(\.kind)
+  }
 
   fileprivate init(
     schemaVersion: UInt8,
@@ -32,7 +55,7 @@ struct ValidatedReplayDescriptor: Equatable, Sendable {
     expiresAt: Date?,
     schemaBaseline: ManifestSchemaBaseline,
     observations: [ManifestObservation],
-    expectedArtifactKinds: [ManifestEvidenceArtifactKind],
+    externalArtifactBindings: [ValidatedReplayExternalArtifactBinding],
     fixtureDescriptorSHA256: String,
     fixtureDescriptorByteSize: UInt64
   ) {
@@ -48,7 +71,7 @@ struct ValidatedReplayDescriptor: Equatable, Sendable {
     self.expiresAt = expiresAt
     self.schemaBaseline = schemaBaseline
     self.observations = observations
-    self.expectedArtifactKinds = expectedArtifactKinds
+    self.externalArtifactBindings = externalArtifactBindings
     self.fixtureDescriptorSHA256 = fixtureDescriptorSHA256
     self.fixtureDescriptorByteSize = fixtureDescriptorByteSize
   }
@@ -62,7 +85,7 @@ enum ManifestReplayDescriptorDecodingError: Error, Equatable, Sendable {
 }
 
 enum ManifestReplayDescriptorDecoder {
-  static let currentSchemaVersion: UInt8 = 2
+  static let currentSchemaVersion: UInt8 = 3
   static let maximumBytes = 64 * 1_024
   static let maximumDepth = 16
 
@@ -161,6 +184,11 @@ enum ManifestReplayDescriptorDecoder {
       selectedLdiff: selectedLdiff,
       includesFixtureDescriptor: false
     )
+    let bindings = try makeExternalArtifactBindings(
+      dto.externalArtifactBindings,
+      expectedKinds: expectedKinds,
+      descriptorByteSize: byteSize
+    )
     return ValidatedReplayDescriptor(
       schemaVersion: dto.schemaVersion,
       fixtureID: fixtureID,
@@ -174,10 +202,70 @@ enum ManifestReplayDescriptorDecoder {
       expiresAt: expiresAt,
       schemaBaseline: try ManifestSchemaBaseline(dto.evidenceMetadata.schemaBaseline),
       observations: observations,
-      expectedArtifactKinds: expectedKinds,
+      externalArtifactBindings: bindings,
       fixtureDescriptorSHA256: sha256(raw),
       fixtureDescriptorByteSize: byteSize
     )
+  }
+
+  private static func makeExternalArtifactBindings(
+    _ values: [ReplayExternalArtifactBindingDTO],
+    expectedKinds: [ManifestEvidenceArtifactKind],
+    descriptorByteSize: UInt64
+  ) throws -> [ValidatedReplayExternalArtifactBinding] {
+    guard values.count == expectedKinds.count else {
+      throw ManifestReplayDescriptorDecodingError.invalidDescriptor
+    }
+    let limits = ManifestReplayArtifactBundleLimits.default
+    var totalByteSize = descriptorByteSize
+    var result: [ValidatedReplayExternalArtifactBinding] = []
+    result.reserveCapacity(values.count)
+    for (value, expectedKind) in zip(values, expectedKinds) {
+      guard value.kind == expectedKind.rawValue, value.byteSize > 0,
+        let maximumBytes = limits.maximumBytes(for: expectedKind),
+        value.byteSize <= maximumBytes
+      else {
+        throw ManifestReplayDescriptorDecodingError.invalidDescriptor
+      }
+      let sha256 = try parseLowercaseSHA256(value.sha256)
+      let manifestReferenceSHA256: ManifestReferenceDigest?
+      switch expectedKind {
+      case .chunkManifest, .diffManifest:
+        guard let reference = value.manifestReferenceSHA256 else {
+          throw ManifestReplayDescriptorDecodingError.invalidDescriptor
+        }
+        manifestReferenceSHA256 = try ManifestReferenceDigest.parseLowercaseHex(reference)
+      case .branchResponse, .buildResponse, .patchResponse:
+        guard value.manifestReferenceSHA256 == nil else {
+          throw ManifestReplayDescriptorDecodingError.invalidDescriptor
+        }
+        manifestReferenceSHA256 = nil
+      case .fixtureDescriptor:
+        throw ManifestReplayDescriptorDecodingError.invalidDescriptor
+      }
+      let (nextTotal, overflow) = totalByteSize.addingReportingOverflow(value.byteSize)
+      guard !overflow, nextTotal <= limits.totalBytes else {
+        throw ManifestReplayDescriptorDecodingError.invalidDescriptor
+      }
+      totalByteSize = nextTotal
+      result.append(
+        ValidatedReplayExternalArtifactBinding(
+          kind: expectedKind,
+          sha256: sha256,
+          byteSize: value.byteSize,
+          manifestReferenceSHA256: manifestReferenceSHA256
+        ))
+    }
+    return result
+  }
+
+  private static func parseLowercaseSHA256(_ value: String) throws -> ManifestSHA256 {
+    guard value.utf8.count == 64,
+      value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+    else {
+      throw ManifestReplayDescriptorDecodingError.invalidDescriptor
+    }
+    return try ManifestSHA256(value)
   }
 
   private static func makeIntent(_ dto: ReplayIntentDTO) throws -> ManifestIntent {
@@ -327,8 +415,16 @@ private struct ReplayDescriptorDTO: Codable {
   let branches: ReplayBranchesDTO
   let target: ReplayTargetDTO?
   let selectedLdiff: ReplaySelectedLdiffDTO?
+  let externalArtifactBindings: [ReplayExternalArtifactBindingDTO]
   let evidenceMetadata: ReplayEvidenceMetadataDTO
   let observations: [ReplayObservationDTO]
+}
+
+private struct ReplayExternalArtifactBindingDTO: Codable {
+  let kind: String
+  let sha256: String
+  let byteSize: UInt64
+  let manifestReferenceSHA256: String?
 }
 
 private struct ReplayScopeDTO: Codable {
