@@ -30,13 +30,20 @@
 2. `bridge-probe`：只读命令行探针，为本机调试和 CI 提供结构化报告。
 3. `bridge-catalog`：只校验本地未签名开发目录，并明确标记其不受信任。
 4. Catalog 层：验证原始 payload 的 Ed25519 签名、有效期、revision、最低客户端版本、撤销清单和引用完整性；只有 `VerifiedCatalog` 能进入选择器。
-5. Manifest 层：public `selectedLdiff` 是从 wire ldiff 按 source 过滤后的选择摘要，不是完整 update transfer；empty 合法且不包含整体传输量。descriptor schema v2 严格拒绝 v1；后续 wire decoder 必须显式完成 source-filtered 映射。
+5. Manifest 层：public `selectedLdiff` 是从 wire ldiff 按 source 过滤后的选择摘要，不是完整 update transfer；empty 合法且不包含整体传输量。descriptor schema v2 严格拒绝 v1。固定 SwiftProtobuf plugin 已能生成 internal wire 类型，但后续 semantic decoder 仍必须显式完成 source-filtered 映射和失败关闭。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1、sealed tree 发布/复用和 catalog-bound `reopenInstalled`；后续负责 GC 和运行时版本管理。
 10. Launcher 层：当前完成 `MGBCURRENT` v1、首次发布、exact CAS、rollback，以及 current resolve/重启恢复；后续负责紧邻启动的复验与实际启动。
 11. UI 层：核心稳定后再引入原生 macOS 图形界面。
+
+## 代码生成验证门
+
+- 构建：`env -u PROTOC_PATH swift build`
+- 测试：`env -u PROTOC_PATH swift test`
+- `SwiftProtobufPlugin` 是唯一 codegen 入口，不配置 `protocPath`且不接受外部
+  `PROTOC_PATH`。该门只验证生成类型与 wire 基础行为，不替代 semantic validator。
 
 ## 兼容目录选择规则
 

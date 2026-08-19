@@ -33,6 +33,7 @@
 27. Ldiff provenance：非 nil `selectedLdiff` 强制 patch-response + diff-manifest；`directLdiffUnavailable` 仅表示 patch response 无 descriptor，只保留 patch-response evidence。
 28. canonical descriptor schema v2：字段迁移为 `selectedLdiff` 六字段 summary，v1/旧 `patch` shape 严格拒绝；target/ldiff 身份和 external evidence kinds 继续派生。
 29. internal Data-only artifact bundle validator：exact kinds、1/8/8/64/64 MiB + total 128 MiB cap、全量 preflight、64 KiB owned snapshot/SHA-256、stable factory evidence、descriptor last 和全 surface redaction。
+30. 固定 SwiftProtobuf `1.38.1` 与 `SwiftProtobufPlugin` 唯一 codegen gate：从 YAAGL 固定提交生成 internal chunk/ldiff wire 类型，完成 synthetic round-trip、unknown-field 保留和 message-depth 基础验证。
 
 ## 真实状态
 
@@ -46,7 +47,7 @@
 - installed version 可跨 store 实例以 `reopenedExisting` 恢复，但这不是同 uid 篡改的密码学来源证明；尚无版本 GC，也未通过真实 libarchive 下载/解压运行时。
 - activation 可首次创建、CAS、rollback，并可由新 store 实例 resolve current；rollback 已覆盖 A→B→A，更多故障测试与产品流程仍待补充。
 - install/current reader 已分别接入 reopen/resolve full verify，但 resolved 结果只是锁内 snapshot，不授权长期启动；启动仍须最新可信 catalog/request 与紧邻复验。
-- ManifestAdapter 可用程序内注入的 validated fixture 做纯内存回放；这不是 fixture 文件 loader。JSON/protobuf/zstd decoder、磁盘/cache 和 live endpoint 仍未实现，evidence gate 不会触网。
+- ManifestAdapter 可用程序内注入的 validated fixture 做纯内存回放；这不是 fixture 文件 loader。SwiftProtobuf generated wire 类型已可用，但 JSON/protobuf semantic decoder、zstd、磁盘/cache 和 live endpoint 仍未实现，evidence gate 不会触网。
 - canonical descriptor bytes 可以解码成 summary/evidence metadata，但没有 artifact Data/hash，不能注册或 replay；materializer、文件 loader 和 endpoint wire decoder 仍未实现。
 - external artifact `Data` 可生成 owned byte-integrity bundle/evidence，但仍无 semantic materialization，不能进入 registry/replay。cap 在 Data 已分配后生效，不代表文件 loader 已具备安全分配边界。
 - selected ldiff 可以为空或只含 unselected/deletion；其 selected object bytes 只表示 ldiff 对象声明量，不是整体 update 下载量。wire `DiffManifest` 到该 source-filtered 领域模型的 decoder 尚未实现。
@@ -55,8 +56,8 @@
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
-- `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：23 个测试套件、209 项测试全部通过；当前覆盖 Ldiff 六字段 selected/unselected/deletion、empty/unselected-only/delete-only、descriptor v2/v1拒绝、empty selection 跨 descriptor/bundle/replay、direct-ldiff-unavailable 与 selected evidence shape，以及 byte bundle cap/快照/摘要/脱敏。
+- `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
+- `env -u PROTOC_PATH swift test`：24 个测试套件、213 项测试全部通过；在原有 Ldiff/descriptor/replay/bundle 覆盖上新增 generated chunk/ldiff known vector、round-trip、unknown-field 和 depth-limit 验证。这只证明 codegen/wire gate，不表示 semantic reject 已实现。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 

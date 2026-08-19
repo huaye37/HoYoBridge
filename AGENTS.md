@@ -22,11 +22,15 @@
 
 ## 常用验证
 
-- 构建：`swift build`
-- 测试：`swift test`
+- 构建：`env -u PROTOC_PATH swift build`
+- 测试：`env -u PROTOC_PATH swift test`
 - 本机能力报告：`swift run bridge-probe`
 - JSON 能力报告：`swift run bridge-probe --json`
 - 开发目录校验：`swift run bridge-catalog validate Catalogs/development-catalog.json`
+
+`SwiftProtobufPlugin` 是 proto 代码生成的唯一入口；验证时必须清除外部
+`PROTOC_PATH`，不得切换到未固定的系统 `protoc`。生成类型通过编译和二进制 round-trip
+只证明 wire schema/codegen 可用，不代表 manifest 语义拒绝器、zstd 或 live endpoint 已完成。
 
 ## 交付门槛
 

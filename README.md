@@ -2,7 +2,7 @@
 
 MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运行平台。首期目标是让《原神》国服在 Apple Silicon、macOS 26/27 上具备可持续更新、诊断、回滚和性能对比能力。
 
-当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 下载与续传、内容寻址缓存、安全归档/runtime 事务，以及国服 ManifestAdapter 的 validated request/summary 领域模型；尚未接入真实运行时下载源、固定版本 libarchive、manifest wire decoder/live endpoint 或游戏启动。
+当前仓库包含只读运行时探针、签名兼容目录、标准/实验模式选择核心、严格 HTTPS 下载与续传、内容寻址缓存、安全归档/runtime 事务，以及国服 ManifestAdapter 的 validated request/summary 领域模型和固定 proto 生成门；尚未接入真实运行时下载源、固定版本 libarchive、manifest 语义 wire decoder/live endpoint 或游戏启动。
 
 ## 当前能力
 
@@ -53,13 +53,14 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - internal `ManifestReplayDescriptorDecoder` 已升级 schema v2，以 `selectedLdiff` 表达六字段 selection；v1 和旧 `patch` shape 均拒绝，不做隐式迁移。它继续派生 target/ldiff 身份与 exact evidence kinds，并计算 descriptor 自身 SHA-256/byte size。
 - internal Data-only artifact bundle 要求 descriptor 派生的 exact kinds，默认 cap 为 branch/build/patch/chunk/diff `1/8/8/64/64 MiB`、总量 128 MiB。完整预检后按 64 KiB 复制 owned snapshot，并用同一 chunk 计算 SHA-256；factory evidence 按稳定 external 顺序构造，descriptor evidence 最后追加。
 - artifact input/snapshot/bundle 的 description/debug/Mirror 固定脱敏；byte-only bundle 仍不能注册或 replay。输入 `Data` 已由调用方分配，cap 不替代未来文件 loader 的 read-before-allocation 预检。semantic endpoint materializer、JSON/protobuf/zstd、文件系统/cache/live 仍未实现。
+- SwiftProtobuf `1.38.1` 通过唯一的 `SwiftProtobufPlugin` 构建门生成 internal chunk/ldiff wire 类型；目前只验证 synthetic binary round-trip、unknown field 保留和 depth limit，不声称已实现 semantic reject、zstd 或 endpoint materialization。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
 
 ## 运行
 
 ```bash
-swift build
-swift test
+env -u PROTOC_PATH swift build
+env -u PROTOC_PATH swift test
 swift run bridge-probe
 swift run bridge-probe --json
 swift run bridge-catalog validate Catalogs/development-catalog.json
