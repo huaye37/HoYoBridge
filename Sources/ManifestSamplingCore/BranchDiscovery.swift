@@ -408,20 +408,20 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       ),
       mode: .rootData(
         reportLimits: .standard,
-        semanticContext: MainBuildSemanticContext(
+        semanticContext: MainBuildOriginSemanticContext(
           branchCapability: branchCapability,
           policy: mainBuildResponseSemanticPolicy
         )
       )
     )
-    guard case .rootData(let buildShape, let buildCapability) = buildResult.document,
+    guard case .rootData(let buildShape, let originReference) = buildResult.document,
       let buildReport = buildShape.safeReport,
-      let buildCapability
+      let originReference
     else {
       throw ManifestSamplingError.semanticShapeRejected
     }
     try Task.checkCancellation()
-    let origin = try ManifestOriginDiscoveryProfile.inspect(capability: buildCapability)
+    let origin = try ManifestOriginDiscoveryProfile.inspect(capability: originReference)
     let (totalBytes, overflow) = branchResult.byteSize.addingReportingOverflow(
       buildResult.byteSize
     )
@@ -743,16 +743,16 @@ private enum JSONDiscoveryMode: Sendable {
   )
   case rootData(
     reportLimits: SafeJSONShapeReportLimits?,
-    semanticContext: MainBuildSemanticContext?
+    semanticContext: MainBuildOriginSemanticContext?
   )
 }
 
 private enum JSONDiscoveredDocument: Sendable {
   case branches(JSONValueFreeShape, ValidatedCNBranchCapability?)
-  case rootData(JSONRootDataValueFreeShape, ValidatedMainBuildCapability?)
+  case rootData(JSONRootDataValueFreeShape, ValidatedMainBuildOriginReference?)
 }
 
-private struct MainBuildSemanticContext: Sendable {
+private struct MainBuildOriginSemanticContext: Sendable {
   let branchCapability: ValidatedCNBranchCapability
   let policy: MainBuildSemanticPolicy
 }
@@ -965,9 +965,9 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
           reportLimits: reportLimits,
           cancellationCheck: cancellationToken.check
         )
-        let capability: ValidatedMainBuildCapability?
+        let capability: ValidatedMainBuildOriginReference?
         if let semanticContext {
-          capability = try StrictMainBuildSemanticDecoder.decode(
+          capability = try StrictMainBuildOriginDecoder.decode(
             body,
             branchCapability: semanticContext.branchCapability,
             transportPolicySHA256: profile.policySHA256,

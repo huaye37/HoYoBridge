@@ -127,8 +127,11 @@ origin、path component count 与 percent-encoded path SHA-256，不输出 path�
 或 actual request URL。policy SHA 为
 v1 policy `fc596584…79e8` 的首次受控 live 在两个 GET 后以无值
 `semantic-value-rejected` 停止，没有返回 receipt 或创建第三个请求。v2 只将 build semantic
-失败拆成无值 stage code，不放宽任何 acceptance rule；其 policy SHA 为
-`08c747020d8e98ecbe29cfc66feabfce6c712dcd165374e64989af114332d559`，目前仅 mock 验证，
+失败拆成无值 stage code，第二次受控 live 定位为 `build-download-reference-rejected`，
+同样没有 receipt/第三请求。v3 不再要求完整 build capability，而是签发更窄的
+origin-only reference：继续精确绑定 shape/report、fresh branch tag 和唯一 `matching_field=game`，
+但只读取/验证 url_prefix，不消费 password、checksum 或 size。v3 policy SHA 为
+`626daa27d87bc10a41afce9e833249d7d662157675b4cf3a7772233704e62dde`，目前仅 mock 验证，
 并仍以 `originReceiptOnlyNoManifestRequest` 硬停止。
 
 ## Manifest zstd 字节门

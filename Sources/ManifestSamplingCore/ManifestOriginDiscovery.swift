@@ -10,6 +10,7 @@ package struct ManifestOriginPlan: Encodable, Equatable, Sendable {
   package let buildShapeSHA256: String
   package let buildReportSHA256: String
   package let originPolicyVersion: UInt8
+  package let semanticScopePolicy: String
   package let schemePolicy: String
   package let hostPolicy: String
   package let portPolicy: String
@@ -48,16 +49,16 @@ extension ManifestOriginReceipt: ManifestSamplingRedactedValue {}
 
 enum ManifestOriginDiscoveryProfile {
   static let profileID = "yaagl-ca78abc-cn-main-manifest-origin-v1"
-  static let originPolicyVersion: UInt8 = 2
+  static let originPolicyVersion: UInt8 = 3
   static let maximumPathBytes = 2_048
   static let maximumPathComponents = 32
   static let maximumPathComponentBytes = 128
   static let plan = makePlan()
 
   static func inspect(
-    capability: ValidatedMainBuildCapability
+    capability: ValidatedMainBuildOriginReference
   ) throws -> ValidatedManifestOriginCandidate {
-    let rawPrefix = capability.manifestDownload.urlPrefix.rawValue
+    let rawPrefix = capability.urlPrefix.rawValue
     guard let components = URLComponents(string: rawPrefix),
       components.scheme == "https",
       let host = components.host,
@@ -105,6 +106,7 @@ enum ManifestOriginDiscoveryProfile {
       buildShapeSHA256: buildPolicy.expectedShapeSHA256,
       buildReportSHA256: buildPolicy.expectedReportSHA256,
       originPolicyVersion: originPolicyVersion,
+      semanticScopePolicy: "tagUniqueGameAndURLPrefixOnly",
       schemePolicy: "exactHTTPS",
       hostPolicy: "lowercaseASCIIDNSNoIPNoTrailingDot",
       portPolicy: "absent",
@@ -116,7 +118,7 @@ enum ManifestOriginDiscoveryProfile {
       maximumPathComponents: UInt64(maximumPathComponents),
       maximumPathComponentBytes: UInt64(maximumPathComponentBytes),
       outputPolicy: "safeOriginPathCountAndSHAOnly",
-      failurePolicy: "safeBuildStageCodeNoValue",
+      failurePolicy: "safeOriginStageCodeNoValue",
       stopPolicy: "originReceiptOnlyNoManifestRequest"
     )
     return planWithoutPolicy.replacingPolicySHA256(
@@ -185,6 +187,7 @@ extension ManifestOriginPlan {
       buildShapeSHA256: buildShapeSHA256,
       buildReportSHA256: buildReportSHA256,
       originPolicyVersion: originPolicyVersion,
+      semanticScopePolicy: semanticScopePolicy,
       schemePolicy: schemePolicy,
       hostPolicy: hostPolicy,
       portPolicy: portPolicy,

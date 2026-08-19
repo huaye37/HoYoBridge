@@ -284,12 +284,16 @@ query/fragment，以及最多 32 个 component、每个最多 128 UTF-8 bytes、
 2,048 bytes 的 no-dot-segment 绝对路径。v1 policy `fc596584…79e8` 的首次受控 live 在两个
 GET 后以无值 `semantic-value-rejected` 停止，没有 receipt 或第三个请求。v2 不放宽
 验证规则，只把 build semantic 失败分为 header/selection/manifest-reference/download-reference/
-value-budget 五个无值 safe code，policy SHA 为
-`08c747020d8e98ecbe29cfc66feabfce6c712dcd165374e64989af114332d559`。
+value-budget 五个无值 safe code；第二次受控 live 以 `build-download-reference-rejected` 停止，
+同样没有 receipt/第三请求。v3 采用单独 `StrictMainBuildOriginDecoder`：它仍要求 observed
+shape/report exact、build tag 绑定 fresh branch 且唯一 `matching_field=game`，但只解码 bounded
+url_prefix，不消费无关的 password/checksum/size。返回值只是 non-Encodable/redacted
+origin reference，不是完整 build capability；v3 policy SHA 为
+`626daa27d87bc10a41afce9e833249d7d662157675b4cf3a7772233704e62dde`。
 
 origin receipt 只保留 branch/build body/shape/report SHA、safe `https://host`、path component count、
 percent-encoded path SHA-256、time 和 `requestCount=2`；不输出 path、manifest ID/checksum/password、
-actual build URL/request digest 或 capability binding。v2 已通过 mock/tripwire 验证，尚未产生成功
+actual build URL/request digest 或 capability binding。v3 已通过 mock/tripwire 验证，尚未产生成功
 live receipt；无论 semantic/origin 检查成功与否都不创建 manifest 或 payload 请求。safe origin
 也不是官方真实性或该 host 已获下载授权的证明。
 

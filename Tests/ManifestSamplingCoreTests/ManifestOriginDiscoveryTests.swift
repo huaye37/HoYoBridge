@@ -25,11 +25,12 @@ struct ManifestOriginDiscoveryTests {
     #expect(OriginSamplingURLProtocol.startCount == 0)
     #expect(
       plan.policySHA256
-        == "08c747020d8e98ecbe29cfc66feabfce6c712dcd165374e64989af114332d559")
+        == "626daa27d87bc10a41afce9e833249d7d662157675b4cf3a7772233704e62dde")
     #expect(
       plan.mainBuildPlan.policySHA256 == BranchDiscoveryClient.mainBuildShapePlan().policySHA256)
     #expect(plan.stopPolicy == "originReceiptOnlyNoManifestRequest")
-    #expect(plan.failurePolicy == "safeBuildStageCodeNoValue")
+    #expect(plan.failurePolicy == "safeOriginStageCodeNoValue")
+    #expect(plan.semanticScopePolicy == "tagUniqueGameAndURLPrefixOnly")
     let text = String(decoding: output, as: UTF8.self)
     #expect(!text.contains("cdn.example.com"))
     for forbidden in originCanaries { #expect(!text.contains(forbidden)) }
@@ -37,13 +38,20 @@ struct ManifestOriginDiscoveryTests {
 
   @Test
   func validatesSafeOriginAndRejectsUnsafePrefixes() throws {
+    let reference = try makeOriginReference(urlPrefix: "https://cdn.example.com/a/b")
     let valid = try ManifestOriginDiscoveryProfile.inspect(
-      capability: makeBuildCapability(urlPrefix: "https://cdn.example.com/a/b")
+      capability: reference
     )
     #expect(valid.safeOrigin == "https://cdn.example.com")
     #expect(valid.pathComponentCount == 2)
     #expect(valid.pathSHA256 == sha256(Data("/a/b".utf8)))
     #expect(valid.description == "<redacted>")
+    #expect(!(ValidatedMainBuildOriginReference.self is any Encodable.Type))
+    #expect(!(ValidatedMainBuildOriginReference.self is any Decodable.Type))
+    var dumped = ""
+    dump(reference, to: &dumped)
+    #expect(dumped.contains("redacted"))
+    #expect(!dumped.contains("cdn.example.com"))
 
     let invalid = [
       "http://cdn.example.com/a/b",
@@ -64,7 +72,7 @@ struct ManifestOriginDiscoveryTests {
     for prefix in invalid {
       #expect(throws: ManifestSamplingError.originRejected) {
         try ManifestOriginDiscoveryProfile.inspect(
-          capability: makeBuildCapability(urlPrefix: prefix)
+          capability: makeOriginReference(urlPrefix: prefix)
         )
       }
     }
@@ -74,7 +82,10 @@ struct ManifestOriginDiscoveryTests {
   func gatedTransactionReturnsOnlyOriginAndStopsAfterBuild() async throws {
     OriginSamplingURLProtocol.reset()
     let branchBody = originBranchBody()
-    let buildBody = originBuildBody(urlPrefix: "https://cdn.example.com/secret/path")
+    let buildBody = originBuildBody(
+      urlPrefix: "https://cdn.example.com/secret/path",
+      downloadPassword: ""
+    )
     OriginSamplingURLProtocol.handler = { request in
       switch request.url?.host {
       case "hyp-api.mihoyo.com":
@@ -85,7 +96,10 @@ struct ManifestOriginDiscoveryTests {
         return .failure(URLError(.unsupportedURL))
       }
     }
-    let client = try makeClient(urlPrefix: "https://cdn.example.com/secret/path")
+    let client = try makeClient(
+      urlPrefix: "https://cdn.example.com/secret/path",
+      downloadPassword: ""
+    )
     let plan = BranchDiscoveryClient.manifestOriginPlan()
     let output = try await ManifestSampleCommandRunner.execute(
       arguments: ["sample-manifest-origin-cn", "--ack", plan.policySHA256],
@@ -126,10 +140,7 @@ struct ManifestOriginDiscoveryTests {
   func semanticFailureReturnsOnlySafeStageCodeAndStopsAfterBuild() async throws {
     OriginSamplingURLProtocol.reset()
     let branchBody = originBranchBody()
-    let buildBody = originBuildBody(
-      urlPrefix: "https://cdn.example.com/a/b",
-      downloadPassword: ""
-    )
+    let buildBody = originBuildBody(urlPrefix: "")
     OriginSamplingURLProtocol.handler = { request in
       switch request.url?.host {
       case "hyp-api.mihoyo.com":
@@ -140,10 +151,7 @@ struct ManifestOriginDiscoveryTests {
         return .failure(URLError(.unsupportedURL))
       }
     }
-    let client = try makeClient(
-      urlPrefix: "https://cdn.example.com/a/b",
-      downloadPassword: ""
-    )
+    let client = try makeClient(urlPrefix: "")
     let plan = BranchDiscoveryClient.manifestOriginPlan()
     await #expect(throws: ManifestSamplingError.buildDownloadReferenceRejected) {
       try await client.sampleCNManifestOrigin(
@@ -199,9 +207,9 @@ struct ManifestOriginDiscoveryTests {
     )
   }
 
-  private func makeBuildCapability(
+  private func makeOriginReference(
     urlPrefix: String
-  ) throws -> ValidatedMainBuildCapability {
+  ) throws -> ValidatedMainBuildOriginReference {
     let branchBody = originBranchBody()
     let branchShape = try StrictJSONSchemaScanner.scan(branchBody, reportLimits: .standard)
     let branchReport = try #require(branchShape.safeReport)
@@ -236,7 +244,7 @@ struct ManifestOriginDiscoveryTests {
       expectedCanonicalReportByteSize: report.canonicalByteSize,
       expectedMatchingField: "game"
     )
-    return try StrictMainBuildSemanticDecoder.decode(
+    return try StrictMainBuildOriginDecoder.decode(
       buildBody,
       branchCapability: branch,
       transportPolicySHA256: String(repeating: "b", count: 64),
