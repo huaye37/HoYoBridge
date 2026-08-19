@@ -239,6 +239,11 @@ slot/secret wrappers 均不可编码且全 surface 脱敏。该 decoder 当前�
 production observed policy 只接受本次 A1b pins；没有 CLI/live transport/getBuild consumer，也不保证 Swift
 内存中的 secret 可可靠 zeroize。
 
+getBuild response 的首层结构发现使用新增 root-data scanner mode：仍严格要求 root `retcode == 0` 和
+`data` object，并复用 duplicate-aware RFC 8259、shape digest 与 bounded safe report，但不要求
+`data.game_branches`。branches mode 的既有 SHA/receipt 不变。当前该模式只有 mock/known-vector 测试，
+没有 getBuild transport、URL 或 live receipt。
+
 ## Canonical descriptor-only decoder
 
 internal `ManifestReplayDescriptorDecoder` 读取 fixture descriptor 的 summary、evidence metadata 和

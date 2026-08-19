@@ -10,6 +10,14 @@ package struct JSONValueFreeShape: Equatable, Sendable {
 
 extension JSONValueFreeShape: ManifestSamplingRedactedValue {}
 
+package struct JSONRootDataValueFreeShape: Equatable, Sendable {
+  package let policyVersion: UInt8
+  package let sha256: String
+  package let safeReport: SafeJSONShapeReport?
+}
+
+extension JSONRootDataValueFreeShape: ManifestSamplingRedactedValue {}
+
 package enum StrictJSONSchemaScanner {
   package static func scan(
     _ data: Data,
@@ -25,10 +33,45 @@ package enum StrictJSONSchemaScanner {
 
     var parser = JSONSchemaParser(
       bytes: Array(data),
+      requiredAnchors: .branches,
       reportLimits: reportLimits,
       cancellationCheck: cancellationCheck
     )
-    return try parser.scan()
+    let parsed = try parser.scan()
+    guard let gameBranchEntryCount = parsed.gameBranchEntryCount else {
+      throw ManifestSamplingError.malformedJSON
+    }
+    return JSONValueFreeShape(
+      policyVersion: parsed.policyVersion,
+      sha256: parsed.sha256,
+      gameBranchEntryCount: gameBranchEntryCount,
+      safeReport: parsed.safeReport
+    )
+  }
+
+  package static func scanRootData(
+    _ data: Data,
+    reportLimits: SafeJSONShapeReportLimits? = nil,
+    cancellationCheck: @escaping @Sendable () throws -> Void = {
+      try Task.checkCancellation()
+    }
+  ) throws -> JSONRootDataValueFreeShape {
+    try cancellationCheck()
+    guard data.count <= JSONSchemaParser.maximumInputBytes else {
+      throw ManifestSamplingError.resourceLimit
+    }
+    var parser = JSONSchemaParser(
+      bytes: Array(data),
+      requiredAnchors: .rootData,
+      reportLimits: reportLimits,
+      cancellationCheck: cancellationCheck
+    )
+    let parsed = try parser.scan()
+    return JSONRootDataValueFreeShape(
+      policyVersion: parsed.policyVersion,
+      sha256: parsed.sha256,
+      safeReport: parsed.safeReport
+    )
   }
 }
 
@@ -64,6 +107,7 @@ private struct JSONSchemaParser {
   ]
 
   private let bytes: [UInt8]
+  private let requiredAnchors: JSONRequiredAnchors
   private let reportLimits: SafeJSONShapeReportLimits?
   private let cancellationCheck: @Sendable () throws -> Void
   private var index = 0
@@ -77,15 +121,17 @@ private struct JSONSchemaParser {
 
   init(
     bytes: [UInt8],
+    requiredAnchors: JSONRequiredAnchors,
     reportLimits: SafeJSONShapeReportLimits?,
     cancellationCheck: @escaping @Sendable () throws -> Void
   ) {
     self.bytes = bytes
+    self.requiredAnchors = requiredAnchors
     self.reportLimits = reportLimits
     self.cancellationCheck = cancellationCheck
   }
 
-  mutating func scan() throws -> JSONValueFreeShape {
+  mutating func scan() throws -> JSONParsedValueFreeShape {
     try cancellationCheckpoint(force: true)
     try skipWhitespace()
     guard currentByte == JSONByte.leftBrace else {
@@ -94,9 +140,12 @@ private struct JSONSchemaParser {
 
     let rootShape = try parseValue(path: [], depth: 1, requirement: .object)
     try skipWhitespace()
-    guard index == bytes.count, sawRetcode, sawData, sawGameBranches,
-      let gameBranchEntryCount
-    else {
+    guard index == bytes.count, sawRetcode, sawData else {
+      throw ManifestSamplingError.malformedJSON
+    }
+    if requiredAnchors == .branches,
+      !sawGameBranches || gameBranchEntryCount == nil
+    {
       throw ManifestSamplingError.malformedJSON
     }
 
@@ -115,7 +164,7 @@ private struct JSONSchemaParser {
     } else {
       safeReport = nil
     }
-    return JSONValueFreeShape(
+    return JSONParsedValueFreeShape(
       policyVersion: Self.policyVersion,
       sha256: digest,
       gameBranchEntryCount: gameBranchEntryCount,
@@ -639,6 +688,18 @@ private struct JSONSchemaParser {
 private struct JSONShapeBuild {
   let digest: Data
   let reportNode: SafeJSONShapeNode?
+}
+
+private struct JSONParsedValueFreeShape {
+  let policyVersion: UInt8
+  let sha256: String
+  let gameBranchEntryCount: UInt64?
+  let safeReport: SafeJSONShapeReport?
+}
+
+private enum JSONRequiredAnchors {
+  case branches
+  case rootData
 }
 
 private struct JSONShapeKeyMaterial {

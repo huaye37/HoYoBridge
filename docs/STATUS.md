@@ -43,6 +43,7 @@
 37. A0 branch-only discovery sampler：独立非 library-product `ManifestSamplingCore`、`bridge-manifest-sample plan`、policy SHA + exact environment 双门、固定 CN branch GET、ephemeral single-task transport、redirect/auth/content metadata 失败关闭、cookie no-send/no-store、1 MiB streaming cap、duplicate-aware RFC 8259 scanner，以及绑定 request/policy/body/shape identity 与 branch count 的脱敏 receipt。
 38. A1b safe shape report：strict parser 可选生成只含 known key name、unknown decoded-key SHA-256 与 scalar kind 的递归树；object 保留字段相关性，array 只保留 sorted unique child shapes，并以 4,096 nodes / 256 array shapes / 1,024 unknown keys / 256 KiB canonical report caps 整体失败关闭。独立 plan/command/gate 经 mock 验证后完成一次 receipt-only live 并硬停止，无 credential capability。
 39. strict CN branch semantic decoder：detached body → scanner/A1 shape/A1b report exact pins → private DTO → fixed game ID 与 bounded opaque main slot values；输出 internal non-Encodable/redacted capability，binding 覆盖 request/transport/body/shape/report/slot。当前 mock-only，无 CLI/live/getBuild consumer。
+40. root-data JSON shape scanner：为未来 getBuild response 提供 `retcode == 0` + `data` object anchor，不要求 `game_branches`；继续复用 strict JSON、shape/report limits、known vector 与取消边界。当前 mock-only，未接 getBuild transport。
 
 ## 真实状态
 
@@ -76,7 +77,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe`、`bridge-catalog` 和非产品采样 executable `bridge-manifest-sample`，尚无图形应用包。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：36 个测试套件、296 项测试全部通过；fixture loader 9项覆盖 pinned local byte loading；A0 sampler 22项覆盖双门零网络、固定请求、stream/header/redirect/auth/final URL、无应用层 retry/cancel/canary，以及 RFC 8259 duplicate/limits/value-free recursive shape known vector；A1b 9项覆盖独立 canonical vector、known/unknown key 脱敏、元素相关性、limits、取消/并发，以及独立 plan/gate/单 fixed request/receipt-only stop；semantic decoder 4项覆盖 exact pins/value rejects/owned snapshot/binding/cancel/concurrency/redaction。测试本身不触网；两次 A1 与一次 A1b 是独立受控执行，成功 receipt 仍不等于官方真实性、profile、production full decoder 或游戏兼容性证明。
+- `env -u PROTOC_PATH swift test`：37 个测试套件、299 项测试全部通过；fixture loader 9项覆盖 pinned local byte loading；A0 sampler 22项覆盖双门零网络、固定请求、stream/header/redirect/auth/final URL、无应用层 retry/cancel/canary，以及 RFC 8259 duplicate/limits/value-free recursive shape known vector；A1b 9项覆盖独立 canonical vector、known/unknown key 脱敏、元素相关性、limits、取消/并发，以及独立 plan/gate/单 fixed request/receipt-only stop；semantic decoder 4项覆盖 exact pins/value rejects/owned snapshot/binding/cancel/concurrency/redaction；root-data scanner 3项覆盖 build-style anchors/known vector/value-free determinism/cancel。测试本身不触网；两次 A1 与一次 A1b 是独立受控执行，成功 receipt 仍不等于官方真实性、profile、production full decoder 或游戏兼容性证明。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 

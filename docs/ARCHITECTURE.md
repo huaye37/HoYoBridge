@@ -97,6 +97,11 @@ pin 绑定。game ID 必须精确等于固定 request，opaque values 只做非�
 slot values；类型不 Encodable/Decodable 且 description/debug/Mirror 脱敏。当前没有 CLI/live/getBuild
 consumer，Swift `String` 也不承诺内存 zeroize。
 
+未来 getBuild response 不复用 branches anchor：同一 scanner 已新增 root-data 模式，只要求 root
+`retcode == 0` 与 `data` object，并继续执行完整 RFC 8259/duplicate/limits/value-free report；它不要求
+`data.game_branches`。该模式目前只有独立 known vector、anchor reject、value-free determinism 与取消测试，
+尚未接任何 getBuild URLSession task。
+
 ## Manifest zstd 字节门
 
 SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。
