@@ -144,8 +144,10 @@ policy `32809f02f6843c6f8f9ea931f18c25d1bb68f3f410b286b46b79405eb64aff8b`。
 `StrictMainManifestRequestDecoder` 重新绑定 fresh branch tag、build shape/report、unique game、manifest ID
 和 origin pin，但返回类型不可编码且脱敏。metadata transport 在第三个 GET 收到 exact
 final URL/status 与 headers 后立即取消 body 交付；未知 Content-Type/Encoding 只输出规范化值 SHA，
-receipt 只留请求 path SHA 与 safe header classifications。当前 5 项测试全为 mock/tripwire，尚未
-执行该 manifest metadata live GET。
+receipt 只留请求 path SHA 与 safe header classifications。一次受控 live 以三个 GET 完成，
+第三响应为 `application/octet-stream`、Content-Encoding absent、declared length `8,521,303`、
+request path SHA `ce154736f9d4cd8d3355c17101f99526ccd3a67772cf04defdd362afbf6cfea8`，
+且 `responseBodyAccepted=false`。本阶段没有读取、保存或解压 manifest body。
 
 ## Manifest zstd 字节门
 

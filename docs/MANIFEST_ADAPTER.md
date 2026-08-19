@@ -314,7 +314,12 @@ game selection，并将 manifest ID/url_prefix 与 exact origin pin 绑定为 no
 request reference。metadata transport 只在第三个 GET 的 exact final URL/200 后分类
 Content-Type、Content-Encoding 与 Content-Length；unknown type/encoding 只输出 normalized SHA，然后在
 body 交付前取消。receipt 不含 manifest ID、完整 request path/header/body，也不产生 zstd/protobuf
-capability。当前 5 项 mock/tripwire 测试通过，未执行该 live metadata GET。
+capability。5 项 mock/tripwire 测试通过后，一次受控 live 执行三个 GET；第三响应
+status `200`、Content-Type `application/octet-stream`、Content-Encoding absent、Content-Length
+`8,521,303`、request path SHA-256
+`ce154736f9d4cd8d3355c17101f99526ccd3a67772cf04defdd362afbf6cfea8`、observedAt
+`1787136897`、`requestCount=3` 且 `responseBodyAccepted=false`。branch/build evidence 仍与前次一致；
+未接受、保存、hash 或解压 manifest body。
 
 ## Canonical descriptor-only decoder
 
