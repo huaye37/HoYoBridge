@@ -207,9 +207,11 @@ A1b 的 safe shape report core 继续使用同一 strict parser，不创建通�
 作为可输出的 known schema key；其他 decoded key 立即替换为小写 SHA-256。scalar 只输出
 `string/number/boolean/null` kind；object fields 按既有 key identity/child shape 排序，array 只输出
 sorted unique element shapes。默认 report cap 为 4,096 nodes、256 unique array shapes、1,024 unknown
-keys 和 256 KiB canonical bytes，任一超限均整体返回 `shape-report-limit`，不会输出部分树。该 core
-目前只有 mock/known-vector 测试；没有 A1b command/live report，不解析或输出 credential，也不会产生
-semantic branch/getBuild capability。
+keys 和 256 KiB canonical bytes，任一超限均整体返回 `shape-report-limit`，不会输出部分树。
+`plan-branches-shape-cn` / `sample-branches-shape-cn` 使用独立 `ALLOW_BRANCH_CN_SHAPE_V1` gate；plan
+绑定 known-key allowlist、prior A1 shape/count、report/receipt caps 与 receipt-only 硬停止。当前只有
+mock/known-vector 测试，尚未执行 A1b live；它不解析或输出 credential，也不会产生 semantic
+branch/getBuild capability。
 
 ## Canonical descriptor-only decoder
 

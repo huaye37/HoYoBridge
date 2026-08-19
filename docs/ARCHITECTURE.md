@@ -80,8 +80,10 @@ A1b 的 safe shape report core 复用同一次 strict parse：known-key policy v
 名称，其他 decoded UTF-8 key 只输出小写 SHA-256；scalar 只输出 kind，不输出 value 或 length。object
 按既有 key identity → child shape 排序，array 按 child shape digest 排序去重，因此不会丢失元素内字段
 相关性，也不把重复数量写进 schema。默认 report cap 为 4,096 nodes、256 unique array shapes、1,024
-unknown keys 和 256 KiB canonical bytes；超限不返回截断树。该能力目前只有 mock/known-vector 测试，
-尚无 A1b CLI、live report、semantic branch capability 或 getBuild 接线。
+unknown keys 和 256 KiB canonical bytes；超限不返回截断树。独立 `plan-branches-shape-cn` /
+`sample-branches-shape-cn` 使用 `ALLOW_BRANCH_CN_SHAPE_V1` gate，plan 绑定 known-key allowlist、prior
+A1 shape/count、report/receipt caps 与 `receiptOnlyNoCapabilityNoFollowup`。当前仅 mock 验证，尚未执行
+A1b live，也没有 semantic branch capability 或 getBuild 接线。
 
 ## Manifest zstd 字节门
 

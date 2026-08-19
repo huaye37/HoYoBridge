@@ -119,6 +119,7 @@ package enum ManifestSamplingCanonicalJSON {
 
 package struct BranchDiscoveryClient: @unchecked Sendable {
   package static let requiredNetworkGate = "ALLOW_BRANCH_CN_V1"
+  package static let requiredShapeReportNetworkGate = "ALLOW_BRANCH_CN_SHAPE_V1"
   package static let networkGateEnvironmentKey = "MGB_MANIFEST_SAMPLE_NETWORK"
   package static let maximumResponseBytes: UInt64 = 1 * 1_024 * 1_024
 
@@ -143,6 +144,10 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     BranchDiscoveryProfile.cn.plan
   }
 
+  package static func shapeReportPlan() -> BranchShapeReportPlan {
+    BranchShapeDiscoveryProfile.plan
+  }
+
   package func sampleCN(
     acknowledgedPlanSHA256: String,
     networkGate: String?
@@ -154,6 +159,88 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     else {
       throw ManifestSamplingError.executionGateClosed
     }
+    let result = try await sample(
+      profile: BranchTransportProfile(
+        profileID: profile.profileID,
+        url: profile.url,
+        requestIdentitySHA256: profile.requestIdentitySHA256,
+        policySHA256: profile.plan.policySHA256
+      ),
+      reportLimits: nil
+    )
+    return BranchDiscoveryReceipt(
+      schemaVersion: 1,
+      profileID: result.profileID,
+      requestIdentitySHA256: result.requestIdentitySHA256,
+      policySHA256: result.policySHA256,
+      statusCode: result.statusCode,
+      observedAtUnixSeconds: result.observedAtUnixSeconds,
+      bodySHA256: result.bodySHA256,
+      byteSize: result.byteSize,
+      valueFreeShapePolicyVersion: result.shape.policyVersion,
+      valueFreeShapeSHA256: result.shape.sha256,
+      gameBranchEntryCount: result.shape.gameBranchEntryCount
+    )
+  }
+
+  package func sampleCNShapeReport(
+    acknowledgedPlanSHA256: String,
+    networkGate: String?
+  ) async throws -> BranchShapeReportReceipt {
+    try Task.checkCancellation()
+    let plan = BranchShapeDiscoveryProfile.plan
+    guard networkGate == Self.requiredShapeReportNetworkGate,
+      acknowledgedPlanSHA256 == plan.policySHA256
+    else {
+      throw ManifestSamplingError.executionGateClosed
+    }
+    let base = BranchDiscoveryProfile.cn
+    let result = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID,
+        url: base.url,
+        requestIdentitySHA256: plan.requestIdentitySHA256,
+        policySHA256: plan.policySHA256
+      ),
+      reportLimits: .standard
+    )
+    guard let report = result.shape.safeReport else {
+      throw ManifestSamplingError.shapeReportLimit
+    }
+    let receipt = BranchShapeReportReceipt(
+      schemaVersion: 1,
+      profileID: result.profileID,
+      requestIdentitySHA256: result.requestIdentitySHA256,
+      policySHA256: result.policySHA256,
+      statusCode: result.statusCode,
+      observedAtUnixSeconds: result.observedAtUnixSeconds,
+      bodySHA256: result.bodySHA256,
+      byteSize: result.byteSize,
+      valueFreeShapePolicyVersion: result.shape.policyVersion,
+      valueFreeShapeSHA256: result.shape.sha256,
+      gameBranchEntryCount: result.shape.gameBranchEntryCount,
+      reportPolicyVersion: report.policyVersion,
+      reportSHA256: report.sha256,
+      canonicalReportByteSize: report.canonicalByteSize,
+      matchesPriorShape: BranchShapeDiscoveryProfile.matchesPriorShape(
+        policyVersion: result.shape.policyVersion,
+        sha256: result.shape.sha256,
+        gameBranchEntryCount: result.shape.gameBranchEntryCount
+      ),
+      shape: report.root
+    )
+    let canonical = try ManifestSamplingCanonicalJSON.encode(receipt)
+    guard canonical.count <= BranchShapeDiscoveryProfile.maximumCanonicalReceiptBytes else {
+      throw ManifestSamplingError.shapeReportLimit
+    }
+    return receipt
+  }
+
+  private func sample(
+    profile: BranchTransportProfile,
+    reportLimits: SafeJSONShapeReportLimits?
+  ) async throws -> BranchTransportResult {
+    try Task.checkCancellation()
 
     var request = URLRequest(url: profile.url)
     request.httpMethod = "GET"
@@ -171,7 +258,11 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
 
     let baseConfiguration = configuration ?? URLSessionConfiguration.ephemeral
     let sessionConfiguration = Self.makeSessionConfiguration(baseConfiguration)
-    let delegate = BranchDiscoveryDelegate(profile: profile, now: now)
+    let delegate = BranchDiscoveryDelegate(
+      profile: profile,
+      reportLimits: reportLimits,
+      now: now
+    )
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
     queue.qualityOfService = .utility
@@ -237,7 +328,7 @@ enum BranchDiscoveryAuthenticationPolicy {
   }
 }
 
-private struct BranchDiscoveryProfile: Sendable {
+struct BranchDiscoveryProfile: Sendable {
   static let cn = BranchDiscoveryProfile()
 
   let profileID = "yaagl-ca78abc-cn-getGameBranches-a1"
@@ -410,10 +501,31 @@ extension BranchDiscoveryPlan {
   }
 }
 
+private struct BranchTransportProfile: Sendable {
+  let profileID: String
+  let url: URL
+  let requestIdentitySHA256: String
+  let policySHA256: String
+}
+
+private struct BranchTransportResult: Sendable {
+  let profileID: String
+  let requestIdentitySHA256: String
+  let policySHA256: String
+  let statusCode: UInt16
+  let observedAtUnixSeconds: Int64
+  let bodySHA256: String
+  let byteSize: UInt64
+  let shape: JSONValueFreeShape
+}
+
+extension BranchTransportResult: ManifestSamplingRedactedValue {}
+
 private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
   URLSessionTaskDelegate, @unchecked Sendable
 {
-  private let profile: BranchDiscoveryProfile
+  private let profile: BranchTransportProfile
+  private let reportLimits: SafeJSONShapeReportLimits?
   private let now: @Sendable () -> Date
   private let lock = NSLock()
   private var body = Data()
@@ -421,17 +533,22 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
   private var expectedContentLength: UInt64?
   private var receivedResponse = false
   private var terminalError: (any Error)?
-  private var continuation: CheckedContinuation<BranchDiscoveryReceipt, any Error>?
-  private var completion: Result<BranchDiscoveryReceipt, any Error>?
+  private var continuation: CheckedContinuation<BranchTransportResult, any Error>?
+  private var completion: Result<BranchTransportResult, any Error>?
   private let cancellationToken = SamplingCancellationToken()
 
-  init(profile: BranchDiscoveryProfile, now: @escaping @Sendable () -> Date) {
+  init(
+    profile: BranchTransportProfile,
+    reportLimits: SafeJSONShapeReportLimits?,
+    now: @escaping @Sendable () -> Date
+  ) {
     self.profile = profile
+    self.reportLimits = reportLimits
     self.now = now
     body.reserveCapacity(64 * 1_024)
   }
 
-  func run(_ task: URLSessionDataTask) async throws -> BranchDiscoveryReceipt {
+  func run(_ task: URLSessionDataTask) async throws -> BranchTransportResult {
     try await withCheckedThrowingContinuation { continuation in
       lock.lock()
       if let completion {
@@ -587,6 +704,7 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
       let bodySHA256 = hasher.finalize().map { String(format: "%02x", $0) }.joined()
       let fingerprint = try StrictJSONSchemaScanner.scan(
         body,
+        reportLimits: reportLimits,
         cancellationCheck: cancellationToken.check
       )
       let observedAt = now().timeIntervalSince1970
@@ -595,18 +713,15 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
       else {
         throw ManifestSamplingError.transportFailure
       }
-      let receipt = BranchDiscoveryReceipt(
-        schemaVersion: 1,
+      let receipt = BranchTransportResult(
         profileID: profile.profileID,
         requestIdentitySHA256: profile.requestIdentitySHA256,
-        policySHA256: profile.plan.policySHA256,
+        policySHA256: profile.policySHA256,
         statusCode: 200,
         observedAtUnixSeconds: Int64(observedAt),
         bodySHA256: bodySHA256,
         byteSize: UInt64(body.count),
-        valueFreeShapePolicyVersion: fingerprint.policyVersion,
-        valueFreeShapeSHA256: fingerprint.sha256,
-        gameBranchEntryCount: fingerprint.gameBranchEntryCount
+        shape: fingerprint
       )
       body.removeAll(keepingCapacity: false)
       finish(.success(receipt))
@@ -649,7 +764,7 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
     lock.unlock()
   }
 
-  private func finish(_ result: Result<BranchDiscoveryReceipt, any Error>) {
+  private func finish(_ result: Result<BranchTransportResult, any Error>) {
     if case .failure = result { body.removeAll(keepingCapacity: false) }
     lock.lock()
     guard completion == nil else {

@@ -9,16 +9,29 @@ package enum ManifestSampleCommandRunner {
     if arguments == ["plan"] {
       return try ManifestSamplingCanonicalJSON.encode(BranchDiscoveryClient.plan())
     }
+    if arguments == ["plan-branches-shape-cn"] {
+      return try ManifestSamplingCanonicalJSON.encode(BranchDiscoveryClient.shapeReportPlan())
+    }
     guard arguments.count == 3,
-      arguments[0] == "sample-branches-cn",
       arguments[1] == "--ack"
     else {
       throw ManifestSamplingError.invalidCommand
     }
-    let receipt = try await client.sampleCN(
-      acknowledgedPlanSHA256: arguments[2],
-      networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey]
-    )
-    return try ManifestSamplingCanonicalJSON.encode(receipt)
+    switch arguments[0] {
+    case "sample-branches-cn":
+      let receipt = try await client.sampleCN(
+        acknowledgedPlanSHA256: arguments[2],
+        networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey]
+      )
+      return try ManifestSamplingCanonicalJSON.encode(receipt)
+    case "sample-branches-shape-cn":
+      let receipt = try await client.sampleCNShapeReport(
+        acknowledgedPlanSHA256: arguments[2],
+        networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey]
+      )
+      return try ManifestSamplingCanonicalJSON.encode(receipt)
+    default:
+      throw ManifestSamplingError.invalidCommand
+    }
   }
 }
