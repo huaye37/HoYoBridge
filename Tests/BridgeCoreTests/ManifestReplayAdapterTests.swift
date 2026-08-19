@@ -13,14 +13,14 @@ struct ManifestReplayAdapterTests {
     let unpublishedRequest = try fixtureRequest(
       "preload-unpublished", intent: .preDownload(from: nil))
     let unavailableRequest = try fixtureRequest(
-      "patch-unavailable", intent: .update(from: source))
+      "ldiff-unavailable", intent: .update(from: source))
     let fixtures = try [
       makeFixture(
         request: availableRequest,
         candidate: makeInspection(
           request: availableRequest, availability: .available,
           officialVersion: target, target: makeBuild(target),
-          patch: makePatch(source: source, target: target),
+          selectedLdiff: makeLdiff(source: source, target: target),
           artifactKinds: [
             .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
             .fixtureDescriptor,
@@ -29,7 +29,7 @@ struct ManifestReplayAdapterTests {
         request: upToDateRequest,
         candidate: makeInspection(
           request: upToDateRequest, availability: .upToDate,
-          officialVersion: target, target: makeBuild(target), patch: nil,
+          officialVersion: target, target: makeBuild(target), selectedLdiff: nil,
           artifactKinds: [
             .branchResponse, .buildResponse, .chunkManifest, .fixtureDescriptor,
           ])),
@@ -37,15 +37,15 @@ struct ManifestReplayAdapterTests {
         request: unpublishedRequest,
         candidate: makeInspection(
           request: unpublishedRequest, availability: .preDownloadNotPublished,
-          officialVersion: target, target: nil, patch: nil,
+          officialVersion: target, target: nil, selectedLdiff: nil,
           artifactKinds: [.branchResponse, .fixtureDescriptor])),
       makeFixture(
         request: unavailableRequest,
         candidate: makeInspection(
-          request: unavailableRequest, availability: .directPatchUnavailable,
-          officialVersion: target, target: makeBuild(target), patch: nil,
+          request: unavailableRequest, availability: .directLdiffUnavailable,
+          officialVersion: target, target: makeBuild(target), selectedLdiff: nil,
           artifactKinds: [
-            .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+            .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
             .fixtureDescriptor,
           ])),
     ]
@@ -59,7 +59,7 @@ struct ManifestReplayAdapterTests {
     }
     #expect(
       availabilities == [
-        .available, .upToDate, .preDownloadNotPublished, .directPatchUnavailable,
+        .available, .upToDate, .preDownloadNotPublished, .directLdiffUnavailable,
       ])
   }
 
@@ -73,7 +73,7 @@ struct ManifestReplayAdapterTests {
       candidate: makeInspection(
         request: request, availability: .available,
         officialVersion: official, preDownloadVersion: target,
-        target: makeBuild(target), patch: nil,
+        target: makeBuild(target), selectedLdiff: nil,
         artifactKinds: [.branchResponse, .buildResponse, .chunkManifest, .fixtureDescriptor]))
     let adapter = ManifestReplayAdapter(registry: try ManifestReplayRegistry([fixture]))
 
@@ -81,11 +81,11 @@ struct ManifestReplayAdapterTests {
     #expect(result == fixture.inspection)
     #expect(result.branches.preDownloadVersion == target)
     #expect(result.target?.targetVersion == target)
-    #expect(result.patch == nil)
+    #expect(result.selectedLdiff == nil)
   }
 
   @Test
-  func replaysAvailablePreDownloadWithExactSourcePatch() async throws {
+  func replaysAvailablePreDownloadWithExactSourceLdiff() async throws {
     let source = try GameVersion("2.0.0")
     let target = try GameVersion("2.1.0-pre")
     let request = try fixtureRequest(
@@ -95,7 +95,7 @@ struct ManifestReplayAdapterTests {
       candidate: makeInspection(
         request: request, availability: .available,
         officialVersion: source, preDownloadVersion: target,
-        target: makeBuild(target), patch: makePatch(source: source, target: target),
+        target: makeBuild(target), selectedLdiff: makeLdiff(source: source, target: target),
         artifactKinds: [
           .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
           .fixtureDescriptor,
@@ -105,8 +105,8 @@ struct ManifestReplayAdapterTests {
     let result = try await adapter.inspect(request)
     #expect(result == fixture.inspection)
     #expect(result.branches.preDownloadVersion == target)
-    #expect(result.patch?.sourceVersion == source)
-    #expect(result.patch?.targetVersion == target)
+    #expect(result.selectedLdiff?.sourceVersion == source)
+    #expect(result.selectedLdiff?.targetVersion == target)
   }
 
   @Test
@@ -118,7 +118,7 @@ struct ManifestReplayAdapterTests {
       cachePolicy: .fixtureOnly(id: id))
     let candidate = try makeInspection(
       request: exact, availability: .available,
-      officialVersion: target, target: makeBuild(target), patch: nil,
+      officialVersion: target, target: makeBuild(target), selectedLdiff: nil,
       artifactKinds: [.branchResponse, .buildResponse, .chunkManifest, .fixtureDescriptor])
     let fixture = try ManifestReplayFixture.make(
       fixtureID: id, expectedRequest: exact, candidate: candidate)
@@ -173,7 +173,7 @@ struct ManifestReplayAdapterTests {
     let request = try fixtureRequest(id.value, intent: .full)
     let candidate = try makeInspection(
       request: request, availability: .available,
-      officialVersion: targetVersion, target: makeBuild(targetVersion), patch: nil,
+      officialVersion: targetVersion, target: makeBuild(targetVersion), selectedLdiff: nil,
       artifactKinds: [.branchResponse, .buildResponse, .chunkManifest, .fixtureDescriptor])
 
     let validSummary = try #require(candidate.target?.categories[.game])
@@ -188,7 +188,7 @@ struct ManifestReplayAdapterTests {
     let forgedInspection = ManifestInspection(
       release: candidate.release, intent: candidate.intent,
       availability: candidate.availability, branches: candidate.branches,
-      target: forgedTarget, patch: candidate.patch, origin: candidate.origin,
+      target: forgedTarget, selectedLdiff: candidate.selectedLdiff, origin: candidate.origin,
       evidence: candidate.evidence, observations: candidate.observations)
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestReplayFixture.make(
@@ -205,7 +205,8 @@ struct ManifestReplayAdapterTests {
     let unsorted = ManifestInspection(
       release: candidate.release, intent: candidate.intent,
       availability: candidate.availability, branches: candidate.branches,
-      target: candidate.target, patch: candidate.patch, origin: candidate.origin,
+      target: candidate.target, selectedLdiff: candidate.selectedLdiff,
+      origin: candidate.origin,
       evidence: unsortedEvidence, observations: candidate.observations)
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestReplayFixture.make(
@@ -216,7 +217,8 @@ struct ManifestReplayAdapterTests {
       release: candidate.release,
       intent: .preDownload(from: nil),
       availability: candidate.availability,
-      branches: candidate.branches, target: candidate.target, patch: candidate.patch,
+      branches: candidate.branches, target: candidate.target,
+      selectedLdiff: candidate.selectedLdiff,
       origin: candidate.origin, evidence: candidate.evidence,
       observations: candidate.observations)
     #expect(throws: ManifestAdapterError.invalidManifest) {
@@ -226,30 +228,30 @@ struct ManifestReplayAdapterTests {
   }
 
   @Test
-  func rejectsLegacyDirectUnavailableEvidenceSet() throws {
-    let id = try ManifestFixtureID("legacy-unavailable")
+  func rejectsDirectUnavailableExtraDiffEvidence() throws {
+    let id = try ManifestFixtureID("unavailable-extra-diff")
     let source = try GameVersion("1.0.0")
     let target = try GameVersion("2.0.0")
     let request = try fixtureRequest(id.value, intent: .update(from: source))
     let current = try makeInspection(
-      request: request, availability: .directPatchUnavailable,
-      officialVersion: target, target: makeBuild(target), patch: nil,
+      request: request, availability: .directLdiffUnavailable,
+      officialVersion: target, target: makeBuild(target), selectedLdiff: nil,
       artifactKinds: [
-        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
         .fixtureDescriptor,
       ])
-    let legacy = ManifestInspection(
+    let extraDiff = ManifestInspection(
       release: current.release, intent: current.intent,
       availability: current.availability, branches: current.branches,
-      target: current.target, patch: current.patch, origin: current.origin,
+      target: current.target, selectedLdiff: current.selectedLdiff, origin: current.origin,
       evidence: try evidence([
-        .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
         .fixtureDescriptor,
       ]), observations: current.observations)
 
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestReplayFixture.make(
-        fixtureID: id, expectedRequest: request, candidate: legacy)
+        fixtureID: id, expectedRequest: request, candidate: extraDiff)
     }
   }
 
@@ -261,7 +263,7 @@ struct ManifestReplayAdapterTests {
       request: request,
       candidate: makeInspection(
         request: request, availability: .available,
-        officialVersion: target, target: makeBuild(target), patch: nil,
+        officialVersion: target, target: makeBuild(target), selectedLdiff: nil,
         artifactKinds: [.branchResponse, .buildResponse, .chunkManifest, .fixtureDescriptor]))
     let adapter = ManifestReplayAdapter(registry: try ManifestReplayRegistry([fixture]))
 
@@ -294,7 +296,7 @@ struct ManifestReplayAdapterTests {
       request: request,
       candidate: makeInspection(
         request: request, availability: .available,
-        officialVersion: target, target: makeBuild(target), patch: nil,
+        officialVersion: target, target: makeBuild(target), selectedLdiff: nil,
         artifactKinds: [.branchResponse, .buildResponse, .chunkManifest, .fixtureDescriptor]))
     let registry = try ManifestReplayRegistry([fixture])
     let adapter = ManifestReplayAdapter(registry: registry)
@@ -344,7 +346,7 @@ struct ManifestReplayAdapterTests {
     officialVersion: GameVersion,
     preDownloadVersion: GameVersion? = nil,
     target: BuildManifest?,
-    patch: PatchManifest?,
+    selectedLdiff: LdiffSelection?,
     artifactKinds: [ManifestEvidenceArtifactKind]
   ) throws -> ManifestInspection {
     guard case .fixtureOnly(let id) = request.cachePolicy else {
@@ -359,7 +361,7 @@ struct ManifestReplayAdapterTests {
       availability: availability,
       branches: branch,
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       origin: .fixture(id),
       evidence: evidence(artifactKinds),
       observations: []
@@ -379,19 +381,15 @@ struct ManifestReplayAdapterTests {
       targetVersion: target, categories: [.game: game])
   }
 
-  private func makePatch(
+  private func makeLdiff(
     source: GameVersion,
     target: GameVersion
-  ) throws -> PatchManifest {
-    let sizes = try ManifestInspectionFactory.makeDiffSizeSummary(
-      selectedPatchObjectBytes: 100,
-      estimatedDownloadBytes: 100,
-      confidence: .lowerBound
-    )
-    let game = try ManifestInspectionFactory.makeDiffManifest(
-      changedFileCount: 1, deletedFileCount: 1, patchReferenceCount: 1,
-      uniquePatchObjectCount: 1, sizes: sizes)
-    return try ManifestInspectionFactory.makePatchManifest(
+  ) throws -> LdiffSelection {
+    let game = try ManifestInspectionFactory.makeLdiffSelectionSummary(
+      manifestFileRecordCount: 2, selectedPatchFileCount: 1,
+      fileRecordsWithoutSelectedPatchCount: 1, selectedDeletionCount: 1,
+      uniquePatchObjectCount: 1, selectedPatchObjectBytes: 100)
+    return try ManifestInspectionFactory.makeLdiffSelection(
       sourceVersion: source, targetVersion: target, categories: [.game: game])
   }
 

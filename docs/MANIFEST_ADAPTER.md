@@ -86,7 +86,7 @@ public struct ManifestInspection: Equatable, Sendable {
   public let availability: ManifestAvailability
   public let branches: BranchSummary
   public let target: BuildManifest?
-  public let patch: PatchManifest?
+  public let selectedLdiff: LdiffSelection?
   public let origin: ManifestDataOrigin
   public let evidence: ManifestEvidence
   public let observations: [ManifestObservation]
@@ -95,14 +95,14 @@ public struct ManifestInspection: Equatable, Sendable {
 
 - `BranchSummary` 只含正式版和预下载版的 opaque tag，不暴露 branch、package、password。
 - `BuildManifest` 含目标 tag、按类别解析的 `ChunkManifest` 和大小统计。
-- `PatchManifest` 含来源/目标 tag、按类别解析的 `DiffManifest` 和大小统计。
+- `LdiffSelection` 含来源/目标 tag，以及按类别从 wire ldiff 中筛出的选择摘要。
 - `ManifestAvailability` 区分 `available`、`upToDate`、
-  `preDownloadNotPublished`、`directPatchUnavailable`；不静默改成另一种操作。
+  `preDownloadNotPublished`、`directLdiffUnavailable`；不静默改成另一种操作。
 - `ManifestDataOrigin` 明确是 `live`、`freshCache` 或 `fixture(id)`，缓存结果不得伪装成 live。
 - `ManifestEvidence` 记录 endpoint profile revision、观测时间、响应/manifest SHA-256 和
   schema baseline ID；这些是本地证据，不是官方签名。
 
-首批 `ChunkManifest` / `DiffManifest` 只有 count 与 size summary，不暴露文件、chunk、patch object、
+public `ChunkManifest` / `LdiffSelectionSummary` 只有 count/byte summary，不暴露文件、chunk、patch object、
 MD5、URL 或路径等 leaf 数据。所有 output 的 memberwise initializer 保持 internal，由
 `ManifestInspectionFactory` 统一构造；公开调用方只能创建 `GameVersion`、fixture ID 和 inspection
 request。`GameVersion` 是 1–128 UTF-8 bytes、NFC、无首尾空白/控制字符的 opaque 值，不实现
@@ -114,27 +114,30 @@ SemVer 排序。
 
 - chunk summary 要求 referenced bytes 不小于 unique bytes；普通文件数和 target installed bytes
   非零，reference/unique count 与对象字节是否为零保持一致。
-- diff summary 的 `.exact`/`.lowerBound` 必须提供 estimate 且不小于 selected patch object bytes；
-  `.unknown` 必须没有 estimate。changed/delete-only 与 patch reference/object bytes 必须一致。
-- build/patch categories 必须精确为 `.game`；patch source 与 target 不得相同。
+- ldiff summary 精确包含 `manifestFileRecordCount`、`selectedPatchFileCount`、
+  `fileRecordsWithoutSelectedPatchCount`、`selectedDeletionCount`、`uniquePatchObjectCount`、
+  `selectedPatchObjectBytes` 六字段；前两类 file count 相加必须等于 manifest record count，selected
+  object count/bytes 与 selected file count 必须一致，总 records + deletions 不超过 100,000。
+- build/ldiff categories 必须精确为 `.game`；ldiff source 与 target 不得相同。empty selection 六字段
+  全零是合法值，不等于 up-to-date，也不等于整体更新下载 0 bytes。
 - observation code 必须是有界安全 ASCII，按 code 排序且唯一；公开 observation 不含 message/value。
 - evidence profile revision 非零、artifact kind 唯一、每项 byte size 非零、SHA-256 规范化为小写；
   schema baseline 是有界安全 ASCII，若有 expiresAt 则必须晚于 observedAt。
 
 四种 availability 不会自动互换：
 
-- `available` 必须有正确 slot 的 target；full 和 `preDownload(nil)` 不得有 patch，带来源版本的
-  update/pre-download 必须有精确 source/target patch。
-- `upToDate` 必须有 target、无 patch，且请求 source 与 target 完全相等。
-- `preDownloadNotPublished` 只能用于 pre-download，pre-download branch、target、patch 都为空。
-- `directPatchUnavailable` 必须有 source 和 target、两者不等、patch 为空，并精确保留
-  patch-response 与 diff-manifest evidence。它表示 ldiff 已成功取得和解析、但 requested source
-  在内容中缺失；不能静默回退完整下载。
+- `available` 必须有正确 slot 的 target；full 和 `preDownload(nil)` 不得有 selected ldiff，带来源
+  版本的 update/pre-download 必须有精确 source/target `selectedLdiff`，即使 selection 为空。
+- `upToDate` 必须有 target、无 selected ldiff，且请求 source 与 target 完全相等。
+- `preDownloadNotPublished` 只能用于 pre-download，pre-download branch、target、selected ldiff 为空。
+- `directLdiffUnavailable` 必须有 source 和 target、两者不等、selected ldiff 为空；其唯一当前语义是
+  patch response 没有 ldiff descriptor，因此 evidence 只含 patch-response，不含 diff-manifest。
 
 cache policy、origin 与 evidence 也精确绑定：fixture-only 只能返回相同 fixture ID 且必须包含
 fixture descriptor；fresh-cache age 不能超过 max age，`observedAt + age` 必须有限且严格早于
 expiresAt，并且不能带 fixture evidence；reload-ignoring-cache 只能对应 live origin。artifact kind
-集合必须与 availability/target/patch 精确一致，不能少报或混入额外来源。
+集合必须与 availability/target/selectedLdiff 精确一致，不能少报或混入额外来源。任何非 nil
+selection 都必须同时有 patch-response 与 diff-manifest；direct-unavailable 只有 patch-response。
 
 公开 output 字段已测试不含 URL、password、package、header、path、token、cookie、message、MD5、
 object ID 或 branch ID 等敏感命名。
@@ -163,21 +166,20 @@ internal `ManifestReplayDescriptorDecoder` 只读取 fixture descriptor 的 summ
 - 只用 private `Codable` DTO 接触不可信 JSON。
 - 重新以 `JSONEncoder(sortedKeys, withoutEscapingSlashes)` 编码后必须与原 bytes 完全相等。
 - 因此拒绝 leading/trailing whitespace、unknown/duplicate key、显式 null 与字段省略差异、key
-  重排和 escaped slash；schema version 当前固定为 1。
+  重排和 escaped slash；breaking migration 后 schema version 固定为 2，v1 直接拒绝。
 
 decoder 只接受 release `genshinOfficialCN` 和 categories `["game"]`，fixture ID/request/version/
 summary/evidence metadata/observations 都重新走现有 validated initializer/factory。observations 最多
 256 个；profile revision 非零；Unix 时间在 0…9999-12-31 范围，expiresAt 若存在必须晚于
 observedAt。
 
-target 与 patch 的版本身份不从 descriptor 的 summary DTO 自由输入：full/update target 由 official
-slot 派生，pre-download target 由 pre-download slot 派生；patch source 由 intent source 派生，
-target 仍来自 slot。随后调用 `validateInspectionShape`，覆盖 7 种 full/update/pre-download shape。
+target 与 selected ldiff 的版本身份不从 descriptor summary 自由输入：full/update target 由 official
+slot 派生，pre-download target 由 pre-download slot 派生；ldiff source 由 intent source 派生，
+target 仍来自 slot。v2 使用 `selectedLdiff` 六字段 DTO；旧 v1 或旧 `patch` 字段不做兼容转换。
 
-`expectedEvidenceArtifactKinds` 由 availability/target/patch 形状确定性派生，顺序固定为 branch、
-build、patch、chunk、diff，且不含 fixture descriptor 本身。尤其
-`directPatchUnavailable` 派生 patch-response + diff-manifest，保持“已解析 diff 但 source 缺失”的
-provenance。
+`expectedEvidenceArtifactKinds` 由 availability/target/selectedLdiff 形状确定性派生，顺序固定为
+branch、build、patch、chunk、diff，且不含 fixture descriptor。非 nil selection 派生 patch + diff；
+`directLdiffUnavailable` 只派生 patch response，表示 response 无 descriptor。
 
 descriptor 内不允许自报任何 artifact SHA-256 或 byte size。decoder 只对实际 canonical descriptor
 bytes 自行计算 `fixtureDescriptorSHA256` 与 `fixtureDescriptorByteSize`；独立 known vector 固定摘要
@@ -293,10 +295,9 @@ Sophon transport 是 adapter 内部依赖，不向业务层暴露 URL：
 | `preDownload(from)` | `pre_download` | 与 update 相同 | 指定来源到预下载版的直接增量信息 |
 
 `pre_download` 不存在是正常的 `preDownloadNotPublished`。来源 tag 与目标 tag 相同是
-`upToDate`。已取得并解析 ldiff 后没有来源 tag 才是 `directPatchUnavailable`；不得猜测多跳升级
-链，也不得自动承诺回退到完整下载。若未来样本显示 patch response 本身没有 manifest descriptor，
-必须新增独立、显式的 availability/reason，不能复用 `directPatchUnavailable`，因为两者证据阶段
-不同。
+`upToDate`。当前 `directLdiffUnavailable` 只表示 patch response 没有 ldiff descriptor；不得猜测
+多跳升级链，也不得自动承诺回退完整下载。若 descriptor 存在，则必须获取并解析 wire
+`DiffManifest`，产出一个非 nil `selectedLdiff`；即使没有 selected patch，该 selection 也可为空。
 
 ## JSON 与 manifest 描述符
 
@@ -354,33 +355,33 @@ semantic validator 当前保证：
 
 ## ldiff protobuf 模型
 
-当前 `DiffManifestValidator` 与 chunk validator 一样只接收 internal semantic candidate，不解析
-protobuf field number、flags、URL 或压缩字节。future wire decoder 负责依据已审核 profile 映射；
-validator 不猜 wire schema。
+当前 internal `LdiffSelectionValidator` 不解析 protobuf。future wire decoder 必须先针对 requested
+source 把上游 wire `DiffManifest` 映射为 `SemanticSelectedDiffPlan`：selected files、unselected files
+和 deletions。wire message 名仍是 `DiffManifest`，不能机械改名；`LdiffSelection` 是过滤后的领域
+结果。
 
-semantic diff validator 当前保证：
+unselected file 的 internal reason 只有 `.noPatchRecords` 与 `.noPatchForRequestedSource`，只记录
+wire/source-filtering 事实，不公开猜测“新文件”“未修改”或“fallback”。validator 当前保证：
 
-- 只接受 `.game`，requested source 必须与 target 不同，candidate target 必须精确相等；changed
-  files + deleted paths 总数不超过 100,000，所有来源 patch 总数不超过 1,000,000。
-- 每个 changed/deleted path 都经过 archive-relative path、NFC、固定 case-fold 和 file-ancestor
-  检查；两组路径取 union 后必须唯一，隐式目录允许，任何 leaf 不能成为另一 leaf 的祖先。
-- target/original MD5 规范为小写 32-hex；patch length 大于零，build ID 为 1–256 bytes opaque 值。
-- patch object ID 为 1–256 bytes opaque 值，object bytes 大于零，checksum 为 1–128 bytes opaque
-  值。同 object ID 在所有 selected/unselected source 中的 bytes/checksum 都必须完全一致。
-- 每个文件的 sourceVersion 只能出现一次，`infoTag == sourceVersion`，patch source 不能等于
-  target。只精确选择 requested source，不排序版本、不猜 multi-hop。
-- `patchOffset + patchLength` 使用 checked arithmetic，slice 必须完全落在 object bytes 内。
-- ldiff semantic candidate 已被解析后，任一 changed file 缺少 requested source 时返回 internal
-  `.directPatchUnavailable`；重复 source、tag 不一致、非法 slice/path/object 等 malformed 情况仍
-  抛 `invalidManifest`，不能降级成 unavailable。
-- available 时每个 changed file 精确对应一个 selected patch reference；
-  `selectedPatchObjectBytes` 按 selected object ID 去重后 checked sum。changed file 存在时 transfer
-  estimate 等于该下界并标 `.lowerBound`；delete-only 为 exact 0；空 manifest 拒绝。
-- internal files/deleted paths/objects 按 UTF-8 稳定排序；public `DiffManifest` 仍只暴露 count、
-  selected object bytes、estimate/confidence，不暴露 path、object ID、MD5、checksum、build ID 或
-  slice leaf。
+- source 与 target 不同；`manifestFileRecordCount == selected + unselected`，再加 deletions 后总数
+  不超过 100,000。empty、unselected-only 和 delete-only selection 都合法。
+- selected/unselected/deletion path 取 union 后执行 archive-relative、NFC、固定 case-fold、唯一和
+  file-ancestor 检查；隐式目录允许。
+- selected file 的 target/original MD5、slice checked range、build ID、patch object ID/bytes 均验证；
+  相同 selected object ID 的 metadata 必须一致。
+- unselected file 仍验证 target size/MD5 与 reason；deletion 的 original MD5 可选但若存在必须有效。
+- `selectedPatchObjectBytes` 只对 selected object ID 去重后 checked sum；它是 ldiff 对象声明量，
+  不是实际网络流量或整体 update 下载量。
+- public 六字段 summary 为 manifest records、selected files、without-selected files、selected
+  deletions、unique selected objects、selected object bytes；不提供整体 update transfer 字段。
+- internal leaf 按 UTF-8 稳定排序；public `LdiffSelectionSummary` 不暴露 path、reason、object ID、
+  MD5、build ID 或 slice。
 
-固定证据中的 `DiffManifest` 映射为：
+缺少 requested-source patch 的 file 只进入 unselected count，不会产生 unavailable。若 patch response
+有 descriptor，就必须产生非 nil selection；`directLdiffUnavailable` 在更早的 response 层表示没有
+descriptor，不能由本 validator 推导。
+
+固定证据中的 wire `DiffManifest` 经 requested-source filtering 后映射为：
 
 - `DiffFile.targetBytes` / `targetMD5` 是补丁完成后的文件大小与 MD5。
 - 只精确选择 `Patch.key == requested sourceVersion` 的项；`Patch.info.tag` 必须与 key 一致。
@@ -400,11 +401,11 @@ semantic diff validator 当前保证：
 - `targetInstalledBytes` 是目标普通文件 `size` 的溢出安全求和，不含目录。
 - `referencedChunkCompressedBytes` 是所有 chunk 引用的压缩大小之和。
 - `uniqueChunkObjectBytes` 按一致的 chunk ID 去重后求和，更接近空缓存传输量。
-- `selectedPatchObjectBytes` 仅对所选来源版本的 patch ID 去重；同一对象被多个文件切片
-  复用时不能重复累计。
+- `selectedPatchObjectBytes` 仅对 selected patch object ID 去重；同一对象被多个文件切片复用时
+  不能重复累计。它不包含 new/unselected file chunks 或本地 patch fallback，不能显示为总下载量。
 - manifest JSON、压缩 protobuf 本身的字节数单列，不混入游戏 payload 大小。
-- 未读取本地安装状态时，不能知道缺失/损坏文件或 fallback chunk，故 update 总下载量默认
-  标为 `lowerBound` 或 `unknown`；只有样本和规则能完整证明时才标 `exact`。
+- public ldiff selection 只提供 selected object bytes。未读取本地安装状态时，无法知道
+  new/unselected files、缺失/损坏文件或 patch fallback 所需 chunks，整体 update transfer 保持未知。
 - MD5/xxHash 只保留协议含义；缓存的每份原始响应、压缩 manifest 和解压 protobuf 另外
   计算 SHA-256。SHA-256 证明本地字节未变，不证明服务端真实性。
 

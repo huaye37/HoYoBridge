@@ -89,7 +89,7 @@ private enum ManifestReplayInspectionRebuilder {
       preDownloadVersion: candidate.branches.preDownloadVersion
     )
     let target = try candidate.target.map(rebuildTarget)
-    let patch = try candidate.patch.map(rebuildPatch)
+    let selectedLdiff = try candidate.selectedLdiff.map(rebuildLdiff)
     var artifactsByKind: [ManifestEvidenceArtifactKind: ManifestEvidenceArtifact] = [:]
     for artifact in candidate.evidence.artifacts {
       guard artifactsByKind[artifact.kind] == nil else {
@@ -100,7 +100,7 @@ private enum ManifestReplayInspectionRebuilder {
     let expectedKinds = ManifestInspectionFactory.expectedEvidenceArtifactKinds(
       availability: candidate.availability,
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       includesFixtureDescriptor: true
     )
     guard artifactsByKind.count == expectedKinds.count else {
@@ -135,7 +135,7 @@ private enum ManifestReplayInspectionRebuilder {
       availability: candidate.availability,
       branches: branches,
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       origin: candidate.origin,
       evidence: evidence,
       observations: observations
@@ -164,23 +164,19 @@ private enum ManifestReplayInspectionRebuilder {
     )
   }
 
-  private static func rebuildPatch(_ candidate: PatchManifest) throws -> PatchManifest {
-    var categories: [ResourceCategory: DiffManifest] = [:]
+  private static func rebuildLdiff(_ candidate: LdiffSelection) throws -> LdiffSelection {
+    var categories: [ResourceCategory: LdiffSelectionSummary] = [:]
     for (category, summary) in candidate.categories {
-      let sizes = try ManifestInspectionFactory.makeDiffSizeSummary(
-        selectedPatchObjectBytes: summary.sizes.selectedPatchObjectBytes,
-        estimatedDownloadBytes: summary.sizes.estimatedDownloadBytes,
-        confidence: summary.sizes.confidence
-      )
-      categories[category] = try ManifestInspectionFactory.makeDiffManifest(
-        changedFileCount: summary.changedFileCount,
-        deletedFileCount: summary.deletedFileCount,
-        patchReferenceCount: summary.patchReferenceCount,
+      categories[category] = try ManifestInspectionFactory.makeLdiffSelectionSummary(
+        manifestFileRecordCount: summary.manifestFileRecordCount,
+        selectedPatchFileCount: summary.selectedPatchFileCount,
+        fileRecordsWithoutSelectedPatchCount: summary.fileRecordsWithoutSelectedPatchCount,
+        selectedDeletionCount: summary.selectedDeletionCount,
         uniquePatchObjectCount: summary.uniquePatchObjectCount,
-        sizes: sizes
+        selectedPatchObjectBytes: summary.selectedPatchObjectBytes
       )
     }
-    return try ManifestInspectionFactory.makePatchManifest(
+    return try ManifestInspectionFactory.makeLdiffSelection(
       sourceVersion: candidate.sourceVersion,
       targetVersion: candidate.targetVersion,
       categories: categories

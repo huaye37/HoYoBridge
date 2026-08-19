@@ -211,7 +211,7 @@ enum ManifestReplayArtifactBundleValidator {
     let expectedKinds = ManifestInspectionFactory.expectedEvidenceArtifactKinds(
       availability: descriptor.availability,
       target: descriptor.target,
-      patch: descriptor.patch,
+      selectedLdiff: descriptor.selectedLdiff,
       includesFixtureDescriptor: false
     )
     guard descriptor.expectedArtifactKinds == expectedKinds,

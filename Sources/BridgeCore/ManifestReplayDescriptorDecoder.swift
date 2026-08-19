@@ -9,7 +9,7 @@ struct ValidatedReplayDescriptor: Equatable, Sendable {
   let availability: ManifestAvailability
   let branches: BranchSummary
   let target: BuildManifest?
-  let patch: PatchManifest?
+  let selectedLdiff: LdiffSelection?
   let profileRevision: UInt64
   let observedAt: Date
   let expiresAt: Date?
@@ -26,7 +26,7 @@ struct ValidatedReplayDescriptor: Equatable, Sendable {
     availability: ManifestAvailability,
     branches: BranchSummary,
     target: BuildManifest?,
-    patch: PatchManifest?,
+    selectedLdiff: LdiffSelection?,
     profileRevision: UInt64,
     observedAt: Date,
     expiresAt: Date?,
@@ -42,7 +42,7 @@ struct ValidatedReplayDescriptor: Equatable, Sendable {
     self.availability = availability
     self.branches = branches
     self.target = target
-    self.patch = patch
+    self.selectedLdiff = selectedLdiff
     self.profileRevision = profileRevision
     self.observedAt = observedAt
     self.expiresAt = expiresAt
@@ -62,7 +62,7 @@ enum ManifestReplayDescriptorDecodingError: Error, Equatable, Sendable {
 }
 
 enum ManifestReplayDescriptorDecoder {
-  static let currentSchemaVersion: UInt8 = 1
+  static let currentSchemaVersion: UInt8 = 2
   static let maximumBytes = 64 * 1_024
   static let maximumDepth = 16
 
@@ -131,11 +131,11 @@ enum ManifestReplayDescriptorDecoder {
       }
       return try makeTarget(value, targetVersion: slotTargetVersion)
     }
-    let patch = try dto.patch.map { value in
+    let selectedLdiff = try dto.selectedLdiff.map { value in
       guard let sourceVersion = sourceVersion(intent), let slotTargetVersion else {
         throw ManifestReplayDescriptorDecodingError.invalidDescriptor
       }
-      return try makePatch(
+      return try makeSelectedLdiff(
         value,
         sourceVersion: sourceVersion,
         targetVersion: slotTargetVersion
@@ -147,7 +147,7 @@ enum ManifestReplayDescriptorDecoder {
       availability: availability,
       branches: branches,
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       observations: observations
     )
     let observedAt = try makeDate(dto.evidenceMetadata.observedAtUnixSeconds)
@@ -158,7 +158,7 @@ enum ManifestReplayDescriptorDecoder {
     let expectedKinds = ManifestInspectionFactory.expectedEvidenceArtifactKinds(
       availability: availability,
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       includesFixtureDescriptor: false
     )
     return ValidatedReplayDescriptor(
@@ -168,7 +168,7 @@ enum ManifestReplayDescriptorDecoder {
       availability: availability,
       branches: branches,
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       profileRevision: dto.evidenceMetadata.profileRevision,
       observedAt: observedAt,
       expiresAt: expiresAt,
@@ -228,31 +228,20 @@ enum ManifestReplayDescriptorDecoder {
     )
   }
 
-  private static func makePatch(
-    _ dto: ReplayPatchDTO,
+  private static func makeSelectedLdiff(
+    _ dto: ReplaySelectedLdiffDTO,
     sourceVersion: GameVersion,
     targetVersion: GameVersion
-  ) throws -> PatchManifest {
-    let confidence: SizeConfidence
-    switch dto.game.confidence {
-    case "exact": confidence = .exact
-    case "lowerBound": confidence = .lowerBound
-    case "unknown": confidence = .unknown
-    default: throw ManifestReplayDescriptorDecodingError.invalidDescriptor
-    }
-    let sizes = try ManifestInspectionFactory.makeDiffSizeSummary(
-      selectedPatchObjectBytes: dto.game.selectedPatchObjectBytes,
-      estimatedDownloadBytes: dto.game.estimatedDownloadBytes,
-      confidence: confidence
-    )
-    let game = try ManifestInspectionFactory.makeDiffManifest(
-      changedFileCount: dto.game.changedFileCount,
-      deletedFileCount: dto.game.deletedFileCount,
-      patchReferenceCount: dto.game.patchReferenceCount,
+  ) throws -> LdiffSelection {
+    let game = try ManifestInspectionFactory.makeLdiffSelectionSummary(
+      manifestFileRecordCount: dto.game.manifestFileRecordCount,
+      selectedPatchFileCount: dto.game.selectedPatchFileCount,
+      fileRecordsWithoutSelectedPatchCount: dto.game.fileRecordsWithoutSelectedPatchCount,
+      selectedDeletionCount: dto.game.selectedDeletionCount,
       uniquePatchObjectCount: dto.game.uniquePatchObjectCount,
-      sizes: sizes
+      selectedPatchObjectBytes: dto.game.selectedPatchObjectBytes
     )
-    return try ManifestInspectionFactory.makePatchManifest(
+    return try ManifestInspectionFactory.makeLdiffSelection(
       sourceVersion: sourceVersion,
       targetVersion: targetVersion,
       categories: [.game: game]
@@ -337,7 +326,7 @@ private struct ReplayDescriptorDTO: Codable {
   let availability: String
   let branches: ReplayBranchesDTO
   let target: ReplayTargetDTO?
-  let patch: ReplayPatchDTO?
+  let selectedLdiff: ReplaySelectedLdiffDTO?
   let evidenceMetadata: ReplayEvidenceMetadataDTO
   let observations: [ReplayObservationDTO]
 }
@@ -373,18 +362,17 @@ private struct ReplayChunkSummaryDTO: Codable {
   let uniqueChunkObjectBytes: UInt64
 }
 
-private struct ReplayPatchDTO: Codable {
-  let game: ReplayDiffSummaryDTO
+private struct ReplaySelectedLdiffDTO: Codable {
+  let game: ReplayLdiffSelectionSummaryDTO
 }
 
-private struct ReplayDiffSummaryDTO: Codable {
-  let changedFileCount: UInt64
-  let deletedFileCount: UInt64
-  let patchReferenceCount: UInt64
+private struct ReplayLdiffSelectionSummaryDTO: Codable {
+  let manifestFileRecordCount: UInt64
+  let selectedPatchFileCount: UInt64
+  let fileRecordsWithoutSelectedPatchCount: UInt64
+  let selectedDeletionCount: UInt64
   let uniquePatchObjectCount: UInt64
   let selectedPatchObjectBytes: UInt64
-  let estimatedDownloadBytes: UInt64?
-  let confidence: String
 }
 
 private struct ReplayEvidenceMetadataDTO: Codable {

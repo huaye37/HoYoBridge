@@ -32,11 +32,27 @@ struct ManifestReplayDescriptorDecoderTests {
 
     #expect(
       descriptor.fixtureDescriptorSHA256
-        == "2902699c5aa37940ebf8384d90a5f06047df37d0e69363bb03c7ef61b934a326")
+        == "6fe3154562fbaa2a511e01a287a3cbee000bbb9fd663ca6477d7a6d392b95086")
     #expect(descriptor.fixtureDescriptorByteSize == 326)
     #expect(descriptor.fixtureID.value == "known")
     #expect(descriptor.availability == .preDownloadNotPublished)
     #expect(descriptor.expectedArtifactKinds == [.branchResponse])
+
+    var versionOne = descriptorCases()[0].dto
+    versionOne.schemaVersion = 1
+    #expect(throws: ManifestReplayDescriptorDecodingError.invalidDescriptor) {
+      try ManifestReplayDescriptorDecoder.decode(try canonicalData(versionOne))
+    }
+    let updateText = try #require(
+      String(
+        data: canonicalData(descriptorCases()[1].dto), encoding: .utf8))
+    let legacyField = Data(
+      updateText.replacingOccurrences(
+        of: "\"selectedLdiff\":", with: "\"patch\":"
+      ).utf8)
+    #expect(throws: ManifestReplayDescriptorDecodingError.nonCanonical) {
+      try ManifestReplayDescriptorDecoder.decode(legacyField)
+    }
   }
 
   @Test
@@ -58,7 +74,7 @@ struct ManifestReplayDescriptorDecoderTests {
     #expect(throws: ManifestReplayDescriptorDecodingError.nonCanonical) {
       try ManifestReplayDescriptorDecoder.decode(unknown)
     }
-    let duplicate = Data(("{\"schemaVersion\":1," + text.dropFirst()).utf8)
+    let duplicate = Data(("{\"schemaVersion\":2," + text.dropFirst()).utf8)
     #expect(throws: (any Error).self) {
       try ManifestReplayDescriptorDecoder.decode(duplicate)
     }
@@ -74,7 +90,7 @@ struct ManifestReplayDescriptorDecoderTests {
       #"{"branches":{"officialVersion":"2.0.0"},"#
       + #""availability":"preDownloadNotPublished","#
       + #""evidenceMetadata":{"observedAtUnixSeconds":1,"profileRevision":1,"#
-      + #""schemaBaseline":"schema-1"},"observations":[],"schemaVersion":1,"#
+      + #""schemaBaseline":"schema-1"},"observations":[],"schemaVersion":2,"#
       + #""scope":{"categories":["game"],"fixtureID":"known","#
       + #""intent":{"kind":"preDownload"},"release":"genshinOfficialCN"}}"#
     let reordered = Data(reorderedJSON.utf8)
@@ -122,12 +138,12 @@ struct ManifestReplayDescriptorDecoderTests {
     fullWithSource.scope.intent.sourceVersion = "1.0.0"
     var updateWithoutSource = descriptorCases()[1].dto
     updateWithoutSource.scope.intent.sourceVersion = nil
-    var updateWithoutPatch = descriptorCases()[1].dto
-    updateWithoutPatch.patch = nil
+    var updateWithoutLdiff = descriptorCases()[1].dto
+    updateWithoutLdiff.selectedLdiff = nil
     var preloadWithoutSlot = descriptorCases()[2].dto
     preloadWithoutSlot.branches.preDownloadVersion = nil
-    var preloadPatchWithoutPatch = descriptorCases()[3].dto
-    preloadPatchWithoutPatch.patch = nil
+    var preloadLdiffWithoutSelection = descriptorCases()[3].dto
+    preloadLdiffWithoutSelection.selectedLdiff = nil
     var staleUpToDate = descriptorCases()[4].dto
     staleUpToDate.scope.intent.sourceVersion = "1.0.0"
     var publishedPreloadMarkedMissing = descriptorCases()[5].dto
@@ -135,8 +151,8 @@ struct ManifestReplayDescriptorDecoderTests {
     publishedPreloadMarkedMissing.target = target()
 
     for invalid in [
-      fullWithSource, updateWithoutSource, updateWithoutPatch,
-      preloadWithoutSlot, preloadPatchWithoutPatch, staleUpToDate,
+      fullWithSource, updateWithoutSource, updateWithoutLdiff,
+      preloadWithoutSlot, preloadLdiffWithoutSelection, staleUpToDate,
       publishedPreloadMarkedMissing,
     ] {
       #expect(throws: ManifestReplayDescriptorDecodingError.invalidDescriptor) {
@@ -191,7 +207,7 @@ struct ManifestReplayDescriptorDecoderTests {
     let descriptor = try ManifestReplayDescriptorDecoder.decode(data)
     #expect(
       descriptor.expectedArtifactKinds == [
-        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
       ])
     #expect(descriptor.fixtureDescriptorSHA256 == sha256(data))
     #expect(descriptor.fixtureDescriptorByteSize == UInt64(data.count))
@@ -223,45 +239,45 @@ struct ManifestReplayDescriptorDecoderTests {
     let full = descriptor(
       id: "full", intent: TestIntent(kind: "full", sourceVersion: nil),
       availability: "available", official: "2.0.0", preload: nil,
-      targetVersion: "2.0.0", patchSource: nil)
+      targetVersion: "2.0.0", ldiffSource: nil)
     let update = descriptor(
       id: "update", intent: TestIntent(kind: "update", sourceVersion: "1.0.0"),
       availability: "available", official: "2.0.0", preload: nil,
-      targetVersion: "2.0.0", patchSource: "1.0.0")
+      targetVersion: "2.0.0", ldiffSource: "1.0.0")
     let preload = descriptor(
       id: "preload", intent: TestIntent(kind: "preDownload", sourceVersion: nil),
       availability: "available", official: "2.0.0", preload: "2.1.0-pre",
-      targetVersion: "2.1.0-pre", patchSource: nil)
-    let preloadPatch = descriptor(
-      id: "preload-patch",
+      targetVersion: "2.1.0-pre", ldiffSource: nil)
+    let preloadLdiff = descriptor(
+      id: "preload-ldiff",
       intent: TestIntent(kind: "preDownload", sourceVersion: "2.0.0"),
       availability: "available", official: "2.0.0", preload: "2.1.0-pre",
-      targetVersion: "2.1.0-pre", patchSource: "2.0.0")
+      targetVersion: "2.1.0-pre", ldiffSource: "2.0.0")
     let upToDate = descriptor(
       id: "up-to-date", intent: TestIntent(kind: "update", sourceVersion: "2.0.0"),
       availability: "upToDate", official: "2.0.0", preload: nil,
-      targetVersion: "2.0.0", patchSource: nil)
+      targetVersion: "2.0.0", ldiffSource: nil)
     let unpublished = descriptor(
       id: "unpublished", intent: TestIntent(kind: "preDownload", sourceVersion: nil),
       availability: "preDownloadNotPublished", official: "2.0.0", preload: nil,
-      targetVersion: nil, patchSource: nil)
+      targetVersion: nil, ldiffSource: nil)
     let unavailable = descriptor(
       id: "unavailable", intent: TestIntent(kind: "update", sourceVersion: "1.0.0"),
-      availability: "directPatchUnavailable", official: "2.0.0", preload: nil,
-      targetVersion: "2.0.0", patchSource: nil)
+      availability: "directLdiffUnavailable", official: "2.0.0", preload: nil,
+      targetVersion: "2.0.0", ldiffSource: nil)
     return [
       (full, [.branchResponse, .buildResponse, .chunkManifest]),
       (update, [.branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest]),
       (preload, [.branchResponse, .buildResponse, .chunkManifest]),
       (
-        preloadPatch,
+        preloadLdiff,
         [.branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest]
       ),
       (upToDate, [.branchResponse, .buildResponse, .chunkManifest]),
       (unpublished, [.branchResponse]),
       (
         unavailable,
-        [.branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest]
+        [.branchResponse, .buildResponse, .patchResponse, .chunkManifest]
       ),
     ]
   }
@@ -273,10 +289,10 @@ struct ManifestReplayDescriptorDecoderTests {
     official: String,
     preload: String?,
     targetVersion: String?,
-    patchSource: String?
+    ldiffSource: String?
   ) -> TestDescriptor {
     TestDescriptor(
-      schemaVersion: 1,
+      schemaVersion: 2,
       scope: TestScope(
         fixtureID: id, release: "genshinOfficialCN",
         intent: intent, categories: ["game"]),
@@ -284,7 +300,7 @@ struct ManifestReplayDescriptorDecoderTests {
       branches: TestBranches(
         officialVersion: official, preDownloadVersion: preload),
       target: targetVersion.map { _ in target() },
-      patch: patchSource.map { _ in patch() },
+      selectedLdiff: ldiffSource.map { _ in selectedLdiff() },
       evidenceMetadata: TestEvidence(
         profileRevision: 1, observedAtUnixSeconds: 1,
         expiresAtUnixSeconds: 2, schemaBaseline: "schema-1"),
@@ -300,12 +316,12 @@ struct ManifestReplayDescriptorDecoderTests {
         referencedChunkCompressedBytes: 800, uniqueChunkObjectBytes: 600))
   }
 
-  private func patch() -> TestPatch {
-    TestPatch(
-      game: TestDiffSummary(
-        changedFileCount: 1, deletedFileCount: 1, patchReferenceCount: 1,
-        uniquePatchObjectCount: 1, selectedPatchObjectBytes: 100,
-        estimatedDownloadBytes: 100, confidence: "lowerBound"))
+  private func selectedLdiff() -> TestSelectedLdiff {
+    TestSelectedLdiff(
+      game: TestLdiffSelectionSummary(
+        manifestFileRecordCount: 2, selectedPatchFileCount: 1,
+        fileRecordsWithoutSelectedPatchCount: 1, selectedDeletionCount: 1,
+        uniquePatchObjectCount: 1, selectedPatchObjectBytes: 100))
   }
 
   private func canonicalData<T: Encodable>(_ value: T) throws -> Data {
@@ -325,7 +341,7 @@ struct ManifestReplayDescriptorDecoderTests {
   private var knownVectorJSON: String {
     #"{"availability":"preDownloadNotPublished","branches":{"officialVersion":"2.0.0"},"#
       + #""evidenceMetadata":{"observedAtUnixSeconds":1,"profileRevision":1,"#
-      + #""schemaBaseline":"schema-1"},"observations":[],"schemaVersion":1,"#
+      + #""schemaBaseline":"schema-1"},"observations":[],"schemaVersion":2,"#
       + #""scope":{"categories":["game"],"fixtureID":"known","#
       + #""intent":{"kind":"preDownload"},"release":"genshinOfficialCN"}}"#
   }
@@ -337,7 +353,7 @@ private struct TestDescriptor: Codable {
   var availability: String
   var branches: TestBranches
   var target: TestTarget?
-  var patch: TestPatch?
+  var selectedLdiff: TestSelectedLdiff?
   var evidenceMetadata: TestEvidence
   var observations: [TestObservation]
 }
@@ -373,18 +389,17 @@ private struct TestChunkSummary: Codable {
   var uniqueChunkObjectBytes: UInt64
 }
 
-private struct TestPatch: Codable {
-  var game: TestDiffSummary
+private struct TestSelectedLdiff: Codable {
+  var game: TestLdiffSelectionSummary
 }
 
-private struct TestDiffSummary: Codable {
-  var changedFileCount: UInt64
-  var deletedFileCount: UInt64
-  var patchReferenceCount: UInt64
+private struct TestLdiffSelectionSummary: Codable {
+  var manifestFileRecordCount: UInt64
+  var selectedPatchFileCount: UInt64
+  var fileRecordsWithoutSelectedPatchCount: UInt64
+  var selectedDeletionCount: UInt64
   var uniquePatchObjectCount: UInt64
   var selectedPatchObjectBytes: UInt64
-  var estimatedDownloadBytes: UInt64?
-  var confidence: String
 }
 
 private struct TestEvidence: Codable {

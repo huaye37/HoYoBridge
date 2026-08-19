@@ -16,28 +16,6 @@ enum ManifestInspectionFactory {
     )
   }
 
-  static func makeDiffSizeSummary(
-    selectedPatchObjectBytes: UInt64,
-    estimatedDownloadBytes: UInt64?,
-    confidence: SizeConfidence
-  ) throws -> DiffSizeSummary {
-    switch confidence {
-    case .exact, .lowerBound:
-      guard let estimatedDownloadBytes,
-        estimatedDownloadBytes >= selectedPatchObjectBytes
-      else { throw ManifestAdapterError.invalidManifest }
-    case .unknown:
-      guard estimatedDownloadBytes == nil else {
-        throw ManifestAdapterError.invalidManifest
-      }
-    }
-    return DiffSizeSummary(
-      selectedPatchObjectBytes: selectedPatchObjectBytes,
-      estimatedDownloadBytes: estimatedDownloadBytes,
-      confidence: confidence
-    )
-  }
-
   static func makeChunkManifest(
     fileCount: UInt64,
     directoryCount: UInt64,
@@ -62,31 +40,35 @@ enum ManifestInspectionFactory {
     )
   }
 
-  static func makeDiffManifest(
-    changedFileCount: UInt64,
-    deletedFileCount: UInt64,
-    patchReferenceCount: UInt64,
+  static func makeLdiffSelectionSummary(
+    manifestFileRecordCount: UInt64,
+    selectedPatchFileCount: UInt64,
+    fileRecordsWithoutSelectedPatchCount: UInt64,
+    selectedDeletionCount: UInt64,
     uniquePatchObjectCount: UInt64,
-    sizes: DiffSizeSummary
-  ) throws -> DiffManifest {
-    let deleteOnlyEstimateIsCoherent =
-      sizes.confidence == .unknown
-      ? sizes.estimatedDownloadBytes == nil
-      : sizes.estimatedDownloadBytes == 0
-    let coherentChanges =
-      (changedFileCount == 0 && patchReferenceCount == 0 && uniquePatchObjectCount == 0
-        && sizes.selectedPatchObjectBytes == 0 && deleteOnlyEstimateIsCoherent)
-      || (changedFileCount > 0 && patchReferenceCount > 0 && uniquePatchObjectCount > 0
-        && sizes.selectedPatchObjectBytes > 0)
-    guard changedFileCount > 0 || deletedFileCount > 0,
-      patchReferenceCount >= uniquePatchObjectCount, coherentChanges
-    else { throw ManifestAdapterError.invalidManifest }
-    return DiffManifest(
-      changedFileCount: changedFileCount,
-      deletedFileCount: deletedFileCount,
-      patchReferenceCount: patchReferenceCount,
+    selectedPatchObjectBytes: UInt64
+  ) throws -> LdiffSelectionSummary {
+    let (computedManifestCount, overflow) = selectedPatchFileCount.addingReportingOverflow(
+      fileRecordsWithoutSelectedPatchCount)
+    let (totalRecordCount, totalOverflow) = manifestFileRecordCount.addingReportingOverflow(
+      selectedDeletionCount)
+    let coherentObjects =
+      (selectedPatchFileCount == 0 && uniquePatchObjectCount == 0
+        && selectedPatchObjectBytes == 0)
+      || (selectedPatchFileCount > 0 && uniquePatchObjectCount > 0
+        && uniquePatchObjectCount <= selectedPatchFileCount && selectedPatchObjectBytes > 0)
+    guard !overflow, computedManifestCount == manifestFileRecordCount,
+      !totalOverflow, totalRecordCount <= 100_000, coherentObjects
+    else {
+      throw ManifestAdapterError.invalidManifest
+    }
+    return LdiffSelectionSummary(
+      manifestFileRecordCount: manifestFileRecordCount,
+      selectedPatchFileCount: selectedPatchFileCount,
+      fileRecordsWithoutSelectedPatchCount: fileRecordsWithoutSelectedPatchCount,
+      selectedDeletionCount: selectedDeletionCount,
       uniquePatchObjectCount: uniquePatchObjectCount,
-      sizes: sizes
+      selectedPatchObjectBytes: selectedPatchObjectBytes
     )
   }
 
@@ -103,15 +85,15 @@ enum ManifestInspectionFactory {
     )
   }
 
-  static func makePatchManifest(
+  static func makeLdiffSelection(
     sourceVersion: GameVersion,
     targetVersion: GameVersion,
-    categories: [ResourceCategory: DiffManifest]
-  ) throws -> PatchManifest {
+    categories: [ResourceCategory: LdiffSelectionSummary]
+  ) throws -> LdiffSelection {
     guard sourceVersion != targetVersion, Set(categories.keys) == [.game] else {
       throw ManifestAdapterError.invalidManifest
     }
-    return PatchManifest(
+    return LdiffSelection(
       sourceVersion: sourceVersion,
       targetVersion: targetVersion,
       categories: categories
@@ -178,7 +160,7 @@ enum ManifestInspectionFactory {
     availability: ManifestAvailability,
     branches: BranchSummary,
     target: BuildManifest?,
-    patch: PatchManifest?,
+    selectedLdiff: LdiffSelection?,
     origin: ManifestDataOrigin,
     evidence: ManifestEvidence,
     observations: [ManifestObservation]
@@ -188,7 +170,7 @@ enum ManifestInspectionFactory {
       availability: availability,
       branches: branches,
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       observations: observations
     )
     let includesFixtureDescriptor: Bool
@@ -204,7 +186,7 @@ enum ManifestInspectionFactory {
           expectedEvidenceArtifactKinds(
             availability: availability,
             target: target,
-            patch: patch,
+            selectedLdiff: selectedLdiff,
             includesFixtureDescriptor: includesFixtureDescriptor
           ))
     else { throw ManifestAdapterError.invalidManifest }
@@ -214,7 +196,7 @@ enum ManifestInspectionFactory {
       availability: availability,
       branches: branches,
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       origin: origin,
       evidence: evidence,
       observations: observations
@@ -226,30 +208,31 @@ enum ManifestInspectionFactory {
     availability: ManifestAvailability,
     branches: BranchSummary,
     target: BuildManifest?,
-    patch: PatchManifest?,
+    selectedLdiff: LdiffSelection?,
     observations: [ManifestObservation]
   ) throws {
     let codes = observations.map(\.code)
     guard codes == codes.sorted(), Set(codes).count == codes.count,
       target.map({ Set($0.categories.keys) == request.categories }) != false,
-      patch.map({ Set($0.categories.keys) == request.categories }) != false
+      selectedLdiff.map({ Set($0.categories.keys) == request.categories }) != false
     else { throw ManifestAdapterError.invalidManifest }
     switch availability {
     case .available:
       guard let target, matchesSlot(request.intent, target: target, branches: branches),
-        patchMatches(request.intent, target: target, patch: patch)
+        ldiffMatches(request.intent, target: target, selectedLdiff: selectedLdiff)
       else { throw ManifestAdapterError.invalidManifest }
     case .upToDate:
-      guard let target, patch == nil, sourceVersion(request.intent) == target.targetVersion,
+      guard let target, selectedLdiff == nil,
+        sourceVersion(request.intent) == target.targetVersion,
         matchesSlot(request.intent, target: target, branches: branches)
       else { throw ManifestAdapterError.invalidManifest }
     case .preDownloadNotPublished:
       guard case .preDownload = request.intent, branches.preDownloadVersion == nil,
-        target == nil, patch == nil
+        target == nil, selectedLdiff == nil
       else { throw ManifestAdapterError.invalidManifest }
-    case .directPatchUnavailable:
+    case .directLdiffUnavailable:
       guard let target, let source = sourceVersion(request.intent),
-        source != target.targetVersion, patch == nil,
+        source != target.targetVersion, selectedLdiff == nil,
         matchesSlot(request.intent, target: target, branches: branches)
       else { throw ManifestAdapterError.invalidManifest }
     }
@@ -258,15 +241,16 @@ enum ManifestInspectionFactory {
   static func expectedEvidenceArtifactKinds(
     availability: ManifestAvailability,
     target: BuildManifest?,
-    patch: PatchManifest?,
+    selectedLdiff: LdiffSelection?,
     includesFixtureDescriptor: Bool
   ) -> [ManifestEvidenceArtifactKind] {
-    let hasPatchEvidence = patch != nil || availability == .directPatchUnavailable
+    let hasPatchResponse = selectedLdiff != nil || availability == .directLdiffUnavailable
+    let hasDiffManifest = selectedLdiff != nil
     var kinds: [ManifestEvidenceArtifactKind] = [.branchResponse]
     if target != nil { kinds.append(.buildResponse) }
-    if hasPatchEvidence { kinds.append(.patchResponse) }
+    if hasPatchResponse { kinds.append(.patchResponse) }
     if target != nil { kinds.append(.chunkManifest) }
-    if hasPatchEvidence { kinds.append(.diffManifest) }
+    if hasDiffManifest { kinds.append(.diffManifest) }
     if includesFixtureDescriptor { kinds.append(.fixtureDescriptor) }
     return kinds
   }
@@ -322,15 +306,16 @@ enum ManifestInspectionFactory {
     }
   }
 
-  private static func patchMatches(
+  private static func ldiffMatches(
     _ intent: ManifestIntent,
     target: BuildManifest,
-    patch: PatchManifest?
+    selectedLdiff: LdiffSelection?
   ) -> Bool {
     switch intent {
-    case .full, .preDownload(from: nil): patch == nil
+    case .full, .preDownload(from: nil): selectedLdiff == nil
     case .update(let from), .preDownload(from: .some(let from)):
-      patch?.sourceVersion == from && patch?.targetVersion == target.targetVersion
+      selectedLdiff?.sourceVersion == from
+        && selectedLdiff?.targetVersion == target.targetVersion
     }
   }
 }

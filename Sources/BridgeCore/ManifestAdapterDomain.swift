@@ -78,25 +78,13 @@ public enum ManifestAvailability: String, Equatable, Sendable {
   case available
   case upToDate
   case preDownloadNotPublished
-  case directPatchUnavailable
-}
-
-public enum SizeConfidence: String, Equatable, Sendable {
-  case exact
-  case lowerBound
-  case unknown
+  case directLdiffUnavailable
 }
 
 public struct ChunkSizeSummary: Equatable, Sendable {
   public let targetInstalledBytes: UInt64
   public let referencedChunkCompressedBytes: UInt64
   public let uniqueChunkObjectBytes: UInt64
-}
-
-public struct DiffSizeSummary: Equatable, Sendable {
-  public let selectedPatchObjectBytes: UInt64
-  public let estimatedDownloadBytes: UInt64?
-  public let confidence: SizeConfidence
 }
 
 public struct ChunkManifest: Equatable, Sendable {
@@ -107,12 +95,13 @@ public struct ChunkManifest: Equatable, Sendable {
   public let sizes: ChunkSizeSummary
 }
 
-public struct DiffManifest: Equatable, Sendable {
-  public let changedFileCount: UInt64
-  public let deletedFileCount: UInt64
-  public let patchReferenceCount: UInt64
+public struct LdiffSelectionSummary: Equatable, Sendable {
+  public let manifestFileRecordCount: UInt64
+  public let selectedPatchFileCount: UInt64
+  public let fileRecordsWithoutSelectedPatchCount: UInt64
+  public let selectedDeletionCount: UInt64
   public let uniquePatchObjectCount: UInt64
-  public let sizes: DiffSizeSummary
+  public let selectedPatchObjectBytes: UInt64
 }
 
 public struct BuildManifest: Equatable, Sendable {
@@ -120,10 +109,10 @@ public struct BuildManifest: Equatable, Sendable {
   public let categories: [ResourceCategory: ChunkManifest]
 }
 
-public struct PatchManifest: Equatable, Sendable {
+public struct LdiffSelection: Equatable, Sendable {
   public let sourceVersion: GameVersion
   public let targetVersion: GameVersion
-  public let categories: [ResourceCategory: DiffManifest]
+  public let categories: [ResourceCategory: LdiffSelectionSummary]
 
 }
 
@@ -208,7 +197,7 @@ public struct ManifestInspection: Equatable, Sendable {
   public let availability: ManifestAvailability
   public let branches: BranchSummary
   public let target: BuildManifest?
-  public let patch: PatchManifest?
+  public let selectedLdiff: LdiffSelection?
   public let origin: ManifestDataOrigin
   public let evidence: ManifestEvidence
   public let observations: [ManifestObservation]

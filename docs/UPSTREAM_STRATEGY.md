@@ -28,6 +28,7 @@ YAAGL 根许可证允许使用、复制、修改、合并、发布、分发和�
 3. Python `SophonClient.retrieve_API_keys` 根据 `os/cn/bb` 和游戏 ID 调用 `getGameBranches`，从 `game_branches[0][main|pre_download]` 取得 `branch`、`package_id`、`password` 和版本 tag（YAAGL `sophon_server/sophon_api.py:621-679`）。源码同时明确警告 `CN/BB is yet not tested`（同文件 `:629-635`）。
 4. `make_getBuild_url` 把这些字段组成 `/downloader/sophon_chunk/api/getBuild|getPatchBuild` URL；`get_getBuild_json` 对新文件读取 `getBuild`，对增量补丁以 POST 读取 `getPatchBuild`（YAAGL `sophon_server/sophon_api.py:693-744`）。
 5. `_select_category` 从返回 JSON 的 `data.manifests` 选中 `game` 或语音类别，下载 `manifest_download.url_prefix/{manifest.id}`，zstd 解压后分别解析为 chunk `Manifest` 或 ldiff `DiffManifest` protobuf（YAAGL `sophon_server/sophon_api.py:747-830`）。chunk manifest 描述文件路径、整文件 MD5、偏移、压缩/解压大小和 chunk 校验字段（YAAGL `sophon_server/manifest.proto:7-26`）；diff manifest 描述补丁、源/目标 MD5 与待删除文件（YAAGL `sophon_server/manifest_ldiff.proto:8-60`）。
+   `DiffManifest` 是上游 wire message 的原名，不能机械重命名为本项目的 `LdiffSelection`。后者是 wire decoder 针对 requested source 完成 selected/unselected/deletion 分类后的领域结果；在真实样本确认映射前，不能把每个 wire file record 都假设为已选 patch。
 6. 普通更新任务的可见顺序是：删除旧文件、下载并应用 ldiff、用 chunks 补齐新文件，再刷新 manifest、更新 `config.ini` 版本并删除 ldiff（YAAGL `sophon_server/tasks.py:142-179`，`perform_update`）。新文件会先落到 tempdir、做整文件 MD5 后再移动到游戏目录（YAAGL `sophon_server/sophon_api.py:914-1025`，`download_game_file`）。
 
 这些结构可作为协议研究和适配器输入；正式实现仍必须用当前国服响应样本和可回放测试重新确认字段、请求方法、鉴权参数、错误语义与版本迁移规则。

@@ -81,21 +81,31 @@ struct ManifestAdapterDomainTests {
         fileCount: 1, directoryCount: 0, chunkReferenceCount: 0,
         uniqueChunkObjectCount: 0, sizes: incoherentZeroReferences)
     }
-    let deleteOnlySizes = try ManifestInspectionFactory.makeDiffSizeSummary(
-      selectedPatchObjectBytes: 0, estimatedDownloadBytes: nil, confidence: .unknown)
-    _ = try ManifestInspectionFactory.makeDiffManifest(
-      changedFileCount: 0, deletedFileCount: 2, patchReferenceCount: 0,
-      uniquePatchObjectCount: 0, sizes: deleteOnlySizes)
-    let incoherentDeleteOnly = try ManifestInspectionFactory.makeDiffSizeSummary(
-      selectedPatchObjectBytes: 0, estimatedDownloadBytes: 1, confidence: .lowerBound)
+    _ = try ManifestInspectionFactory.makeLdiffSelectionSummary(
+      manifestFileRecordCount: 0, selectedPatchFileCount: 0,
+      fileRecordsWithoutSelectedPatchCount: 0, selectedDeletionCount: 2,
+      uniquePatchObjectCount: 0, selectedPatchObjectBytes: 0)
+    _ = try ManifestInspectionFactory.makeLdiffSelectionSummary(
+      manifestFileRecordCount: 99_999, selectedPatchFileCount: 0,
+      fileRecordsWithoutSelectedPatchCount: 99_999, selectedDeletionCount: 1,
+      uniquePatchObjectCount: 0, selectedPatchObjectBytes: 0)
     #expect(throws: ManifestAdapterError.invalidManifest) {
-      try ManifestInspectionFactory.makeDiffManifest(
-        changedFileCount: 0, deletedFileCount: 1, patchReferenceCount: 0,
-        uniquePatchObjectCount: 0, sizes: incoherentDeleteOnly)
+      try ManifestInspectionFactory.makeLdiffSelectionSummary(
+        manifestFileRecordCount: 1, selectedPatchFileCount: 0,
+        fileRecordsWithoutSelectedPatchCount: 0, selectedDeletionCount: 0,
+        uniquePatchObjectCount: 0, selectedPatchObjectBytes: 0)
     }
     #expect(throws: ManifestAdapterError.invalidManifest) {
-      try ManifestInspectionFactory.makeDiffSizeSummary(
-        selectedPatchObjectBytes: 100, estimatedDownloadBytes: 99, confidence: .exact)
+      try ManifestInspectionFactory.makeLdiffSelectionSummary(
+        manifestFileRecordCount: 100_000, selectedPatchFileCount: 0,
+        fileRecordsWithoutSelectedPatchCount: 100_000, selectedDeletionCount: 1,
+        uniquePatchObjectCount: 0, selectedPatchObjectBytes: 0)
+    }
+    #expect(throws: ManifestAdapterError.invalidManifest) {
+      try ManifestInspectionFactory.makeLdiffSelectionSummary(
+        manifestFileRecordCount: .max, selectedPatchFileCount: 0,
+        fileRecordsWithoutSelectedPatchCount: .max, selectedDeletionCount: 1,
+        uniquePatchObjectCount: 0, selectedPatchObjectBytes: 0)
     }
   }
 
@@ -110,7 +120,7 @@ struct ManifestAdapterDomainTests {
     let build = try makeBuild(target)
     let full = try ManifestInspectionFactory.makeInspection(
       request: request(.full), availability: .available, branches: branch,
-      target: build, patch: nil, origin: .live,
+      target: build, selectedLdiff: nil, origin: .live,
       evidence: try evidence([.branchResponse, .buildResponse, .chunkManifest]),
       observations: try observations(["a-info", "b-warning"])
     )
@@ -118,21 +128,21 @@ struct ManifestAdapterDomainTests {
     #expect(full.availability == .available)
     let unsortedFull = try ManifestInspectionFactory.makeInspection(
       request: request(.full), availability: .available, branches: branch,
-      target: build, patch: nil, origin: .live,
+      target: build, selectedLdiff: nil, origin: .live,
       evidence: try evidence([.chunkManifest, .branchResponse, .buildResponse]),
       observations: [])
     #expect(unsortedFull.availability == .available)
 
-    let patch = try makePatch(source: source, target: target)
+    let selectedLdiff = try makeLdiff(source: source, target: target)
     let update = try ManifestInspectionFactory.makeInspection(
       request: request(.update(from: source)), availability: .available,
-      branches: branch, target: build, patch: patch, origin: .live,
+      branches: branch, target: build, selectedLdiff: selectedLdiff, origin: .live,
       evidence: try evidence([
         .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
       ]),
       observations: []
     )
-    #expect(update.patch?.sourceVersion == source)
+    #expect(update.selectedLdiff?.sourceVersion == source)
   }
 
   @Test
@@ -145,17 +155,17 @@ struct ManifestAdapterDomainTests {
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestInspectionFactory.makeInspection(
         request: request(.update(from: targetVersion)),
-        availability: .directPatchUnavailable, branches: branch,
-        target: target, patch: nil, origin: .live,
+        availability: .directLdiffUnavailable, branches: branch,
+        target: target, selectedLdiff: nil, origin: .live,
         evidence: try evidence([
-          .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+          .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
         ]), observations: [])
     }
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestInspectionFactory.makeInspection(
         request: request(.update(from: source)), availability: .available,
         branches: branch, target: target,
-        patch: try makePatch(source: source, target: targetVersion), origin: .live,
+        selectedLdiff: try makeLdiff(source: source, target: targetVersion), origin: .live,
         evidence: try evidence([
           .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
           .fixtureDescriptor,
@@ -164,7 +174,7 @@ struct ManifestAdapterDomainTests {
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestInspectionFactory.makeInspection(
         request: request(.full), availability: .available, branches: branch,
-        target: target, patch: nil, origin: .live,
+        target: target, selectedLdiff: nil, origin: .live,
         evidence: try evidence([.branchResponse, .buildResponse, .chunkManifest]),
         observations: try observations(["b", "a"])
       )
@@ -174,7 +184,7 @@ struct ManifestAdapterDomainTests {
     let fixtureRequest = try request(.full, policy: .fixtureOnly(id: fixtureID))
     let fixtureInspection = try ManifestInspectionFactory.makeInspection(
       request: fixtureRequest, availability: .available, branches: branch,
-      target: target, patch: nil, origin: .fixture(fixtureID),
+      target: target, selectedLdiff: nil, origin: .fixture(fixtureID),
       evidence: try evidence([
         .branchResponse, .buildResponse, .chunkManifest, .fixtureDescriptor,
       ]), observations: [])
@@ -182,7 +192,7 @@ struct ManifestAdapterDomainTests {
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestInspectionFactory.makeInspection(
         request: try request(.full, policy: .freshCache(maxAgeSeconds: 10)),
-        availability: .available, branches: branch, target: target, patch: nil,
+        availability: .available, branches: branch, target: target, selectedLdiff: nil,
         origin: .freshCache(ageSeconds: 11),
         evidence: try evidence([.branchResponse, .buildResponse, .chunkManifest]),
         observations: [])
@@ -190,7 +200,7 @@ struct ManifestAdapterDomainTests {
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestInspectionFactory.makeInspection(
         request: try request(.full, policy: .freshCache(maxAgeSeconds: 60)),
-        availability: .available, branches: branch, target: target, patch: nil,
+        availability: .available, branches: branch, target: target, selectedLdiff: nil,
         origin: .freshCache(ageSeconds: 10),
         evidence: try evidence([.branchResponse, .buildResponse, .chunkManifest]),
         observations: [])
@@ -206,36 +216,37 @@ struct ManifestAdapterDomainTests {
       officialVersion: official, preDownloadVersion: nil)
     let upToDate = try ManifestInspectionFactory.makeInspection(
       request: request(.update(from: official)), availability: .upToDate,
-      branches: branch, target: build, patch: nil, origin: .live,
+      branches: branch, target: build, selectedLdiff: nil, origin: .live,
       evidence: try evidence([.branchResponse, .buildResponse, .chunkManifest]),
       observations: [])
     #expect(upToDate.availability == .upToDate)
     let unavailable = try ManifestInspectionFactory.makeInspection(
       request: request(.preDownload(from: nil)),
       availability: .preDownloadNotPublished, branches: branch,
-      target: nil, patch: nil, origin: .live,
+      target: nil, selectedLdiff: nil, origin: .live,
       evidence: try evidence([.branchResponse]), observations: [])
     #expect(unavailable.availability == .preDownloadNotPublished)
     let direct = try ManifestInspectionFactory.makeInspection(
-      request: request(.update(from: source)), availability: .directPatchUnavailable,
-      branches: branch, target: build, patch: nil, origin: .live,
+      request: request(.update(from: source)), availability: .directLdiffUnavailable,
+      branches: branch, target: build, selectedLdiff: nil, origin: .live,
       evidence: try evidence([
-        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
       ]), observations: [])
-    #expect(direct.availability == .directPatchUnavailable)
-    for missing in [
-      ManifestEvidenceArtifactKind.patchResponse,
-      .diffManifest,
-    ] {
-      let kinds: [ManifestEvidenceArtifactKind] = [
-        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
-      ].filter { $0 != missing }
-      #expect(throws: ManifestAdapterError.invalidManifest) {
-        try ManifestInspectionFactory.makeInspection(
-          request: request(.update(from: source)), availability: .directPatchUnavailable,
-          branches: branch, target: build, patch: nil, origin: .live,
-          evidence: try evidence(kinds), observations: [])
-      }
+    #expect(direct.availability == .directLdiffUnavailable)
+    #expect(throws: ManifestAdapterError.invalidManifest) {
+      try ManifestInspectionFactory.makeInspection(
+        request: request(.update(from: source)), availability: .directLdiffUnavailable,
+        branches: branch, target: build, selectedLdiff: nil, origin: .live,
+        evidence: try evidence([.branchResponse, .buildResponse, .chunkManifest]),
+        observations: [])
+    }
+    #expect(throws: ManifestAdapterError.invalidManifest) {
+      try ManifestInspectionFactory.makeInspection(
+        request: request(.update(from: source)), availability: .directLdiffUnavailable,
+        branches: branch, target: build, selectedLdiff: nil, origin: .live,
+        evidence: try evidence([
+          .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+        ]), observations: [])
     }
   }
 
@@ -247,14 +258,16 @@ struct ManifestAdapterDomainTests {
       officialVersion: target, preDownloadVersion: nil)
     let inspection = try ManifestInspectionFactory.makeInspection(
       request: request(.full), availability: .available, branches: branch,
-      target: build, patch: nil, origin: .live,
+      target: build, selectedLdiff: nil, origin: .live,
       evidence: try evidence([.branchResponse, .buildResponse, .chunkManifest]),
       observations: try observations(["safe-code"])
     )
+    let ldiff = try makeLdiff(source: GameVersion("1.0.0"), target: target)
     let values: [Any] = [
       inspection, inspection.branches, try #require(inspection.target),
       try #require(inspection.target?.categories[.game]), inspection.evidence,
-      inspection.evidence.artifacts[0], inspection.observations[0],
+      inspection.evidence.artifacts[0], inspection.observations[0], ldiff,
+      try #require(ldiff.categories[.game]),
     ]
     let labels = values.flatMap { Mirror(reflecting: $0).children.compactMap(\.label) }
       .map { $0.lowercased() }
@@ -309,16 +322,12 @@ struct ManifestAdapterDomainTests {
     )
   }
 
-  private func makePatch(source: GameVersion, target: GameVersion) throws -> PatchManifest {
-    let sizes = try ManifestInspectionFactory.makeDiffSizeSummary(
-      selectedPatchObjectBytes: 100,
-      estimatedDownloadBytes: 120,
-      confidence: .lowerBound
-    )
-    let game = try ManifestInspectionFactory.makeDiffManifest(
-      changedFileCount: 1, deletedFileCount: 1, patchReferenceCount: 2,
-      uniquePatchObjectCount: 1, sizes: sizes)
-    return try ManifestInspectionFactory.makePatchManifest(
+  private func makeLdiff(source: GameVersion, target: GameVersion) throws -> LdiffSelection {
+    let game = try ManifestInspectionFactory.makeLdiffSelectionSummary(
+      manifestFileRecordCount: 2, selectedPatchFileCount: 1,
+      fileRecordsWithoutSelectedPatchCount: 1, selectedDeletionCount: 1,
+      uniquePatchObjectCount: 1, selectedPatchObjectBytes: 100)
+    return try ManifestInspectionFactory.makeLdiffSelection(
       sourceVersion: source,
       targetVersion: target,
       categories: [.game: game]

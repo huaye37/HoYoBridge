@@ -191,6 +191,39 @@ struct ManifestReplayArtifactBundleValidatorTests {
   }
 
   @Test
+  func replaysEmptySelectedLdiffAcrossDescriptorAndBundle() async throws {
+    let descriptor = try descriptor(.emptyUpdate)
+    let bundle = try ManifestReplayArtifactBundleValidator.validate(
+      descriptor: descriptor, artifacts: artifacts(for: descriptor))
+    #expect(
+      descriptor.expectedArtifactKinds == [
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+      ])
+    let id = descriptor.fixtureID
+    let inspection = try ManifestInspectionFactory.makeInspection(
+      request: descriptor.expectedRequest,
+      availability: descriptor.availability,
+      branches: descriptor.branches,
+      target: descriptor.target,
+      selectedLdiff: descriptor.selectedLdiff,
+      origin: .fixture(id),
+      evidence: bundle.byteEvidence,
+      observations: descriptor.observations
+    )
+    let fixture = try ManifestReplayFixture.make(
+      fixtureID: id, expectedRequest: descriptor.expectedRequest, candidate: inspection)
+    let adapter = ManifestReplayAdapter(registry: try ManifestReplayRegistry([fixture]))
+    let replayed = try await adapter.inspect(descriptor.expectedRequest)
+    let summary = try #require(replayed.selectedLdiff?.categories[.game])
+    #expect(summary.manifestFileRecordCount == 0)
+    #expect(summary.selectedPatchFileCount == 0)
+    #expect(summary.fileRecordsWithoutSelectedPatchCount == 0)
+    #expect(summary.selectedDeletionCount == 0)
+    #expect(summary.uniquePatchObjectCount == 0)
+    #expect(summary.selectedPatchObjectBytes == 0)
+  }
+
+  @Test
   func honorsCancellationAndConcurrentValidation() async throws {
     let descriptor = try descriptor(.full)
     let inputs = artifacts(for: descriptor).map { artifact in
@@ -266,19 +299,25 @@ struct ManifestReplayArtifactBundleValidatorTests {
     case .unpublished:
       value = descriptorValue(
         id: "unpublished", intent: .init(kind: "preDownload", sourceVersion: nil),
-        availability: "preDownloadNotPublished", target: nil, patch: nil)
+        availability: "preDownloadNotPublished", target: nil, selectedLdiff: nil)
     case .full:
       value = descriptorValue(
         id: "full", intent: .init(kind: "full", sourceVersion: nil),
-        availability: "available", target: targetSummary(), patch: nil)
+        availability: "available", target: targetSummary(), selectedLdiff: nil)
     case .update:
       value = descriptorValue(
         id: "update", intent: .init(kind: "update", sourceVersion: "1.0.0"),
-        availability: "available", target: targetSummary(), patch: patchSummary())
+        availability: "available", target: targetSummary(),
+        selectedLdiff: ldiffSummary())
+    case .emptyUpdate:
+      value = descriptorValue(
+        id: "empty-update", intent: .init(kind: "update", sourceVersion: "1.0.0"),
+        availability: "available", target: targetSummary(),
+        selectedLdiff: ldiffSummary(empty: true))
     case .directUnavailable:
       value = descriptorValue(
         id: "direct", intent: .init(kind: "update", sourceVersion: "1.0.0"),
-        availability: "directPatchUnavailable", target: targetSummary(), patch: nil)
+        availability: "directLdiffUnavailable", target: targetSummary(), selectedLdiff: nil)
     }
     return try ManifestReplayDescriptorDecoder.decode(try canonicalData(value))
   }
@@ -288,10 +327,10 @@ struct ManifestReplayArtifactBundleValidatorTests {
     intent: BundleTestIntent,
     availability: String,
     target: BundleTestTarget?,
-    patch: BundleTestPatch?
+    selectedLdiff: BundleTestSelectedLdiff?
   ) -> BundleTestDescriptor {
     BundleTestDescriptor(
-      schemaVersion: 1,
+      schemaVersion: 2,
       scope: BundleTestScope(
         fixtureID: id, release: "genshinOfficialCN", intent: intent,
         categories: ["game"]),
@@ -299,7 +338,7 @@ struct ManifestReplayArtifactBundleValidatorTests {
       branches: BundleTestBranches(
         officialVersion: "2.0.0", preDownloadVersion: nil),
       target: target,
-      patch: patch,
+      selectedLdiff: selectedLdiff,
       evidenceMetadata: BundleTestEvidence(
         profileRevision: 1, observedAtUnixSeconds: 1,
         expiresAtUnixSeconds: 2, schemaBaseline: "schema-1"),
@@ -315,12 +354,15 @@ struct ManifestReplayArtifactBundleValidatorTests {
         referencedChunkCompressedBytes: 800, uniqueChunkObjectBytes: 600))
   }
 
-  private func patchSummary() -> BundleTestPatch {
-    BundleTestPatch(
-      game: BundleTestDiffSummary(
-        changedFileCount: 1, deletedFileCount: 1, patchReferenceCount: 1,
-        uniquePatchObjectCount: 1, selectedPatchObjectBytes: 100,
-        estimatedDownloadBytes: 100, confidence: "lowerBound"))
+  private func ldiffSummary(empty: Bool = false) -> BundleTestSelectedLdiff {
+    BundleTestSelectedLdiff(
+      game: BundleTestLdiffSelectionSummary(
+        manifestFileRecordCount: empty ? 0 : 2,
+        selectedPatchFileCount: empty ? 0 : 1,
+        fileRecordsWithoutSelectedPatchCount: empty ? 0 : 1,
+        selectedDeletionCount: empty ? 0 : 1,
+        uniquePatchObjectCount: empty ? 0 : 1,
+        selectedPatchObjectBytes: empty ? 0 : 100))
   }
 
   private func artifacts(
@@ -361,6 +403,7 @@ private enum DescriptorShape {
   case unpublished
   case full
   case update
+  case emptyUpdate
   case directUnavailable
 }
 
@@ -370,7 +413,7 @@ private struct BundleTestDescriptor: Encodable {
   let availability: String
   let branches: BundleTestBranches
   let target: BundleTestTarget?
-  let patch: BundleTestPatch?
+  let selectedLdiff: BundleTestSelectedLdiff?
   let evidenceMetadata: BundleTestEvidence
   let observations: [BundleTestObservation]
 }
@@ -406,18 +449,17 @@ private struct BundleTestChunkSummary: Encodable {
   let uniqueChunkObjectBytes: UInt64
 }
 
-private struct BundleTestPatch: Encodable {
-  let game: BundleTestDiffSummary
+private struct BundleTestSelectedLdiff: Encodable {
+  let game: BundleTestLdiffSelectionSummary
 }
 
-private struct BundleTestDiffSummary: Encodable {
-  let changedFileCount: UInt64
-  let deletedFileCount: UInt64
-  let patchReferenceCount: UInt64
+private struct BundleTestLdiffSelectionSummary: Encodable {
+  let manifestFileRecordCount: UInt64
+  let selectedPatchFileCount: UInt64
+  let fileRecordsWithoutSelectedPatchCount: UInt64
+  let selectedDeletionCount: UInt64
   let uniquePatchObjectCount: UInt64
   let selectedPatchObjectBytes: UInt64
-  let estimatedDownloadBytes: UInt64?
-  let confidence: String
 }
 
 private struct BundleTestEvidence: Encodable {
