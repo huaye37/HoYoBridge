@@ -30,6 +30,7 @@
 24. internal `ChunkManifestValidator`：纯 semantic candidate、安全 archive path/NFC case-fold/祖先、100,000 entry/1,000,000 reference、连续全覆盖范围、同 object ID 元数据一致和 checked target/referenced/unique 聚合。
 25. internal `DiffManifestValidator`：精确 source patch 选择、direct unavailable/malformed 分离、changed+deleted path union、100,000 entry/1,000,000 patch、slice/object 不变量和 selected object checked 去重聚合。
 26. internal 纯内存 `ManifestReplayFixture/Registry/Adapter`：逐层 factory 重建与 candidate equality、evidence 稳定排序、fixture ID + 完整 request 精确匹配、重复/未知拒绝、取消和确定性并发读取。
+27. Manifest evidence provenance 纠偏：`directPatchUnavailable` 仅表示 ldiff 已解析但 requested source 缺失，并强制同时保留 patch-response 与 diff-manifest evidence。
 
 ## 真实状态
 
@@ -50,7 +51,7 @@
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：21 个测试套件、190 项测试全部通过；除原有覆盖外，新增 7 种 full/update/pre-download replay、精确 scope/unknown/duplicate/nonfixture、深层 summary/identity/artifact-order 重验、取消、16 路并发确定性和无敏感/Decodable surface 覆盖。
+- `swift test`：21 个测试套件、191 项测试全部通过；除原有覆盖外，新增 direct-patch-unavailable 必须同时包含 patch-response/diff-manifest，任一缺失均失败的 provenance 覆盖。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 

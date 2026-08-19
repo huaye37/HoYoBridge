@@ -269,7 +269,9 @@ enum ManifestInspectionFactory {
     var expected: Set<ManifestEvidenceArtifactKind> = [.branchResponse]
     if target != nil { expected.formUnion([.buildResponse, .chunkManifest]) }
     if patch != nil { expected.formUnion([.patchResponse, .diffManifest]) }
-    if availability == .directPatchUnavailable { expected.insert(.patchResponse) }
+    if availability == .directPatchUnavailable {
+      expected.formUnion([.patchResponse, .diffManifest])
+    }
     if case .fixture = origin { expected.insert(.fixtureDescriptor) }
     return Set(evidence.artifacts.map(\.kind)) == expected
   }

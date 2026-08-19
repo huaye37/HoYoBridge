@@ -127,8 +127,9 @@ SemVer 排序。
   update/pre-download 必须有精确 source/target patch。
 - `upToDate` 必须有 target、无 patch，且请求 source 与 target 完全相等。
 - `preDownloadNotPublished` 只能用于 pre-download，pre-download branch、target、patch 都为空。
-- `directPatchUnavailable` 必须有 source 和 target、两者不等、patch 为空，并保留 patch-response
-  evidence，不能静默回退完整下载。
+- `directPatchUnavailable` 必须有 source 和 target、两者不等、patch 为空，并精确保留
+  patch-response 与 diff-manifest evidence。它表示 ldiff 已成功取得和解析、但 requested source
+  在内容中缺失；不能静默回退完整下载。
 
 cache policy、origin 与 evidence 也精确绑定：fixture-only 只能返回相同 fixture ID 且必须包含
 fixture descriptor；fresh-cache age 不能超过 max age，`observedAt + age` 必须有限且严格早于
@@ -214,8 +215,10 @@ Sophon transport 是 adapter 内部依赖，不向业务层暴露 URL：
 | `preDownload(from)` | `pre_download` | 与 update 相同 | 指定来源到预下载版的直接增量信息 |
 
 `pre_download` 不存在是正常的 `preDownloadNotPublished`。来源 tag 与目标 tag 相同是
-`upToDate`。ldiff 中没有来源 tag 是 `directPatchUnavailable`；不得猜测多跳升级链，也不得
-自动承诺回退到完整下载。
+`upToDate`。已取得并解析 ldiff 后没有来源 tag 才是 `directPatchUnavailable`；不得猜测多跳升级
+链，也不得自动承诺回退到完整下载。若未来样本显示 patch response 本身没有 manifest descriptor，
+必须新增独立、显式的 availability/reason，不能复用 `directPatchUnavailable`，因为两者证据阶段
+不同。
 
 ## JSON 与 manifest 描述符
 
@@ -289,8 +292,9 @@ semantic diff validator 当前保证：
 - 每个文件的 sourceVersion 只能出现一次，`infoTag == sourceVersion`，patch source 不能等于
   target。只精确选择 requested source，不排序版本、不猜 multi-hop。
 - `patchOffset + patchLength` 使用 checked arithmetic，slice 必须完全落在 object bytes 内。
-- 任一 changed file 缺少 requested source 时返回 internal `.directPatchUnavailable`；重复 source、
-  tag 不一致、非法 slice/path/object 等 malformed 情况仍抛 `invalidManifest`，不能降级成 unavailable。
+- ldiff semantic candidate 已被解析后，任一 changed file 缺少 requested source 时返回 internal
+  `.directPatchUnavailable`；重复 source、tag 不一致、非法 slice/path/object 等 malformed 情况仍
+  抛 `invalidManifest`，不能降级成 unavailable。
 - available 时每个 changed file 精确对应一个 selected patch reference；
   `selectedPatchObjectBytes` 按 selected object ID 去重后 checked sum。changed file 存在时 transfer
   estimate 等于该下界并标 `.lowerBound`；delete-only 为 exact 0；空 manifest 拒绝。

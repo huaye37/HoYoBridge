@@ -142,7 +142,7 @@ struct ManifestAdapterDomainTests {
         availability: .directPatchUnavailable, branches: branch,
         target: target, patch: nil, origin: .live,
         evidence: try evidence([
-          .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
+          .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
         ]), observations: [])
     }
     #expect(throws: ManifestAdapterError.invalidManifest) {
@@ -214,9 +214,23 @@ struct ManifestAdapterDomainTests {
       request: request(.update(from: source)), availability: .directPatchUnavailable,
       branches: branch, target: build, patch: nil, origin: .live,
       evidence: try evidence([
-        .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
       ]), observations: [])
     #expect(direct.availability == .directPatchUnavailable)
+    for missing in [
+      ManifestEvidenceArtifactKind.patchResponse,
+      .diffManifest,
+    ] {
+      let kinds: [ManifestEvidenceArtifactKind] = [
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+      ].filter { $0 != missing }
+      #expect(throws: ManifestAdapterError.invalidManifest) {
+        try ManifestInspectionFactory.makeInspection(
+          request: request(.update(from: source)), availability: .directPatchUnavailable,
+          branches: branch, target: build, patch: nil, origin: .live,
+          evidence: try evidence(kinds), observations: [])
+      }
+    }
   }
 
   @Test

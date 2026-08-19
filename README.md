@@ -46,7 +46,7 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - resolve 支持新 store 实例的 current 重启恢复，并区分 missing/invalid/notAuthorized；其 capabilities 已验证可驱动 generation 2 CAS 后再次 resolve。返回值仍只是锁内瞬时快照，启动前须紧邻复验 selected runtime。
 - ManifestAdapter 首批公开 opaque `GameVersion`、仅 `.game` 的 validated request、四种显式 availability、build/patch 大小 summary、cache origin、过期时间和逐项 SHA-256 evidence；输出只能由 internal coherence factory 构造且不含 URL/password/package/header/path/token 等敏感字段。
 - internal `ChunkManifestValidator` 已能校验纯 semantic candidate：安全归档路径/NFC case-fold、文件祖先、10 万 entry/100 万 reference、连续无洞且完整覆盖的文件范围、同 object ID 元数据一致，以及 checked target/referenced/unique 聚合；public `ChunkManifest` 仍只有 summary，不暴露 path/object/hash leaf。
-- internal `DiffManifestValidator` 只消费 semantic candidate，精确选择 requested source；缺少任一直接 patch 返回 `directPatchUnavailable`，而 malformed 仍失败。它统一校验 changed/deleted path、10 万 entry/100 万 patch、slice 范围、同 object ID 元数据和 selected object checked 去重聚合；public `DiffManifest` 仍只有 summary。
+- internal `DiffManifestValidator` 只消费 semantic candidate，精确选择 requested source；已取得并解析 diff manifest 后缺少任一 source patch 才返回 `directPatchUnavailable`，且 inspection 必须同时保留 `patchResponse` 与 `diffManifest` evidence。未来 patch response 无 descriptor 必须新增显式 reason，不能复用该状态。
 - internal 纯内存 `ManifestReplayFixture/Registry/Adapter` 会把 candidate 的 branch、summary、evidence、observation 和 inspection 逐层经 factory 重建，按固定 evidence kind 排序，并要求 rebuilt 与 candidate 完全相等；registry 只接受 fixture ID 与完整 request 精确匹配。
 - 内存 replay 已覆盖 full/update/pre-download 的 7 种结果路径，支持取消和确定性并发读取，但不解析 JSON、不访问文件系统或网络。`EvidenceGatedManifestAdapter` 仍失败关闭；不可信 bytes fixture loader、protobuf/zstd、cache store 和 live endpoint 均未实现。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。

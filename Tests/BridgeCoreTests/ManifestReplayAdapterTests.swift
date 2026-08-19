@@ -45,7 +45,7 @@ struct ManifestReplayAdapterTests {
           request: unavailableRequest, availability: .directPatchUnavailable,
           officialVersion: target, target: makeBuild(target), patch: nil,
           artifactKinds: [
-            .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
+            .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
             .fixtureDescriptor,
           ])),
     ]
@@ -214,6 +214,34 @@ struct ManifestReplayAdapterTests {
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try ManifestReplayFixture.make(
         fixtureID: id, expectedRequest: request, candidate: wrongIntent)
+    }
+  }
+
+  @Test
+  func rejectsLegacyDirectUnavailableEvidenceSet() throws {
+    let id = try ManifestFixtureID("legacy-unavailable")
+    let source = try GameVersion("1.0.0")
+    let target = try GameVersion("2.0.0")
+    let request = try fixtureRequest(id.value, intent: .update(from: source))
+    let current = try makeInspection(
+      request: request, availability: .directPatchUnavailable,
+      officialVersion: target, target: makeBuild(target), patch: nil,
+      artifactKinds: [
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest, .diffManifest,
+        .fixtureDescriptor,
+      ])
+    let legacy = ManifestInspection(
+      release: current.release, intent: current.intent,
+      availability: current.availability, branches: current.branches,
+      target: current.target, patch: current.patch, origin: current.origin,
+      evidence: try evidence([
+        .branchResponse, .buildResponse, .patchResponse, .chunkManifest,
+        .fixtureDescriptor,
+      ]), observations: current.observations)
+
+    #expect(throws: ManifestAdapterError.invalidManifest) {
+      try ManifestReplayFixture.make(
+        fixtureID: id, expectedRequest: request, candidate: legacy)
     }
   }
 
