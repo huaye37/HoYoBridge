@@ -1,5 +1,5 @@
 {
-  "originHash" : "98dbea73dd64bc5da28db68eba68b118673a6868945a3ac3cae1ed5cef2d6755",
+  "originHash" : "b19cba94e851581f472f1e371e99337c5f58cd1c4730cab7fa95685292c221cf",
   "pins" : [
     {
       "identity" : "swift-protobuf",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "55d7a1cc5666b85c13464aea1c4b4a90feccb4c8",
         "version" : "1.38.1"
+      }
+    },
+    {
+      "identity" : "zstd",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/facebook/zstd.git",
+      "state" : {
+        "revision" : "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+        "version" : "1.5.7"
       }
     }
   ],

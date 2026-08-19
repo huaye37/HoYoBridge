@@ -152,9 +152,10 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前仍未实现 fixture 文件 loader、production endpoint JSON/protobuf-to-semantic decoder、zstd、
-磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试用 `SyntheticManifestReplayDecoder` 只证明
-materializer orchestration/capability gate 和 fixture response 自洽，不能作为 production default。
+当前已实现 bounded zstd byte decompressor，但仍未实现 fixture 文件 loader、production generated
+protobuf-to-semantic mapper、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试用
+`SyntheticManifestReplayDecoder` 只证明 materializer orchestration/capability gate 和 fixture response
+自洽，不能作为 production default。
 
 ## Canonical descriptor-only decoder
 
@@ -251,9 +252,47 @@ snapshot/hash 工作，不能挽回调用方此前的大内存分配。未来文
 读取所有文件大小、做 exact-kind 与 total preflight，再按上限分配或流式读取；不能先
 `Data(contentsOf:)` 再依赖本 validator。
 
-byte-only bundle 本身仍不能构造 `MaterializedManifestReplayFixture`、注册 Registry 或执行 replay；
-它必须经过下一节的显式 decoder、semantic validators 和 exact equality 链。production endpoint JSON/
-protobuf semantic decoder、zstd 与安全文件 loader 仍未实现。
+byte-only bundle 本身仍不能构造 `MaterializedManifestReplayFixture`、注册 Registry 或执行 replay。
+chunk/diff artifact 可先经过下一节取得 bounded decompressed byte capability；之后仍须 production
+generated protobuf→semantic mapper、semantic validators 和 exact equality 链。安全文件 loader 尚未
+实现。
+
+## Bounded zstd decompression capability
+
+SwiftPM 精确固定官方 `facebook/zstd` `1.5.7`，resolved revision 为
+`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。`BridgeCore` 不直接依赖或 import upstream module，
+只经过窄 `CZstdBridge`，该 bridge 再依赖 upstream `libzstd` product；production 自有 header 与调用点
+只有 frame probe、streaming decode 和 destroy。MacGameBridge 自有 compression、dictionary training
+与高级 frame 构造 helper 只编入 `CZstdTestSupport` 测试 target；单一 upstream product 仍可能包含完整
+compression symbols。BSD license 与第三方 notice 已离线保存。
+
+`ManifestZstdDecompressor` 只接受已经通过 bundle validator 的 `.chunkManifest` 或 `.diffManifest`，
+要求调用方提供的 `ManifestReferenceDigest` 与 artifact identity 中的 reference 精确相等。输入必须是
+标准 zstd magic 开头的单一 frame；skippable/wrong magic、非零 dictionary ID、trailing bytes 和
+concatenated frame 均失败。即使 frame 不声明 dictionary ID，实际需要 raw dictionary 也会在 decode
+阶段失败，不能绕过 no-dictionary policy。
+
+默认 limits 为：
+
+- `maximumWindowLog = 23`，即最大 8 MiB window；调用方只能收紧到 10...23。
+- chunk/diff decompressed output 各最多 256 MiB。
+- 动态 ratio 上限为 `1 MiB + 128 × actual compressed bytes consumed`，按每个 streaming step 的真实
+  consumed count 计算，而不是用完整输入声明值预支额度。
+
+known frame content size 在 decode 前先与 kind output cap 比较，完成后还必须精确等于 actual output；
+unknown content size 不预分配整个结果，仍在 64 KiB input/128 KiB output chunks 中流式计数。每次输出
+chunk 同时 append 到 owned `Data` 并更新 SHA-256，最终 capability 绑定 compressed artifact identity、
+owned decompressed bytes、output SHA-256 和 byte size。checksum corruption、truncation、无进展、window/
+output/ratio 越界都失败关闭。
+
+入口、每个 streaming step 和返回前检查 cancellation；capability 不实现 `Decodable`，其 description、
+debug 和 Mirror 固定脱敏，并已验证并发确定性。默认 limit 只是没有真实国服样本时的 provisional
+保守基线；未来只能在审核样本并版本化 endpoint profile 后校准，不能因某个 frame 失败而静默放宽。
+
+该 capability 只证明 bounded decompressed bytes 与已验证 compressed artifact 的关联，不解析 generated
+protobuf、不产生 semantic candidate，也不能进入 `ManifestReplayRegistry`。下一层 production mapper
+必须使用 generated chunk/ldiff wire 类型、现有 depth limit 和 semantic validators；该 mapper、文件
+系统 loader、cache/live endpoint 目前仍未实现。
 
 ## Semantic materializer 与纯内存 replay
 
@@ -295,11 +334,11 @@ candidate 和 capability 的 description/debug/Mirror 均固定脱敏；不可�
 `Sendable` 结果已覆盖并发一致性。
 
 `SyntheticManifestReplayDecoder` 只存在于 `Tests/BridgeCoreTests`，以 artifact SHA-256 绑定合成 payload，
-只证明上述 orchestration、fail-fast 和 capability gate。production 没有 default JSON/protobuf semantic
-decoder，也没有 zstd、fixture 文件 loader、磁盘 cache 或 live endpoint。因此这条链只承诺 fixture
-response 的 semantic/version/reference 自洽，不认证官方来源；branch→build request/credential chain
-仍未绑定。`EvidenceGatedManifestAdapter` 未自动连接 Registry，fixture-only 仍返回
-`fixtureUnavailable`，其他策略仍返回 `missingEndpointEvidence`。
+只证明上述 orchestration、fail-fast 和 capability gate。bounded zstd byte capability 已实现，但
+production generated protobuf→semantic mapper、fixture 文件 loader、磁盘 cache 和 live endpoint 仍无
+实现。因此这条链只承诺 fixture response 的 semantic/version/reference 自洽，不认证官方来源；
+branch→build request/credential chain 仍未绑定。`EvidenceGatedManifestAdapter` 未自动连接 Registry，
+fixture-only 仍返回 `fixtureUnavailable`，其他策略仍返回 `missingEndpointEvidence`。
 
 ## Sophon 操作边界
 
@@ -491,9 +530,9 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 领域模型、semantic validators、evidence gate、descriptor v3、byte integrity bundle、internal
-   materializer/capability 和 in-memory replay 已完成；下一步实现安全文件 loader 与 production
-   endpoint JSON/protobuf semantic decoder、zstd，并绑定 branch→build request/credential chain。
+1. 领域模型、semantic validators、evidence gate、descriptor v3、byte integrity bundle、bounded zstd
+   capability、internal materializer/capability 和 in-memory replay 已完成；下一步实现 production
+   generated protobuf→semantic mapper、安全文件 loader，并绑定 branch→build request/credential chain。
 2. synthetic decoder 已覆盖 full、无/有 preload、direct unavailable、empty selection、版本/reference/
    summary/observation mismatch、阶段失败、取消和 secret canary；后续真实 decoder 仍须覆盖 cache
    损坏、schema 漂移和实际 wire 异常。

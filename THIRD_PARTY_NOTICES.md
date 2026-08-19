@@ -28,6 +28,18 @@ include:
 The offline texts above were copied exactly from the corresponding paths in the SwiftProtobuf
 1.38.1 source package resolved by SwiftPM.
 
+## Zstandard 1.5.7
+
+- Project: [facebook/zstd](https://github.com/facebook/zstd)
+- Version: `1.5.7`
+- Resolved revision: [`f8745da6ff1ad1e7bab384bd1f9d742439278e99`](https://github.com/facebook/zstd/commit/f8745da6ff1ad1e7bab384bd1f9d742439278e99)
+- License selection: BSD license distributed in the Zstandard repository root.
+- License text: [`LICENSES/Zstd-BSD.txt`](LICENSES/Zstd-BSD.txt), copied exactly from upstream
+  [`LICENSE`](https://github.com/facebook/zstd/blob/v1.5.7/LICENSE).
+
+MacGameBridge builds the upstream `libzstd` SwiftPM product from source. The narrow production C
+bridge exposes decompression only; compression helpers exist only in the test target.
+
 ## YAAGL manifest schemas
 
 - Project: [yaagl/yet-another-anime-game-launcher](https://github.com/yaagl/yet-another-anime-game-launcher)

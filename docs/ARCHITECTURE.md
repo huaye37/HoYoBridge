@@ -30,7 +30,7 @@
 2. `bridge-probe`：只读命令行探针，为本机调试和 CI 提供结构化报告。
 3. `bridge-catalog`：只校验本地未签名开发目录，并明确标记其不受信任。
 4. Catalog 层：验证原始 payload 的 Ed25519 签名、有效期、revision、最低客户端版本、撤销清单和引用完整性；只有 `VerifiedCatalog` 能进入选择器。
-5. Manifest 层：唯一 replay 链为 schema v3 descriptor → owned byte bundle → 显式 internal semantic decoder → actual-driven branch/build/chunk/patch/ldiff → `ChunkManifestValidator`/`LdiffSelectionValidator` → factory/candidate → `fileprivate` materialized capability → Registry；Registry 不接受 raw candidate、descriptor 或 bundle。每层精确绑定 artifact identity、版本、build→chunk/patch→ldiff reference 和 actual-derived observations，direct unavailable 与 empty selection 分离，并在取消、decode 或 equality mismatch 时失败关闭。该链只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 仍未绑定。production 没有 default JSON/protobuf semantic decoder、zstd/FS/cache/live；固定 SwiftProtobuf plugin 目前只提供 internal wire 类型，Evidence gate 仍失败关闭。
+5. Manifest 层：唯一 replay 链为 schema v3 descriptor → owned byte bundle → bounded zstd byte capability → 显式 internal semantic decoder → actual-driven branch/build/chunk/patch/ldiff → `ChunkManifestValidator`/`LdiffSelectionValidator` → factory/candidate → `fileprivate` materialized capability → Registry；Registry 不接受 raw candidate、descriptor、bundle 或仅解压 capability。每层精确绑定 artifact identity、版本、build→chunk/patch→ldiff reference 和 actual-derived observations，direct unavailable 与 empty selection 分离，并在取消、decode 或 equality mismatch 时失败关闭。该链只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 仍未绑定。production generated protobuf→semantic mapper、FS/cache/live 仍未实现；Evidence gate 继续失败关闭。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
@@ -44,6 +44,20 @@
 - 测试：`env -u PROTOC_PATH swift test`
 - `SwiftProtobufPlugin` 是唯一 codegen 入口，不配置 `protocPath`且不接受外部
   `PROTOC_PATH`。该门只验证生成类型与 wire 基础行为，不替代 semantic validator。
+
+## Manifest zstd 字节门
+
+SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。
+依赖方向仅为 `BridgeCore → CZstdBridge → libzstd`；`BridgeCore` 不直接依赖或 import upstream
+module，production 窄 header 与调用点只暴露 frame probe、streaming decode 和 destroy。MacGameBridge
+自有压缩/字典/高级 frame 构造 helper 只存在于 Tests；单一 upstream `libzstd` product 仍可能包含完整
+compression symbols。
+
+`ManifestZstdDecompressor` 要求标准单 frame、完整消费、无 trailing/concatenated/skippable/dictionary，
+以 windowLog 23、chunk/diff 各 256 MiB 和 `1 MiB + 128 × actual consumed bytes` 三重门限制内存与
+膨胀。known frame content size 先预检并在结束时精确复核；unknown size 仍按流式实际输出计数。返回
+owned bytes、输出 SHA-256/size 和 compressed artifact identity 的脱敏 capability，但不提供 protobuf
+或 semantic 授权。限值需待真实国服样本审核后按版本化 profile 校准，不能静默放宽。
 
 ## 兼容目录选择规则
 

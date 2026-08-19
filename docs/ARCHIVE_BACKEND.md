@@ -11,11 +11,18 @@ libarchive 窄包装。优先把源码或静态库纳入 SwiftPM 构建；如使
 把全部传递依赖一同纳入版本、许可、签名和公证流程。不得运行时依赖 Homebrew，也不得把
 `tar -t` 的文本列表当作安全计划或生产解压依据。
 
+manifest zstd 不走 libarchive。当前已经固定 upstream `libzstd` 并通过独立窄 bridge 实现 bounded
+raw frame decompression；未来 libarchive wrapper 只有在真实 runtime archive 的 allowlisted filter
+需要 zstd 时，才可共享同一底层 `libzstd` 构建产物，不能共享 archive parsing surface。
+
 ## 本机事实基线（2026-08-19）
 
 - Xcode 26.6 使用 macOS SDK 26.5；在 SDK 内找不到 `archive.h`，直接执行
   `xcrun clang -x c -fsyntax-only - <<< '#include <archive.h>'` 会报 header not found。
   因此当前项目不能只靠系统 SDK 编译 libarchive C 包装。
+- 本机另装 Xcode 27 beta 4 / macOS SDK 27.0；同样没有 `archive.h` 或 `zstd.h`。两个 SDK 虽有
+  `libarchive.2.tbd` 和 zstd filter symbol，却没有受支持 header，Apple Compression/AppleArchive
+  也没有 Zstandard algorithm；不能据此手写 ABI 或改用系统库。
 - `/usr/bin/tar` 是指向 `bsdtar` 的符号链接；版本输出为 `bsdtar 3.5.3 - libarchive 3.7.4`。
   文件是 `x86_64/arm64e` 通用 Mach-O，标识为 `com.apple.bsdtar`，由 Apple macOS Software
   Signing 签名。
@@ -24,11 +31,29 @@ libarchive 窄包装。优先把源码或静态库纳入 SwiftPM 构建；如使
   安装目录也包含 `COPYING`、`archive.h`、静态库和动态库。
 - Homebrew 动态库仅为 arm64，使用 ad-hoc 签名；`otool -L` 显示 install name 和 xz、zstd、
   lz4、libb2 依赖均指向 `/opt/homebrew/opt/...`。这证明它适合本机开发探针，不构成可分发依赖。
-- 当前 `Package.swift` 仅有 Swift targets，最低平台为 macOS 15，尚无 C target、libarchive
-  wrapper 或 framework。
+- 当前 `Package.swift` 最低平台为 macOS 15，已精确固定 `facebook/zstd` `1.5.7`、revision
+  `f8745da6ff1ad1e7bab384bd1f9d742439278e99`。`BridgeCore` 不直接依赖或 import upstream module；
+  `CZstdBridge` 自有窄 header/调用点只暴露解压。MacGameBridge 自有 compression/dictionary/frame helper
+  仅在 Tests，但 upstream `libzstd` product 仍可能包含完整 compression symbols。尚无 libarchive C
+  target、wrapper 或 framework。
+- SwiftPM 从 zstd 源码构建并静态进入本项目产物；`otool -L` 不出现外部 `libzstd` 或 Homebrew
+  路径。BSD license 和 resolved source notice 已保存在 `LICENSES/` 与 `THIRD_PARTY_NOTICES.md`。
 
 以上事实来自本机 `xcrun`、`file`、`codesign`、`brew info --json=v2`、`otool -L`、安装目录
 `COPYING`/headers 和项目文件；未据此声称其他 macOS/Xcode/Homebrew 版本具有相同行为。
+
+## Manifest zstd 与 archive backend 的复用边界
+
+manifest artifact 是 zstd-compressed protobuf blob，不是 archive。`ManifestZstdDecompressor` 直接通过
+`CZstdBridge` 做标准单 frame streaming decode，并以 windowLog 23、每类 256 MiB output 与
+`1 MiB + 128 × actual consumed bytes` ratio cap 约束资源；它拒绝 trailing/concatenated/skippable/
+dictionary，返回 owned bytes/SHA-256 的脱敏 capability。该 capability 不解析 protobuf、不授权
+semantic replay，limits 仍待真实国服样本校准。
+
+未来 `CLibArchive` 若确需 zstd filter，可依赖同一 SwiftPM `libzstd` product，避免第二份版本和许可
+状态；但它必须保留独立的 entry enumerator/content source wrapper、格式/filter allowlist 和恶意归档
+测试。不得让 manifest 调用 libarchive raw format，也不得为了“复用”而给 runtime archive 自动启用
+zstd filter。若实际 archive 格式不需要 zstd，wrapper 就不启用该 filter。
 
 ## 四条路线比较
 
@@ -56,7 +81,8 @@ libarchive 窄包装。优先把源码或静态库纳入 SwiftPM 构建；如使
 ### 3. 纳入构建的 libarchive 包装
 
 - **可构建性与 arm64：**新增窄 C target/module map，固定上游源码构建静态库；或由项目自己
-  生成含 macOS arm64 slice 的 xcframework。不得直接复制当前 Cellar 产物冒充可复现构建。
+  生成含 macOS arm64 slice 的 xcframework。若 allowlist 需要 zstd，可共享当前 pinned upstream
+  `libzstd` product；不得直接复制当前 Cellar 产物冒充可复现构建。
 - **安全：**`archive_read_next_header` 与 `archive_entry_*` 可在写盘前取得 pathname、file type、
   symlink、hardlink 和 size；本机 3.8.0 header 还提供 `SECURE_SYMLINKS`、`SECURE_NODOTDOT`、
   `SECURE_NOABSOLUTEPATHS` 和 `SAFE_WRITES` flags。它们只能做纵深防御，不能代替项目策略。
@@ -93,6 +119,7 @@ libarchive 窄包装。优先把源码或静态库纳入 SwiftPM 构建；如使
 ## 进入生产实现前的验收
 
 - 固定依赖清单、hash、许可 notices、arm64 构建产物和最小格式/filter 集合。
+- 对最终 products 执行 `otool -L`，不得出现外部 `libzstd`、Cellar 或 `/opt/homebrew` 路径。
 - 单测和 corpus 覆盖 traversal、绝对路径、链接逃逸、特殊文件、重复/归一化冲突、截断、畸形
   header、超大声明与实际超限；另运行 libarchive 上游/项目 fuzz corpus。
 - `swift build`、`swift test` 通过，并用签名后的真实 app archive 完成 `codesign --verify`、

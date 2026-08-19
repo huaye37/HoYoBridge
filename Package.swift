@@ -16,12 +16,22 @@ let package = Package(
     .package(
       url: "https://github.com/apple/swift-protobuf.git",
       exact: "1.38.1"
+    ),
+    .package(
+      url: "https://github.com/facebook/zstd.git",
+      exact: "1.5.7"
     )
   ],
   targets: [
     .target(
+      name: "CZstdBridge",
+      dependencies: [.product(name: "libzstd", package: "zstd")],
+      publicHeadersPath: "include"
+    ),
+    .target(
       name: "BridgeCore",
       dependencies: [
+        "CZstdBridge",
         .product(name: "SwiftProtobuf", package: "swift-protobuf")
       ],
       plugins: [
@@ -30,10 +40,19 @@ let package = Package(
     ),
     .executableTarget(name: "BridgeProbe", dependencies: ["BridgeCore"]),
     .executableTarget(name: "BridgeCatalog", dependencies: ["BridgeCore"]),
+    .target(
+      name: "CZstdTestSupport",
+      dependencies: [.product(name: "libzstd", package: "zstd")],
+      path: "Tests/CZstdTestSupport",
+      publicHeadersPath: "include",
+      cSettings: [.define("ZSTD_STATIC_LINKING_ONLY")]
+    ),
     .testTarget(
       name: "BridgeCoreTests",
       dependencies: [
         "BridgeCore",
+        "CZstdBridge",
+        "CZstdTestSupport",
         .product(name: "SwiftProtobuf", package: "swift-protobuf"),
       ]
     ),

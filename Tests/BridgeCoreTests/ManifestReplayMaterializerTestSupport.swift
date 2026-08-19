@@ -21,13 +21,18 @@ struct MaterializerTestFixture {
 
   static func make(
     _ shape: MaterializerTestShape,
-    id: String? = nil
+    id: String? = nil,
+    artifactDataOverrides: [ManifestEvidenceArtifactKind: Data] = [:]
   ) throws -> MaterializerTestFixture {
     let spec = try MaterializerTestSpec(shape: shape, id: id)
     let externalKinds = spec.bindingKinds
     let artifactData = Dictionary(
       uniqueKeysWithValues: externalKinds.map { kind in
-        (kind, Data("\(spec.fixtureID.value):\(kind.rawValue)".utf8))
+        (
+          kind,
+          artifactDataOverrides[kind]
+            ?? Data("\(spec.fixtureID.value):\(kind.rawValue)".utf8)
+        )
       })
     let chunkReference = try reference(
       id: "\(spec.fixtureID.value)-chunk", kind: .chunk)
