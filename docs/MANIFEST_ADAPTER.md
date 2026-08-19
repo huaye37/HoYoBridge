@@ -21,9 +21,9 @@
 
 ## 本阶段范围
 
-当前实现包含公开 validated domain、semantic validators、纯内存 replay 和 canonical
-descriptor-only decoder。descriptor decoder 不读取 artifact bytes 或文件系统，也不解析 endpoint
-JSON/protobuf/zstd；live evidence gate 仍失败关闭。
+当前实现包含公开 domain、semantic validators、纯内存 replay、canonical descriptor decoder 和
+Data-only byte-integrity bundle。bundle 只固定实际 bytes/hash/evidence，不做 endpoint semantic
+解析，也不访问文件系统；live evidence gate 仍失败关闭。
 
 允许：
 
@@ -147,9 +147,9 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前仍未实现 artifact Data materializer/hash、fixture 文件 loader、endpoint JSON decoder、protobuf
-schema/decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只证明
-领域模型、semantic validators、descriptor metadata decoder、纯内存 replay 和失败关闭 gate。
+当前仍未实现 artifact semantic materializer、fixture 文件 loader、endpoint JSON decoder、
+protobuf schema/decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只
+证明领域模型、semantic validators、descriptor/bundle byte identity、纯内存 replay 和 gate。
 
 ## Canonical descriptor-only decoder
 
@@ -183,9 +183,51 @@ descriptor 内不允许自报任何 artifact SHA-256 或 byte size。decoder 只
 bytes 自行计算 `fixtureDescriptorSHA256` 与 `fixtureDescriptorByteSize`；独立 known vector 固定摘要
 与 326-byte 长度。其余 expected artifact 只有 kind，没有 Data/hash/size。
 
-因此 validated descriptor 不能进入 `ManifestReplayRegistry`：它缺少构造 exact
-`ManifestEvidenceArtifact` 和 `ManifestInspection` 所需的 artifact bytes/hash。下一批需要显式
-materializer 逐项接收/验证 artifact Data，补齐 evidence 后再经 factory 构造 replay fixture。
+validated descriptor 本身仍不能进入 `ManifestReplayRegistry`。下一层 byte-integrity bundle 可以
+补齐 actual Data/hash evidence，但仍未把 endpoint bytes 解析成与 summary 一致的 semantic 候选。
+
+## Data-only artifact byte-integrity bundle
+
+internal `ManifestReplayArtifactBundleValidator` 接收 validated descriptor 与调用方提供的
+`ManifestReplayArtifactData`。它只证明实际 bytes identity，不证明 semantic derivation，也不授权
+registry/replay。
+
+默认上限按 kind 固定：
+
+- branch response：1 MiB。
+- build response：8 MiB。
+- patch response：8 MiB。
+- chunk manifest：64 MiB。
+- diff manifest：64 MiB。
+- descriptor + 全部 external artifacts 总和：128 MiB。
+
+调用方可收紧但不能放宽默认值。validator 在复制或哈希前做完整 preflight：descriptor size 有效；
+`expectedArtifactKinds` 必须重新等于 factory 派生结果且唯一、不含 fixture descriptor；输入数量、
+kind 集合必须 exact；拒绝 missing/extra/duplicate/fixture-descriptor/empty；每项和总量使用 checked
+arithmetic 并满足 cap。失败后不会返回部分 bundle。
+
+preflight 通过后，每项按 descriptor expected kind 顺序处理。validator 每次取最多 64 KiB
+`ownedChunk`，同一 chunk 同时 append 到独立 snapshot 并送入 SHA-256，避免“复制一份、哈希另一份”
+的竞态。返回后修改原 mutable backing storage 不会改变 snapshot 或 digest；跨 64 KiB 边界摘要
+已与 CryptoKit one-shot 结果验证一致。
+
+每个 external artifact 通过 factory 生成 `{kind, sha256, byteSize}` evidence；顺序严格等于
+descriptor expected kinds。descriptor 自身 evidence 使用 decoder 对 canonical raw bytes 计算的
+SHA-256/size，并且始终最后追加。完整 `ManifestEvidence` 仍由 factory 构造，profile revision、时间、
+expiry 和 schema baseline 来自 descriptor metadata。total byte size 包含 descriptor 与 external
+artifacts。
+
+输入、validated snapshot 和 bundle 都不是 `Decodable`，其 `description`、`debugDescription` 与
+Mirror 仅显示 `<redacted>`，不会泄漏 canary bytes。same-size 内容变化只改变对应 actual artifact
+digest，不伪造 descriptor 或其他 artifact identity。
+
+重要分配边界：此 API 接收的是已经预分配的 Foundation `Data`。per-kind/total cap 只能阻止后续
+snapshot/hash 工作，不能挽回调用方此前的大内存分配。未来文件 loader 必须先用安全 fd/stat
+读取所有文件大小、做 exact-kind 与 total preflight，再按上限分配或流式读取；不能先
+`Data(contentsOf:)` 再依赖本 validator。
+
+byte-only bundle 仍缺少 endpoint JSON semantic decode、protobuf/zstd materialization 和
+chunk/diff candidate equality，因此不能构造 `ManifestReplayFixture`、注册 registry 或执行 replay。
 
 ## 纯内存 replay
 
@@ -223,8 +265,8 @@ surface，也不实现 `Decodable`。它们不是 fixture loader：没有读取 
 不可信 bytes，更没有文件系统或网络访问。`EvidenceGatedManifestAdapter` 也未自动连接该 registry，
 fixture-only 请求仍按无依赖 gate 返回 `fixtureUnavailable`。
 
-descriptor canonical decoder 已实现，但 artifact materializer 与文件布局 loader 尚未完成；在此
-之前仍不能把纯内存 replay 写成“仓库 fixture 已可加载”。
+descriptor decoder 与 Data-only integrity bundle 已实现，但 semantic materializer 与文件 loader
+尚未完成；仍不能把纯内存 replay 写成“仓库 fixture 已可加载”。
 
 ## Sophon 操作边界
 
@@ -417,8 +459,8 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 领域模型、semantic validators、evidence gate、pure in-memory replay 和 descriptor-only
-   canonical decoder 已完成；下一步实现 artifact Data materializer/hash 与安全文件 loader。
+1. 领域模型、semantic validators、evidence gate、in-memory replay、descriptor decoder 和 byte
+   integrity bundle 已完成；下一步实现 semantic artifact materializer 与安全文件 loader。
 2. 随后用合成 fixture 覆盖 full、无/有 preload、直接 patch 不可用、patch ID 去重、版本/类别
    不一致、非法大小/哈希/路径、cache 损坏、schema 漂移和 secret canary。
 3. 获得当前官方国服脱敏样本后，评审并新增首个 `ObservedEndpointProfile`；不能直接修改

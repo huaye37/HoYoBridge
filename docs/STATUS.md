@@ -32,6 +32,7 @@
 26. internal 纯内存 `ManifestReplayFixture/Registry/Adapter`：逐层 factory 重建与 candidate equality、evidence 稳定排序、fixture ID + 完整 request 精确匹配、重复/未知拒绝、取消和确定性并发读取。
 27. Manifest evidence provenance 纠偏：`directPatchUnavailable` 仅表示 ldiff 已解析但 requested source 缺失，并强制同时保留 patch-response 与 diff-manifest evidence。
 28. internal canonical `ManifestReplayDescriptorDecoder`：64 KiB/depth 16/private DTO、exact sorted JSON、7-shape factory rebuild、target/patch 身份派生、external expected evidence kind 派生，以及 descriptor 自身 SHA-256/byte size。
+29. internal Data-only artifact bundle validator：exact kinds、1/8/8/64/64 MiB + total 128 MiB cap、全量 preflight、64 KiB owned snapshot/SHA-256、stable factory evidence、descriptor last 和全 surface redaction。
 
 ## 真实状态
 
@@ -47,13 +48,14 @@
 - install/current reader 已分别接入 reopen/resolve full verify，但 resolved 结果只是锁内 snapshot，不授权长期启动；启动仍须最新可信 catalog/request 与紧邻复验。
 - ManifestAdapter 可用程序内注入的 validated fixture 做纯内存回放；这不是 fixture 文件 loader。JSON/protobuf/zstd decoder、磁盘/cache 和 live endpoint 仍未实现，evidence gate 不会触网。
 - canonical descriptor bytes 可以解码成 summary/evidence metadata，但没有 artifact Data/hash，不能注册或 replay；materializer、文件 loader 和 endpoint wire decoder 仍未实现。
+- external artifact `Data` 可生成 owned byte-integrity bundle/evidence，但仍无 semantic materialization，不能进入 registry/replay。cap 在 Data 已分配后生效，不代表文件 loader 已具备安全分配边界。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：22 个测试套件、199 项测试全部通过；除原有覆盖外，新增 7-shape descriptor matrix、独立 known vector、unknown/duplicate/whitespace/order/slash/depth/size、错误 shape/summary/evidence metadata/observation、无伪造 artifact hash 和 16 路并发确定性覆盖。
+- `swift test`：23 个测试套件、209 项测试全部通过；除原有覆盖外，新增 stable byte evidence/descriptor-last、mutable backing snapshot、missing/extra/duplicate/empty、kind/total cap、same-size mutation、cross-64KiB digest、shape matrix、取消/并发、byte-only nondecodable 和 redacted debug 覆盖。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -64,5 +66,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 为 canonical descriptor 增加 artifact Data materializer/hash 和安全文件 loader，再实现 endpoint JSON/protobuf/zstd wire decoder 与 cache；获得当前脱敏样本并审核 endpoint profile 后才允许 live 查询。
+4. 为 byte-integrity bundle 增加 semantic artifact materializer 和安全文件 loader，再实现 endpoint JSON/protobuf/zstd wire decoder 与 cache；获得当前脱敏样本并审核 endpoint profile 后才允许 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

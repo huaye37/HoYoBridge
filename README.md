@@ -50,7 +50,8 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - internal 纯内存 `ManifestReplayFixture/Registry/Adapter` 会把 candidate 的 branch、summary、evidence、observation 和 inspection 逐层经 factory 重建，按固定 evidence kind 排序，并要求 rebuilt 与 candidate 完全相等；registry 只接受 fixture ID 与完整 request 精确匹配。
 - 内存 replay 已覆盖 full/update/pre-download 的 7 种结果路径，支持取消和确定性并发读取，但不解析 JSON、不访问文件系统或网络。`EvidenceGatedManifestAdapter` 仍失败关闭；不可信 bytes fixture loader、protobuf/zstd、cache store 和 live endpoint 均未实现。
 - internal `ManifestReplayDescriptorDecoder` 只解析 canonical descriptor summary：64 KiB、JSON depth 16、private DTO、sorted-key/不转义 slash 的逐字节 canonical 要求，并以已知向量固定行为。它通过 factory 重建 request/summary shape，派生 target/patch 身份和 external expected evidence kinds，再计算 descriptor 自身 SHA-256/byte size。
-- descriptor 不含 artifact bytes/hash，不能注册或 replay。artifact materializer/hash、semantic endpoint JSON、protobuf/zstd、文件 loader、cache 和 live endpoint 仍未实现。
+- internal Data-only artifact bundle 要求 descriptor 派生的 exact kinds，默认 cap 为 branch/build/patch/chunk/diff `1/8/8/64/64 MiB`、总量 128 MiB。完整预检后按 64 KiB 复制 owned snapshot，并用同一 chunk 计算 SHA-256；factory evidence 按稳定 external 顺序构造，descriptor evidence 最后追加。
+- artifact input/snapshot/bundle 的 description/debug/Mirror 固定脱敏；byte-only bundle 仍不能注册或 replay。输入 `Data` 已由调用方分配，cap 不替代未来文件 loader 的 read-before-allocation 预检。semantic endpoint materializer、JSON/protobuf/zstd、文件系统/cache/live 仍未实现。
 - staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
 
 ## 运行
