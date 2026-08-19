@@ -78,7 +78,7 @@ struct MaterializerTestFixture {
         profileRevision: 1,
         observedAtUnixSeconds: 1,
         expiresAtUnixSeconds: 2,
-        schemaBaseline: "schema-1"
+        schemaBaseline: ManifestProtobufStructuralMapper.requiredSchemaBaseline
       ),
       observations: spec.expectedCalls
         .map { MaterializerObservationDTO(code: $0.rawValue, severity: "info") }
@@ -182,7 +182,7 @@ struct MaterializerTestFixture {
       compressedBytes: 3,
       uncompressedBytes: 4,
       uncompressedMD5: String(repeating: "a", count: 32),
-      compressedChecksum: "checksum"
+      compressedXXHash: 42
     )
     return SemanticChunkManifest(files: [
       SemanticChunkFile(
@@ -210,14 +210,16 @@ struct MaterializerTestFixture {
         deletions: []
       )
     }
-    let object = try SemanticSelectedPatchObject(id: "patch-object", objectBytes: 5)
+    let object = try SemanticSelectedPatchObject(
+      id: "patch-object", objectBytes: 5, remoteName: "patch-remote")
     let patch = try SemanticSelectedPatchSlice(
       object: object,
       patchOffset: 0,
       patchLength: 5,
       originalBytes: 4,
       originalMD5: String(repeating: "c", count: 32),
-      buildID: "build-1"
+      buildID: "build-1",
+      originalName: "original.bin"
     )
     return SemanticSelectedDiffPlan(
       sourceVersion: source,
@@ -326,6 +328,7 @@ final class SyntheticManifestReplayDecoder: ManifestReplaySemanticDecoding,
     _ artifact: ValidatedReplayArtifactData,
     scope: ManifestReplayDecodingScope
   ) throws -> DecodedManifestBranch {
+    try requireScope(scope)
     guard case .branch(let value) = try payload(for: artifact, expected: .branchResponse) else {
       throw ManifestAdapterError.invalidManifest
     }
@@ -337,6 +340,7 @@ final class SyntheticManifestReplayDecoder: ManifestReplaySemanticDecoding,
     targetVersion: GameVersion,
     scope: ManifestReplayDecodingScope
   ) throws -> DecodedManifestBuildResponse {
+    try requireScope(scope)
     guard case .build(let value) = try payload(for: artifact, expected: .buildResponse) else {
       throw ManifestAdapterError.invalidManifest
     }
@@ -348,6 +352,7 @@ final class SyntheticManifestReplayDecoder: ManifestReplaySemanticDecoding,
     targetVersion: GameVersion,
     scope: ManifestReplayDecodingScope
   ) throws -> DecodedSemanticChunkManifest {
+    try requireScope(scope)
     guard case .chunk(let value) = try payload(for: artifact, expected: .chunkManifest) else {
       throw ManifestAdapterError.invalidManifest
     }
@@ -360,6 +365,7 @@ final class SyntheticManifestReplayDecoder: ManifestReplaySemanticDecoding,
     targetVersion: GameVersion,
     scope: ManifestReplayDecodingScope
   ) throws -> DecodedManifestPatchResponse {
+    try requireScope(scope)
     guard case .patch(let value) = try payload(for: artifact, expected: .patchResponse) else {
       throw ManifestAdapterError.invalidManifest
     }
@@ -372,10 +378,18 @@ final class SyntheticManifestReplayDecoder: ManifestReplaySemanticDecoding,
     targetVersion: GameVersion,
     scope: ManifestReplayDecodingScope
   ) throws -> DecodedSemanticLdiffPlan {
+    try requireScope(scope)
     guard case .ldiff(let value) = try payload(for: artifact, expected: .diffManifest) else {
       throw ManifestAdapterError.invalidManifest
     }
     return value
+  }
+
+  private func requireScope(_ scope: ManifestReplayDecodingScope) throws {
+    guard scope.schemaBaseline.value == ManifestProtobufStructuralMapper.requiredSchemaBaseline
+    else {
+      throw ManifestAdapterError.schemaDrift
+    }
   }
 
   private func payload(

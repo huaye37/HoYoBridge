@@ -30,7 +30,7 @@
 2. `bridge-probe`：只读命令行探针，为本机调试和 CI 提供结构化报告。
 3. `bridge-catalog`：只校验本地未签名开发目录，并明确标记其不受信任。
 4. Catalog 层：验证原始 payload 的 Ed25519 签名、有效期、revision、最低客户端版本、撤销清单和引用完整性；只有 `VerifiedCatalog` 能进入选择器。
-5. Manifest 层：目标 replay 链为 schema v3 descriptor → owned byte bundle → bounded zstd byte capability → zero-copy protobuf wire budget receipt → generated decode/recursive unknown check → 显式 internal semantic mapper → actual-driven branch/build/chunk/patch/ldiff → `ChunkManifestValidator`/`LdiffSelectionValidator` → factory/candidate → `fileprivate` materialized capability → Registry。当前完成到 structural wire budget；Registry 不接受 raw candidate、descriptor、bundle、仅解压 capability 或 budget receipt。production generated decode/semantic mapper、FS/cache/live 仍未实现；Evidence gate 继续失败关闭。完整链仍只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 也未绑定。
+5. Manifest 层：目标 replay 链为 schema v3 descriptor → owned byte bundle → actual-driven endpoint decoder → factory/candidate → `fileprivate` materialized capability → Registry；其中 chunk/ldiff leaf 子链固定为 bounded zstd capability → zero-copy wire budget receipt → generated decode/recursive unknown check → fixed-baseline structural mapper/source selection → `ChunkManifestValidator`/`LdiffSelectionValidator`。当前完成 generated manifest 的 structural capability；Registry 不接受 raw candidate、descriptor、bundle、仅解压 capability、budget receipt 或 structural capability。production endpoint JSON/branch-build-patch full decoder、`ObservedEndpointProfile`、FS/cache/live 仍未实现；Evidence gate 继续失败关闭。完整链仍只证明 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，branch→build request/credential chain 也未绑定。
 6. Network 层：只向内置 allowlist 的 HTTPS host 下载固定大小/哈希产物；支持跨卷容量预检、fresh GET、绑定强 validator 的严格续传，以及持久 lease 保护的显式 partial GC；尚未完成限速和真实 CDN 集成。
 7. Artifact 层：流式校验字节数和 SHA-256，并以 `objects/sha256/<prefix>/<digest>` 存入不可变内容寻址缓存。
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
@@ -73,8 +73,27 @@ known field number 与对应 wire type，拒绝 singular duplicate，并要求 t
 
 policy v1 脱敏回执绑定 compressed artifact identity、decompressed SHA-256/size 与各计数，并在入口、
 约每 1,024 fields 或 64 KiB 和返回前检查取消。它不检查 UTF-8、required/default、path/hash、flags、
-source filtering 或任何业务关系，不是 semantic mapper/profile。generated decode 及 decoded tree 的
-recursive `unknownFields` 二次检查属于后续批次。
+source filtering 或任何业务关系，不是 semantic mapper/profile。下一节在该 receipt 后执行 generated
+decode、recursive `unknownFields` 与 fixed-baseline structural mapping。
+
+## Structural protobuf mapper
+
+`ManifestProtobufStructuralMapper` 只接受 zstd capability、expected manifest reference 和精确
+`yaagl-ca78abc-sophon-protobuf-structural-v1` schema baseline。它先重跑 scanner，再用 SwiftProtobuf
+depth 4 decode且保留 unknown fields，随后递归要求 10-message tree 的 `unknownFields` 全空。mapper
+重新统计 files/chunks/patches/delete groups/delete entries/nodes/string bytes，并与 policy v1 receipt、
+compressed identity 和 decompressed SHA/size 完全相同。
+
+chunk raw records 全量映射后进入 `ChunkManifestValidator`；`xxhash` 作为 wire `UInt64` numeric claim
+保留，不声称已验证实际 XXH64 algorithm、seed 或 checked bytes。ldiff 对所有 source 的 patch/delete
+records 先完整校验，再按 opaque `GameVersion` exact source 选择；零 patch 与无匹配 source 保持不同
+reason，exact deletion group 选择也不合并。`patch_name` 与 `original_name` 分别安全保留为 remote name
+和 normalized path，但不猜其与 patch ID 或 outer file path 的关系；delete hash empty 映射 nil，非空
+必须是 MD5。
+
+返回的 structural chunk/ldiff capability 含 receipt、candidate 和 validator result，构造受限且
+description/debug/Mirror 脱敏，不实现 `Decodable`。它只证明固定 YAAGL baseline 的结构映射，不是
+`ObservedEndpointProfile`、国服样本验证或 Registry/launch 授权。
 
 ## 兼容目录选择规则
 

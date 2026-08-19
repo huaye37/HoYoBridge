@@ -5,12 +5,14 @@ struct ManifestReplayDecodingScope: Equatable, Sendable {
   let intent: ManifestIntent
   let categories: Set<ResourceCategory>
   let profileRevision: UInt64
+  let schemaBaseline: ManifestSchemaBaseline
 
   fileprivate init(descriptor: ValidatedReplayDescriptor) {
     release = descriptor.expectedRequest.release
     intent = descriptor.expectedRequest.intent
     categories = descriptor.expectedRequest.categories
     profileRevision = descriptor.profileRevision
+    schemaBaseline = descriptor.schemaBaseline
   }
 }
 

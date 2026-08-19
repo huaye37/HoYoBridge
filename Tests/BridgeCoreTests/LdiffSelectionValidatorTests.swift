@@ -156,6 +156,7 @@ struct LdiffSelectionValidatorTests {
     let target = try GameVersion("2.0.0")
     let bounded = try object("same", bytes: 4)
     let conflict = try object("same", bytes: 5)
+    let remoteNameConflict = try object("same", bytes: 4, remoteName: "other-remote")
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try validate(
         try plan(
@@ -172,13 +173,15 @@ struct LdiffSelectionValidatorTests {
             selected("a", object: bounded, offset: 3, length: 2)
           ]))
     }
-    #expect(throws: ManifestAdapterError.invalidManifest) {
-      try validate(
-        try plan(
-          source, target,
-          selected: [
-            selected("a", object: bounded), selected("b", object: conflict),
-          ]))
+    for candidate in [conflict, remoteNameConflict] {
+      #expect(throws: ManifestAdapterError.invalidManifest) {
+        try validate(
+          try plan(
+            source, target,
+            selected: [
+              selected("a", object: bounded), selected("b", object: candidate),
+            ]))
+      }
     }
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try validate(
@@ -208,19 +211,62 @@ struct LdiffSelectionValidatorTests {
           ]))
     }
     #expect(throws: ManifestAdapterError.invalidManifest) {
-      try SemanticSelectedPatchObject(id: "", objectBytes: 1)
+      try SemanticSelectedPatchObject(id: "", objectBytes: 1, remoteName: "remote")
     }
     #expect(throws: ManifestAdapterError.invalidManifest) {
-      try SemanticSelectedPatchObject(id: "id", objectBytes: 0)
+      try SemanticSelectedPatchObject(id: "id", objectBytes: 0, remoteName: "remote")
     }
-    #expect(Mirror(reflecting: one).children.compactMap(\.label) == ["id", "objectBytes"])
+    for unsafe in [".", "..", "a/b", "a?b", "a:b", "a=b", "https://invalid/token=x"] {
+      #expect(throws: ManifestAdapterError.invalidManifest) {
+        try SemanticSelectedPatchObject(id: unsafe, objectBytes: 1, remoteName: "remote")
+      }
+      #expect(throws: ManifestAdapterError.invalidManifest) {
+        try SemanticSelectedPatchObject(id: "id", objectBytes: 1, remoteName: unsafe)
+      }
+    }
+    #expect(
+      Mirror(reflecting: one).children.compactMap(\.label)
+        == ["id", "objectBytes", "remoteName"])
+  }
+
+  @Test
+  func normalizesAndRejectsUnsafeOriginalNames() throws {
+    let object = try object("object", bytes: 1)
+    let normalized = try SemanticSelectedPatchSlice(
+      object: object,
+      patchOffset: 0,
+      patchLength: 1,
+      originalBytes: 1,
+      originalMD5: md5,
+      buildID: "build",
+      originalName: "e\u{301}.bin"
+    )
+    #expect(normalized.originalName == "\u{00e9}.bin")
+    for unsafe in ["../x", "/x", "a\\b", "a:b", "trailing."] {
+      #expect(throws: ManifestAdapterError.invalidManifest) {
+        try SemanticSelectedPatchSlice(
+          object: object,
+          patchOffset: 0,
+          patchLength: 1,
+          originalBytes: 1,
+          originalMD5: md5,
+          buildID: "build",
+          originalName: unsafe
+        )
+      }
+    }
   }
 
   private var md5: String { String(repeating: "a", count: 32) }
   private var uppercaseMD5: String { String(repeating: "A", count: 32) }
 
-  private func object(_ id: String, bytes: UInt64) throws -> SemanticSelectedPatchObject {
-    try SemanticSelectedPatchObject(id: id, objectBytes: bytes)
+  private func object(
+    _ id: String,
+    bytes: UInt64,
+    remoteName: String? = nil
+  ) throws -> SemanticSelectedPatchObject {
+    try SemanticSelectedPatchObject(
+      id: id, objectBytes: bytes, remoteName: remoteName ?? "remote-\(id)")
   }
 
   private func selected(
@@ -234,7 +280,8 @@ struct LdiffSelectionValidatorTests {
       path: path, targetBytes: 4, targetMD5: targetMD5 ?? md5,
       patch: try SemanticSelectedPatchSlice(
         object: object, patchOffset: offset, patchLength: length ?? object.objectBytes,
-        originalBytes: 4, originalMD5: md5, buildID: "build"))
+        originalBytes: 4, originalMD5: md5, buildID: "build",
+        originalName: "original.bin"))
   }
 
   private func unselected(

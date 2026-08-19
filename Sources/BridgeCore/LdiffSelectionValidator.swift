@@ -3,13 +3,17 @@ import Foundation
 struct SemanticSelectedPatchObject: Equatable, Sendable {
   let id: String
   let objectBytes: UInt64
+  let remoteName: String
 
-  init(id: String, objectBytes: UInt64) throws {
-    guard ManifestSemanticValidation.isOpaque(id, maximumBytes: 256), objectBytes > 0 else {
+  init(id: String, objectBytes: UInt64, remoteName: String) throws {
+    _ = try ManifestReferenceID(id)
+    _ = try ManifestReferenceID(remoteName)
+    guard objectBytes > 0 else {
       throw ManifestAdapterError.invalidManifest
     }
     self.id = id
     self.objectBytes = objectBytes
+    self.remoteName = remoteName
   }
 }
 
@@ -20,6 +24,7 @@ struct SemanticSelectedPatchSlice: Equatable, Sendable {
   let originalBytes: UInt64
   let originalMD5: String
   let buildID: String
+  let originalName: String
 
   init(
     object: SemanticSelectedPatchObject,
@@ -27,7 +32,8 @@ struct SemanticSelectedPatchSlice: Equatable, Sendable {
     patchLength: UInt64,
     originalBytes: UInt64,
     originalMD5: String,
-    buildID: String
+    buildID: String,
+    originalName: String
   ) throws {
     guard patchLength > 0,
       let normalizedMD5 = ManifestSemanticValidation.normalizedMD5(originalMD5),
@@ -35,12 +41,17 @@ struct SemanticSelectedPatchSlice: Equatable, Sendable {
     else {
       throw ManifestAdapterError.invalidManifest
     }
+    let normalizedOriginalName = try ManifestSemanticValidation.normalizeArchivePath(
+      originalName,
+      kind: .file
+    )
     self.object = object
     self.patchOffset = patchOffset
     self.patchLength = patchLength
     self.originalBytes = originalBytes
     self.originalMD5 = normalizedMD5
     self.buildID = buildID
+    self.originalName = normalizedOriginalName
   }
 }
 
@@ -85,6 +96,7 @@ struct ValidatedSelectedPatchSlice: Equatable, Sendable {
   let originalBytes: UInt64
   let originalMD5: String
   let buildID: String
+  let originalName: String
 }
 
 struct ValidatedSelectedDiffFile: Equatable, Sendable {
@@ -168,7 +180,8 @@ enum LdiffSelectionValidator {
             patchLength: file.patch.patchLength,
             originalBytes: file.patch.originalBytes,
             originalMD5: file.patch.originalMD5,
-            buildID: file.patch.buildID
+            buildID: file.patch.buildID,
+            originalName: file.patch.originalName
           )
         ))
     }

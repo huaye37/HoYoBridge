@@ -65,11 +65,15 @@ struct ChunkManifestValidatorTests {
   func rejectsConflictingDefinitionsForTheSameObjectID() throws {
     let original = try object(id: "shared", compressed: 4, uncompressed: 4)
     let conflict = try object(id: "shared", compressed: 5, uncompressed: 4)
-    #expect(throws: ManifestAdapterError.invalidManifest) {
-      try validate([
-        file("a", bytes: 4, references: [reference(original, at: 0)]),
-        file("b", bytes: 4, references: [reference(conflict, at: 0)]),
-      ])
+    let xxhashConflict = try object(
+      id: "shared", compressed: 4, uncompressed: 4, xxhash: .max)
+    for candidate in [conflict, xxhashConflict] {
+      #expect(throws: ManifestAdapterError.invalidManifest) {
+        try validate([
+          file("a", bytes: 4, references: [reference(original, at: 0)]),
+          file("b", bytes: 4, references: [reference(candidate, at: 0)]),
+        ])
+      }
     }
   }
 
@@ -177,47 +181,40 @@ struct ChunkManifestValidatorTests {
   }
 
   @Test
-  func validatesOpaqueIDsChecksumsAndMD5Normalization() throws {
+  func validatesOpaqueIDsXXHashAndMD5Normalization() throws {
     let uppercase = try SemanticChunkObject(
       id: "object", compressedBytes: 1, uncompressedBytes: 1,
-      uncompressedMD5: String(repeating: "A", count: 32), compressedChecksum: "sum")
+      uncompressedMD5: String(repeating: "A", count: 32), compressedXXHash: 0)
     #expect(uppercase.uncompressedMD5 == md5)
+    #expect(uppercase.compressedXXHash == 0)
 
     for id in [
       "", " leading", "trailing ", "e\u{301}", "line\n",
-      String(repeating: "a", count: 257),
+      String(repeating: "a", count: 257), ".", "..", "a/b", "a?b", "a:b", "a=b",
+      "https://example.invalid/token=x",
     ] {
       #expect(throws: ManifestAdapterError.invalidManifest) {
         try SemanticChunkObject(
           id: id, compressedBytes: 1, uncompressedBytes: 1,
-          uncompressedMD5: md5, compressedChecksum: "sum")
-      }
-    }
-    for checksum in [
-      "", " sum", "sum ", "e\u{301}", "line\n", String(repeating: "a", count: 129),
-    ] {
-      #expect(throws: ManifestAdapterError.invalidManifest) {
-        try SemanticChunkObject(
-          id: "object", compressedBytes: 1, uncompressedBytes: 1,
-          uncompressedMD5: md5, compressedChecksum: checksum)
+          uncompressedMD5: md5, compressedXXHash: 0)
       }
     }
     for invalidMD5 in ["bad", String(repeating: "g", count: 32)] {
       #expect(throws: ManifestAdapterError.invalidManifest) {
         try SemanticChunkObject(
           id: "object", compressedBytes: 1, uncompressedBytes: 1,
-          uncompressedMD5: invalidMD5, compressedChecksum: "sum")
+          uncompressedMD5: invalidMD5, compressedXXHash: 0)
       }
     }
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try SemanticChunkObject(
         id: "object", compressedBytes: 0, uncompressedBytes: 1,
-        uncompressedMD5: md5, compressedChecksum: "sum")
+        uncompressedMD5: md5, compressedXXHash: 0)
     }
     #expect(throws: ManifestAdapterError.invalidManifest) {
       try SemanticChunkObject(
         id: "object", compressedBytes: 1, uncompressedBytes: 0,
-        uncompressedMD5: md5, compressedChecksum: "sum")
+        uncompressedMD5: md5, compressedXXHash: 0)
     }
 
     let result = try validate([
@@ -244,11 +241,12 @@ struct ChunkManifestValidatorTests {
   private func object(
     id: String,
     compressed: UInt64,
-    uncompressed: UInt64
+    uncompressed: UInt64,
+    xxhash: UInt64? = nil
   ) throws -> SemanticChunkObject {
     try SemanticChunkObject(
       id: id, compressedBytes: compressed, uncompressedBytes: uncompressed,
-      uncompressedMD5: md5, compressedChecksum: "checksum-\(id)")
+      uncompressedMD5: md5, compressedXXHash: xxhash ?? UInt64(id.utf8.count))
   }
 
   private func reference(

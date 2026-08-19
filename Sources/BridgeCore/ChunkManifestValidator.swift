@@ -10,19 +10,18 @@ struct SemanticChunkObject: Equatable, Sendable {
   let compressedBytes: UInt64
   let uncompressedBytes: UInt64
   let uncompressedMD5: String
-  let compressedChecksum: String
+  let compressedXXHash: UInt64
 
   init(
     id: String,
     compressedBytes: UInt64,
     uncompressedBytes: UInt64,
     uncompressedMD5: String,
-    compressedChecksum: String
+    compressedXXHash: UInt64
   ) throws {
-    guard ManifestSemanticValidation.isOpaque(id, maximumBytes: 256), compressedBytes > 0,
-      uncompressedBytes > 0,
-      let md5 = ManifestSemanticValidation.normalizedMD5(uncompressedMD5),
-      ManifestSemanticValidation.isOpaque(compressedChecksum, maximumBytes: 128)
+    _ = try ManifestReferenceID(id)
+    guard compressedBytes > 0, uncompressedBytes > 0,
+      let md5 = ManifestSemanticValidation.normalizedMD5(uncompressedMD5)
     else {
       throw ManifestAdapterError.invalidManifest
     }
@@ -30,9 +29,8 @@ struct SemanticChunkObject: Equatable, Sendable {
     self.compressedBytes = compressedBytes
     self.uncompressedBytes = uncompressedBytes
     self.uncompressedMD5 = md5
-    self.compressedChecksum = compressedChecksum
+    self.compressedXXHash = compressedXXHash
   }
-
 }
 
 struct SemanticChunkReference: Equatable, Sendable {

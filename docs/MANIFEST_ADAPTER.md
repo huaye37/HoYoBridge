@@ -152,9 +152,9 @@ object ID 或 branch ID 等敏感命名。
 - `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
   profile；不会把空结果伪装成 cache/live inspection。
 
-当前已实现 bounded zstd byte decompressor 与 allocation-before protobuf wire budget scanner，但仍未
-实现 generated decode、decoded-tree recursive unknown check、production protobuf-to-semantic mapper、
-fixture 文件 loader、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试用
+当前已实现 bounded zstd byte decompressor、allocation-before protobuf wire budget scanner 和固定
+YAAGL baseline 的 structural mapper，但仍未实现 production endpoint JSON/branch-build-patch full
+decoder、fixture 文件 loader、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试用
 `SyntheticManifestReplayDecoder` 只证明 materializer orchestration/capability gate 和 fixture response
 自洽，不能作为 production default。
 
@@ -291,8 +291,9 @@ debug 和 Mirror 固定脱敏，并已验证并发确定性。默认 limit 只�
 保守基线；未来只能在审核样本并版本化 endpoint profile 后校准，不能因某个 frame 失败而静默放宽。
 
 该 capability 只证明 bounded decompressed bytes 与已验证 compressed artifact 的关联，不解析 generated
-protobuf、不产生 semantic candidate，也不能进入 `ManifestReplayRegistry`。下一层必须先经过 wire
-budget scanner；generated decode、semantic mapper、文件系统 loader、cache/live endpoint 目前仍未实现。
+protobuf、不产生 semantic candidate，也不能进入 `ManifestReplayRegistry`。后续 wire scanner、generated
+decode、recursive unknown check 与 fixed-baseline structural mapper 已实现；尚未完成的是
+profile-authorized endpoint/full decoder、国服实际字段语义确认、文件系统 loader、cache/live endpoint。
 
 ## Protobuf wire budget scanner
 
@@ -331,9 +332,50 @@ SHA-256/byte size、file/chunk/patch/delete group/delete entry/node count 与 to
 `Decodable`，description/debug/Mirror 固定脱敏；入口、约每 1,024 fields 或 64 KiB 和返回前检查
 cancellation，并已验证并发确定性。receipt 只是瞬时 structural budget 证明，不能进入 Registry。
 
-后续必须在 receipt 后执行 generated SwiftProtobuf decode，并递归检查 root 与全部 nested message 的
-`unknownFields` 为空，作为 allocation 后第二道 drift 门；随后才进入经 profile 约束的 semantic mapper
-与现有 validators。generated decode/recursive unknown 和 mapper 都不属于本批实现。
+receipt 本身仍不解码字段。下一节在它之后执行 generated SwiftProtobuf decode、递归 unknown 检查、
+fixed-baseline structural mapping 和现有 validators；国服 profile 与完整 endpoint decoder 仍属后续。
+
+## Structural protobuf mapper
+
+internal `ManifestProtobufStructuralMapper` 的输入是 decompressed capability、expected manifest reference、
+`ManifestSchemaBaseline`，ldiff 另需 opaque source/target version。baseline 必须精确等于
+`yaagl-ca78abc-sophon-protobuf-structural-v1`；kind、manifest reference、owned `Data.count` 与 capability
+byte size 也必须匹配。baseline mismatch 为 `schemaDrift`，但这只是固定 YAAGL 快照能力，不是
+`ObservedEndpointProfile` 或国服验证。
+
+mapper 先重跑 wire scanner，再以 SwiftProtobuf `messageDepthLimit = 4`、不丢 unknown fields 解码。
+随后递归检查 chunk/ldiff 十种 root 与 nested message 的 `unknownFields` 全空；scanner schema drift 继续
+保持 `schemaDrift`，malformed/resource/decode/semantic failure 失败关闭。mapper 在遍历中重新计算
+file/chunk/patch/delete group/delete entry/node/string counts，并要求与 policy v1 receipt、compressed
+artifact identity、decompressed SHA-256/size 全部相等。
+
+chunk mapper 映射每个 raw file/chunk，拒绝负 file size 和 flags 非 0/64，再交
+`ChunkManifestValidator`。`SemanticChunkObject.compressedXXHash` 已由 opaque String 迁移为 wire
+`UInt64` numeric claim，0 与 `UInt64.max` 都能无损保留。字段注释虽称 xxhash，但实际是否为 XXH64、
+seed、具体 checked compressed bytes 和 endianness comparison 尚未用真实样本验证，因此 capability
+不能宣称已经执行 chunk xxhash integrity check。
+
+ldiff mapper 会先完整验证所有 source 的 raw patch records，而不只检查 requested source：每个 patch
+必须有 info，source key 必须是合法 opaque `GameVersion`、不得等于 target、同 file source 唯一，且
+`info.tag == key`；signed sizes/ranges、MD5、build ID、patch object metadata 全部验证。之后仅精确选择
+`Patch.key == requested sourceVersion`，无 records 与有 records 但无 exact source 分别映射两个既有
+unselected reason。
+
+`patch_id` 仍是 opaque object ID；`patch_name` 被安全保留为 patch object `remoteName`，两者都走受限
+identifier validator，但 mapper 不猜二者的格式或相互关系。`original_name` 被规范化为安全相对路径并
+保留在 selected patch slice/validated leaf，但不要求它等于 outer `DiffFileInfo.filename`。这些关系仍
+需真实国服样本与 profile 决定。
+
+所有 raw delete groups 同样先验证：必须有 info，source key 合法、非 target 且全局唯一；每组内 entry
+path 必须安全、无 case-fold collision/file ancestor，size 非负。delete hash 空字符串映射为 nil claim，
+非空必须是规范 MD5；只有 exact requested-source group 的 entries 进入 deletion selection。empty ldiff
+仍产生合法 non-nil empty selection，不发明 `directLdiffUnavailable`。
+
+返回的 `ManifestProtobufStructuralChunkCapability`/`ManifestProtobufStructuralLdiffCapability` 同时携带
+receipt、semantic candidate 和 validator result，构造受限、不可 `Decodable`，description/debug/Mirror
+固定脱敏，并检查取消与并发确定性。它们不能直接进入 Registry，也不证明当前国服 endpoint/profile；
+production endpoint JSON、branch/build/patch response 解码与整条 `ManifestReplaySemanticDecoding` 接线
+仍未完成。
 
 ## Semantic materializer 与纯内存 replay
 
@@ -347,6 +389,10 @@ internal replay 的唯一可注册链为：
    `LdiffSelectionValidator`。
 6. `ManifestInspectionFactory` 与 `ManifestReplayCandidate.make` 完整重建并 exact equality。
 7. materializer 签发构造器为 `fileprivate` 的 `MaterializedManifestReplayFixture`，再交给 Registry。
+
+`ManifestReplayDecodingScope` 由 descriptor 派生 release、intent、categories、profile revision 和
+schema baseline；production decoder 必须把同一 baseline 传给 structural mapper，不能在 decode
+调用链中换成另一个 schema 能力。
 
 每个 decoder 结果必须回传完整 `ManifestReplayArtifactIdentity`，materializer 将 kind、actual SHA-256、
 byte size 和可选 reference 与对应 owned artifact 精确比较。actual branch 决定 official/pre-download
@@ -375,10 +421,10 @@ candidate 和 capability 的 description/debug/Mirror 均固定脱敏；不可�
 `Sendable` 结果已覆盖并发一致性。
 
 `SyntheticManifestReplayDecoder` 只存在于 `Tests/BridgeCoreTests`，以 artifact SHA-256 绑定合成 payload，
-只证明上述 orchestration、fail-fast 和 capability gate。bounded zstd byte capability 与 structural
-wire scanner 已实现，但 production generated decode/recursive unknown check、protobuf→semantic mapper、
-fixture 文件 loader、磁盘 cache 和 live endpoint 仍无实现。因此这条链只承诺 fixture response 的
-semantic/version/reference 自洽，不认证官方来源；
+只证明上述 orchestration、fail-fast 和 capability gate。bounded zstd、wire scanner 与 fixed-baseline
+structural mapper 已实现，但 production endpoint JSON/branch-build-patch full decoder、
+`ObservedEndpointProfile`、fixture 文件 loader、磁盘 cache 和 live endpoint 仍无实现。因此这条链
+只承诺 fixture response 的 semantic/version/reference 自洽，不认证官方来源；
 branch→build request/credential chain 仍未绑定。`EvidenceGatedManifestAdapter` 未自动连接 Registry，
 fixture-only 仍返回 `fixtureUnavailable`，其他策略仍返回 `missingEndpointEvidence`。
 
@@ -427,11 +473,10 @@ JSON decoder 只把已采样并列入 profile 的字段映射到领域模型。�
 
 ## chunk protobuf 模型
 
-当前已经实现的 `ChunkManifestValidator` 不解析 protobuf，也不接触 field number、flags 或 URL；
-它只消费 internal `SemanticChunkManifest`。wire scanner 只完成 allocation-before structural budget，
-尚未生成 `Manifest` message。未来 decoder 必须在 generated decode/recursive unknown check 后，依据
-已审核 schema/profile 把 protobuf 映射为 semantic candidate；未知 flags 或字段语义漂移不能塞进
-validator 猜测。
+`ChunkManifestValidator` 本身仍不解析 protobuf，也不接触 field number、flags 或 URL；它只消费
+internal `SemanticChunkManifest`。fixed-baseline structural mapper 现已负责 scanner、generated decode、
+recursive unknown check、flags/size/raw field mapping 后调用 validator；未知 flags 为 `schemaDrift`。
+这仍不替代未来 `ObservedEndpointProfile`。
 
 semantic validator 当前保证：
 
@@ -442,9 +487,9 @@ semantic validator 当前保证：
 - 父目录可以隐式存在，但任何显式普通文件都不能成为另一 entry 的祖先。
 - 目录必须 0 bytes、无 whole MD5、无 references；普通文件必须有 32-hex whole MD5（规范为
   小写），非空文件必须有 references，0-byte 文件必须没有范围。
-- semantic object ID 是 1–256 bytes 的 NFC/trimmed/non-control opaque string；compressed 与
-  uncompressed bytes 都大于零，uncompressed MD5 为 32-hex，compressed checksum 是 1–128 bytes
-  opaque string。这里不猜 checksum 算法或 wire 编码。
+- semantic object ID 使用受限 opaque identifier；compressed 与 uncompressed bytes 都大于零，
+  uncompressed MD5 为 32-hex，compressed XXHash 只保留 wire `UInt64` numeric claim。这里不猜实际
+  checksum algorithm、seed 或 checked bytes。
 - 每个 reference 的 `[fileOffset, fileOffset + uncompressedBytes)` 使用 checked arithmetic，必须
   落在文件内。排序后非空文件必须从 0 开始、到 installedBytes 结束，且相邻范围首尾完全相等，
   因而拒绝 leading/middle/trailing gap、重叠和越界。
@@ -462,16 +507,17 @@ semantic validator 当前保证：
 - `ChunkFile.installedBytes` <- `size`；负数拒绝，转为 `UInt64` 时检查溢出。
 - `ChunkFile.md5` <- 整文件 `md5`。
 - `ChunkObject.id` <- `chunk_id`，ID 是 opaque string，不猜测其哈希算法。
-- chunk `md5` 校验解压后字节；`xxhash` 校验压缩字节，二者都不是供应链签名。
+- chunk `md5` comment 指向解压后字节，`xxhash` comment 指向压缩字节；mapper 只保存两项 claim，
+  actual checksum verification 尚待真实样本，二者也都不是供应链签名。
 - `offset`、`compressed_size`、`uncompressed_size` 均为字节；检查范围溢出、越界、重叠，
   同 ID 的大小/校验字段必须一致。
 
 ## ldiff protobuf 模型
 
-当前 internal `LdiffSelectionValidator` 不解析 protobuf。future wire decoder 必须先针对 requested
-source 把上游 wire `DiffManifest` 映射为 `SemanticSelectedDiffPlan`：selected files、unselected files
-和 deletions。wire message 名仍是 `DiffManifest`，不能机械改名；`LdiffSelection` 是过滤后的领域
-结果。
+internal `LdiffSelectionValidator` 本身不解析 protobuf。fixed-baseline structural mapper 现已先验证
+全部 raw patch/delete records，再针对 requested source 把 wire `DiffManifest` 映射为
+`SemanticSelectedDiffPlan`：selected files、unselected files 和 deletions。wire message 名仍是
+`DiffManifest`，不能机械改名；`LdiffSelection` 是过滤后的领域结果。
 
 unselected file 的 internal reason 只有 `.noPatchRecords` 与 `.noPatchForRequestedSource`，只记录
 wire/source-filtering 事实，不公开猜测“新文件”“未修改”或“fallback”。validator 当前保证：
@@ -499,9 +545,12 @@ descriptor，不能由本 validator 推导。
 - `DiffFile.targetBytes` / `targetMD5` 是补丁完成后的文件大小与 MD5。
 - 只精确选择 `Patch.key == requested sourceVersion` 的项；`Patch.info.tag` 必须与 key 一致。
 - `patch_id` 是 opaque 远端对象 ID；`patch_size` 是整个补丁对象的传输字节数。
+- `patch_name` 安全保留为独立 `remoteName` claim，不猜它与 `patch_id` 的格式或派生关系。
 - `patch_offset` / `patch_length` 是共享补丁对象内的切片，范围必须落在 `patch_size` 内。
-- `original_size` / `original_hash` 描述补丁前文件；`build_id` 保持 opaque，不推断身份语义。
-- `files_delete` 仅作为未来更新计划的描述性数据返回；本阶段绝不删除对应文件。
+- `original_size` / `original_hash` 描述补丁前文件；`original_name` 作为独立安全 path claim 保留，
+  不猜它与 outer filename 的关系；`build_id` 保持 opaque，不推断身份语义。
+- `files_delete` 对所有 source group 先验证，再只选择 exact requested source；empty hash 映射 nil，
+  非空必须是 MD5。它仍只是未来更新计划的描述性数据，本阶段绝不删除对应文件。
 
 复制或生成 protobuf 定义时必须保留 `UPSTREAM_STRATEGY.md` 所述来源、原路径、提交、
 版权和 MIT 许可声明。
@@ -574,9 +623,9 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 ## 最小实现与验收顺序
 
 1. 领域模型、semantic validators、evidence gate、descriptor v3、byte integrity bundle、bounded zstd
-   capability、zero-copy wire budget scanner、internal materializer/capability 和 in-memory replay 已
-   完成；下一步实现 generated decode/recursive unknown check 与 production protobuf→semantic mapper、
-   安全文件 loader，并绑定 branch→build request/credential chain。
+   capability、zero-copy wire budget scanner、fixed-baseline structural mapper、internal materializer/
+   capability 和 in-memory replay 已完成；下一步实现 production endpoint JSON/branch-build-patch full
+   decoder、`ObservedEndpointProfile` 和安全文件 loader，并绑定 branch→build request/credential chain。
 2. synthetic decoder 已覆盖 full、无/有 preload、direct unavailable、empty selection、版本/reference/
    summary/observation mismatch、阶段失败、取消和 secret canary；后续真实 decoder 仍须覆盖 cache
    损坏、schema 漂移和实际 wire 异常。

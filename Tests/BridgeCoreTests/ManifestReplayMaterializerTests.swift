@@ -165,7 +165,7 @@ struct ManifestReplayMaterializerTests {
       let object = try SemanticChunkObject(
         id: "other-object", compressedBytes: 2, uncompressedBytes: 4,
         uncompressedMD5: String(repeating: "a", count: 32),
-        compressedChecksum: "checksum")
+        compressedXXHash: 42)
       let changed = SemanticChunkManifest(files: [
         SemanticChunkFile(
           path: "game.bin", kind: .file, installedBytes: 4,
