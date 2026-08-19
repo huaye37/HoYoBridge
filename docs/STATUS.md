@@ -26,6 +26,7 @@
 20. 内部 `RuntimeRecordDecoder`：untrusted DTO、128 MiB/64 KiB 与 depth 64 预检、install path/limits/case-fold/tree/installID、activation ack/tier/activationID，以及 canonical exact bytes 拒绝。
 21. `reopenInstalled`：仅 install ID + `VerifiedCatalog`、安全 dirfd/发布锁、128 MiB bounded canonical receipt、唯一 managed/nonblocked/nonrevoked runtime identity cross-check、payload full rehash 和 target/root 终检。
 22. `resolveCurrent`：单一发布锁、64 KiB bounded canonical current、两次 locked installed reopen、最新 catalog/request selector/ack、同 generation builder exact equality，以及 final current/root identity。
+23. ManifestAdapter 首批领域模型：public validated request/summary output、internal coherence factory、四种 availability、cache-origin-expiry 与 exact evidence 绑定、无敏感字段，以及 `EvidenceGatedManifestAdapter` 失败关闭入口。
 
 ## 真实状态
 
@@ -39,13 +40,14 @@
 - installed version 可跨 store 实例以 `reopenedExisting` 恢复，但这不是同 uid 篡改的密码学来源证明；尚无版本 GC，也未通过真实 libarchive 下载/解压运行时。
 - activation 可首次创建、CAS、rollback，并可由新 store 实例 resolve current；rollback 已覆盖 A→B→A，更多故障测试与产品流程仍待补充。
 - install/current reader 已分别接入 reopen/resolve full verify，但 resolved 结果只是锁内 snapshot，不授权长期启动；启动仍须最新可信 catalog/request 与紧邻复验。
+- ManifestAdapter 当前只可构造/验证离线领域结果；fixture loader、chunk/diff leaf validator、JSON/protobuf/zstd decoder、cache store 和 live endpoint 均未实现，gate 不会触网。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
 
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `swift build`：通过；当前产品为 `BridgeCore`、`bridge-probe` 和 `bridge-catalog`，尚无图形应用包。
-- `swift test`：17 个测试套件、159 项测试全部通过；除原有覆盖外，新增跨 store current resolve、resolved capabilities 驱动 generation 2 CAS 后再次 resolve，以及 missing/noncanonical/tampered/symlink current、catalog/profile/revocation、实验 ack、payload 和 install 引用拒绝。
+- `swift test`：18 个测试套件、167 项测试全部通过；除原有覆盖外，新增 opaque version/request、summary/evidence coherence、available full/update、origin/evidence/observation 组合、四种 availability、公开输出无敏感字段和 evidence gate 失败关闭。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -56,5 +58,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 先用脱敏 fixture 实现国服 ManifestAdapter 的离线领域模型、decoder 和漂移测试；获得当前样本并审核 endpoint profile 后，才允许只读 live 查询。
+4. 为国服 ManifestAdapter 增加 Replay fixture loader 与纯 chunk/diff leaf validator，再实现 JSON/protobuf/zstd decoder 和 cache；获得当前脱敏样本并审核 endpoint profile 后才允许只读 live 查询。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

@@ -21,6 +21,10 @@
 
 ## 本阶段范围
 
+当前首批实现只包含公开 validated request/summary 领域模型、internal coherence factory 和
+`EvidenceGatedManifestAdapter`。它不读取 fixture 或 cache，不解析 JSON/protobuf/zstd，也不访问
+live endpoint。以下完整协议链仍是后续目标，不代表已经实现。
+
 允许：
 
 - 查询官方国服当前正式版本与预下载是否存在。
@@ -63,6 +67,10 @@ public enum ManifestIntent: Equatable, Sendable {
 }
 ```
 
+实际首批 cache policy 为 `.fixtureOnly(id)`、`.freshCache(maxAgeSeconds)` 和
+`.reloadIgnoringCache`；fixture ID 只允许长度不超过 128 的 ASCII 字母数字、点、下划线和连字符，
+fresh cache age 必须大于零。categories 目前必须精确等于 `[.game]`。
+
 - `GameVersion` 是有长度上限的非空 opaque string，不是 SemVer。
 - `categories` 首期至少含 `.game`；语音类别只有样本确认准确 ID 后才能开放。
 - request 不含 URL、密码、package ID、任意 header 或本地游戏路径。
@@ -93,6 +101,54 @@ public struct ManifestInspection: Equatable, Sendable {
 - `ManifestDataOrigin` 明确是 `live`、`freshCache` 或 `fixture(id)`，缓存结果不得伪装成 live。
 - `ManifestEvidence` 记录 endpoint profile revision、观测时间、响应/manifest SHA-256 和
   schema baseline ID；这些是本地证据，不是官方签名。
+
+首批 `ChunkManifest` / `DiffManifest` 只有 count 与 size summary，不暴露文件、chunk、patch object、
+MD5、URL 或路径等 leaf 数据。所有 output 的 memberwise initializer 保持 internal，由
+`ManifestInspectionFactory` 统一构造；公开调用方只能创建 `GameVersion`、fixture ID 和 inspection
+request。`GameVersion` 是 1–128 UTF-8 bytes、NFC、无首尾空白/控制字符的 opaque 值，不实现
+SemVer 排序。
+
+## 首批 coherence factory
+
+`ManifestInspectionFactory` 对 summary 和完整 inspection 执行以下不变量：
+
+- chunk summary 要求 referenced bytes 不小于 unique bytes；普通文件数和 target installed bytes
+  非零，reference/unique count 与对象字节是否为零保持一致。
+- diff summary 的 `.exact`/`.lowerBound` 必须提供 estimate 且不小于 selected patch object bytes；
+  `.unknown` 必须没有 estimate。changed/delete-only 与 patch reference/object bytes 必须一致。
+- build/patch categories 必须精确为 `.game`；patch source 与 target 不得相同。
+- observation code 必须是有界安全 ASCII，按 code 排序且唯一；公开 observation 不含 message/value。
+- evidence profile revision 非零、artifact kind 唯一、每项 byte size 非零、SHA-256 规范化为小写；
+  schema baseline 是有界安全 ASCII，若有 expiresAt 则必须晚于 observedAt。
+
+四种 availability 不会自动互换：
+
+- `available` 必须有正确 slot 的 target；full 和 `preDownload(nil)` 不得有 patch，带来源版本的
+  update/pre-download 必须有精确 source/target patch。
+- `upToDate` 必须有 target、无 patch，且请求 source 与 target 完全相等。
+- `preDownloadNotPublished` 只能用于 pre-download，pre-download branch、target、patch 都为空。
+- `directPatchUnavailable` 必须有 source 和 target、两者不等、patch 为空，并保留 patch-response
+  evidence，不能静默回退完整下载。
+
+cache policy、origin 与 evidence 也精确绑定：fixture-only 只能返回相同 fixture ID 且必须包含
+fixture descriptor；fresh-cache age 不能超过 max age，`observedAt + age` 必须有限且严格早于
+expiresAt，并且不能带 fixture evidence；reload-ignoring-cache 只能对应 live origin。artifact kind
+集合必须与 availability/target/patch 精确一致，不能少报或混入额外来源。
+
+公开 output 字段已测试不含 URL、password、package、header、path、token、cookie、message、MD5、
+object ID 或 branch ID 等敏感命名。
+
+## Evidence gate 当前行为
+
+`EvidenceGatedManifestAdapter` 没有 transport、cache 或 fixture dependency，也不会尝试网络请求：
+
+- `.fixtureOnly(id)` 返回 `fixtureUnavailable(id)`，因为 Replay fixture loader 尚未实现。
+- `.freshCache` 与 `.reloadIgnoringCache` 返回 `missingEndpointEvidence`，因为尚无已审核 endpoint
+  profile；不会把空结果伪装成 cache/live inspection。
+
+当前仍未实现 Replay fixture loader、chunk/diff leaf validator、JSON decoder、protobuf schema/
+decoder、zstd、磁盘 cache、ObservedEndpointProfile 或 live endpoint。测试通过只证明领域模型和
+失败关闭 gate。
 
 ## Sophon 操作边界
 
@@ -230,8 +286,9 @@ operation 匹配 fixture，不按含凭据的完整 URL 匹配。
 
 ## 最小实现与验收顺序
 
-1. 先实现领域模型、错误类型、ReplayTransport、JSON/protobuf decoder 和大小聚合；全程离线。
-2. 用合成 fixture 覆盖 full、无/有 preload、直接 patch 不可用、patch ID 去重、版本/类别
+1. 领域模型、错误类型、summary coherence factory 和 evidence gate 已完成；下一步先实现
+   ReplayTransport、fixture loader 与 chunk/diff leaf validator，仍保持全程离线。
+2. 随后用合成 fixture 覆盖 full、无/有 preload、直接 patch 不可用、patch ID 去重、版本/类别
    不一致、非法大小/哈希/路径、cache 损坏、schema 漂移和 secret canary。
 3. 获得当前官方国服脱敏样本后，评审并新增首个 `ObservedEndpointProfile`；不能直接修改
    默认 URL 常量，因为在此之前不存在可用 live 默认值。
