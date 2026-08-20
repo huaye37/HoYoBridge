@@ -26,7 +26,7 @@ struct ManifestChunkPayloadDiscoveryTests {
     #expect(output == expected)
     #expect(
       plan.policySHA256
-        == "8babbe68eddc5115dba341e520ea67f68c92c07a6cc3dc4d402511bf5047eee5")
+        == "66df14c57c61777651a2d466643b3d9d2b3868e633d1ed9909fafb07301cce26")
     #expect(plan.maximumPayloadBytes == 16 * 1_024 * 1_024)
     #expect(plan.stopPolicy == "oneChunkOnlyNoDecompressionInstallOrAdditionalPayload")
     #expect(ChunkPayloadSamplingURLProtocol.requests.isEmpty)

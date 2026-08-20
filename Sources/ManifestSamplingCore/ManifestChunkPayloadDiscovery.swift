@@ -170,7 +170,7 @@ enum ManifestChunkPayloadDiscoveryProfile {
       integrityPolicy: "exactSizeXXH64Seed0AndObservedField7AsCompressedMD5",
       cachePolicy: "privateContentAddressedSHA256UnderLocalRuntimesChunkProbeCache",
       outputPolicy: "digestSizeIntegrityAndRelativeCachePathOnlyNoObjectIDOrURL",
-      failurePolicy: "safeStageCodeNoPayloadValue",
+      failurePolicy: "safeSizeXXHashField7AndCacheStageCodesNoPayloadValue",
       stopPolicy: "oneChunkOnlyNoDecompressionInstallOrAdditionalPayload"
     )
     return planWithoutPolicy.replacingPolicySHA256(

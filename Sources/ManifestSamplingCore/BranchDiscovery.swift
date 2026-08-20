@@ -70,6 +70,8 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case chunkCandidateRejected
   case chunkResponseRejected
   case chunkIntegrityRejected
+  case chunkCompressedXXHashRejected
+  case chunkField7MD5Rejected
   case chunkCacheRejected
 
   package var safeCode: String {
@@ -127,6 +129,8 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .chunkCandidateRejected: "chunk-candidate-rejected"
     case .chunkResponseRejected: "chunk-response-rejected"
     case .chunkIntegrityRejected: "chunk-integrity-rejected"
+    case .chunkCompressedXXHashRejected: "chunk-compressed-xxhash-rejected"
+    case .chunkField7MD5Rejected: "chunk-field7-md5-rejected"
     case .chunkCacheRejected: "chunk-cache-rejected"
     }
   }

@@ -98,6 +98,15 @@ private struct BridgeCoreManifestChunkPayloadVerifier: ManifestChunkPayloadVerif
       verification = try ManifestChunkPayloadVerifier.verify(input.data, candidate: candidate)
     } catch is CancellationError {
       throw CancellationError()
+    } catch let error as ManifestChunkPayloadVerificationError {
+      switch error {
+      case .invalidCandidate, .sizeMismatch:
+        throw ManifestSamplingError.chunkIntegrityRejected
+      case .compressedXXHashMismatch:
+        throw ManifestSamplingError.chunkCompressedXXHashRejected
+      case .field7MD5Mismatch:
+        throw ManifestSamplingError.chunkField7MD5Rejected
+      }
     } catch {
       throw ManifestSamplingError.chunkIntegrityRejected
     }
