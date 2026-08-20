@@ -173,7 +173,9 @@ scanner、generated decode/unknown reject 和 structural mapper/validator。rece
 `manifest-decompression-rejected` 停止。v3 只将 zstd 失败分为 frame/dictionary/window/output/
 ratio/truncated/trailing/decoder 无值原因，不改变任何 limit；policy 更新为
 `820ad945c5ce247c99f39d03169d275509aac49a5b8199446624c667997914d5`。当前 4 项
-structure-specific sampling 与 2 项 BridgeCore 定向测试通过。
+structure-specific sampling 与 2 项 BridgeCore 定向测试通过。一次受控 v3 live 返回
+`manifest-zstd-window-rejected`，因此已确认当前 CN frame 超出 8 MiB window，但尚未进入
+wire scanner/mapper。
 
 ## Manifest zstd 字节门
 

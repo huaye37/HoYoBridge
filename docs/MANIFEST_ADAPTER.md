@@ -353,7 +353,9 @@ wire counts 和 public chunk summary 聚合值；不输出 manifest ID、path、
 两次都没有 structural receipt 或 payload 请求。v3 仅将 zstd 拒绝细分为 frame/dictionary/
 window/output/ratio/truncated/trailing/decoder 无值 safe code，不改变 window/output/ratio 等任何
 limit；policy 为 `820ad945c5ce247c99f39d03169d275509aac49a5b8199446624c667997914d5`。
-structure-specific sampling 4 项与 BridgeCore façade 2 项测试通过。
+structure-specific sampling 4 项与 BridgeCore façade 2 项测试通过。一次受控 v3 live 返回
+`manifest-zstd-window-rejected`；它只证明当前 frame 需要大于 8 MiB 的 window，尚未证明
+16 MiB 足够，也未进入 wire/semantic 验证。
 
 ## Canonical descriptor-only decoder
 
