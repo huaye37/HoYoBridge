@@ -67,6 +67,10 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case structureManifestEncodingRejected
   case structureManifestLengthRejected
   case structureManifestOversized
+  case chunkCandidateRejected
+  case chunkResponseRejected
+  case chunkIntegrityRejected
+  case chunkCacheRejected
 
   package var safeCode: String {
     switch self {
@@ -120,6 +124,10 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .structureManifestEncodingRejected: "structure-manifest-encoding-rejected"
     case .structureManifestLengthRejected: "structure-manifest-length-rejected"
     case .structureManifestOversized: "structure-manifest-oversized"
+    case .chunkCandidateRejected: "chunk-candidate-rejected"
+    case .chunkResponseRejected: "chunk-response-rejected"
+    case .chunkIntegrityRejected: "chunk-integrity-rejected"
+    case .chunkCacheRejected: "chunk-cache-rejected"
     }
   }
 }
@@ -188,6 +196,8 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     "ALLOW_BRANCH_BUILD_MANIFEST_BODY_CN_V1"
   package static let requiredManifestStructureNetworkGate =
     "ALLOW_BRANCH_BUILD_MANIFEST_STRUCTURE_CN_V1"
+  package static let requiredChunkPayloadNetworkGate =
+    "ALLOW_BRANCH_BUILD_ONE_CHUNK_PAYLOAD_CN_V1"
   package static let networkGateEnvironmentKey = "MGB_MANIFEST_SAMPLE_NETWORK"
   package static let maximumResponseBytes: UInt64 = 1 * 1_024 * 1_024
 
@@ -199,6 +209,7 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
   private let manifestBodyExpectedRequestPathSHA256: String
   private let manifestBodyExpectedCompressedSize: UInt64
   private let manifestStructureExpectedBodySHA256: String
+  private let chunkPayloadOriginPin: ManifestOriginPin
 
   package init() {
     configuration = nil
@@ -210,6 +221,7 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     manifestBodyExpectedCompressedSize = ManifestBodyDiscoveryProfile.expectedCompressedSize
     manifestStructureExpectedBodySHA256 =
       ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256
+    chunkPayloadOriginPin = ManifestChunkPayloadDiscoveryProfile.chunkOriginPin
   }
 
   init(
@@ -223,7 +235,9 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     manifestBodyExpectedCompressedSize: UInt64 =
       ManifestBodyDiscoveryProfile.expectedCompressedSize,
     manifestStructureExpectedBodySHA256: String =
-      ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256
+      ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256,
+    chunkPayloadOriginPin: ManifestOriginPin =
+      ManifestChunkPayloadDiscoveryProfile.chunkOriginPin
   ) {
     let copiedConfiguration = configuration.copy() as! URLSessionConfiguration
     self.configuration = copiedConfiguration
@@ -234,6 +248,7 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     self.manifestBodyExpectedRequestPathSHA256 = manifestBodyExpectedRequestPathSHA256
     self.manifestBodyExpectedCompressedSize = manifestBodyExpectedCompressedSize
     self.manifestStructureExpectedBodySHA256 = manifestStructureExpectedBodySHA256
+    self.chunkPayloadOriginPin = chunkPayloadOriginPin
   }
 
   package static func plan() -> BranchDiscoveryPlan {
@@ -266,6 +281,10 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
 
   package static func manifestStructurePlan() -> ManifestStructurePlan {
     ManifestStructureDiscoveryProfile.plan
+  }
+
+  package static func manifestChunkPayloadPlan() -> ManifestChunkPayloadPlan {
+    ManifestChunkPayloadDiscoveryProfile.plan
   }
 
   package func sampleCN(
@@ -1014,6 +1033,220 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     )
   }
 
+  package func sampleCNManifestChunkPayload(
+    acknowledgedPlanSHA256: String,
+    networkGate: String?,
+    inspector: any ManifestBodyStructurallyInspecting,
+    verifier: any ManifestChunkPayloadVerifying
+  ) async throws -> ManifestChunkPayloadReceipt {
+    try Task.checkCancellation()
+    let plan = ManifestChunkPayloadDiscoveryProfile.plan
+    let structurePlan = plan.structurePlan
+    let bodyPlan = structurePlan.bodyPlan
+    let buildPlan = bodyPlan.metadataPlan.originPlan.mainBuildPlan
+    guard networkGate == Self.requiredChunkPayloadNetworkGate,
+      acknowledgedPlanSHA256 == plan.policySHA256
+    else {
+      throw ManifestSamplingError.executionGateClosed
+    }
+    let base = BranchDiscoveryProfile.cn
+    let branchResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-branches",
+        url: base.url,
+        requestIdentitySHA256: buildPlan.branchRequestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: buildPlan.maximumBranchResponseBytes
+      ),
+      mode: .branches(
+        reportLimits: .standard,
+        semanticPolicy: mainBuildSemanticPolicy
+      )
+    )
+    guard case .branches(_, let branchCapability) = branchResult.document,
+      let branchCapability
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    try Task.checkCancellation()
+    let buildRequest = try MainBuildShapeDiscoveryProfile.makeBuildRequest(
+      capability: branchCapability
+    )
+    let buildResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-build",
+        url: buildRequest.url,
+        requestIdentitySHA256: buildRequest.requestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: buildPlan.maximumBuildResponseBytes
+      ),
+      mode: .rootData(
+        reportLimits: .standard,
+        semanticContext: .chunkPayloadRequest(
+          branchCapability: branchCapability,
+          policy: mainBuildResponseSemanticPolicy,
+          manifestOriginPin: manifestMetadataOriginPin,
+          expectedManifestRequestPathSHA256: manifestBodyExpectedRequestPathSHA256,
+          expectedManifestCompressedSize: manifestBodyExpectedCompressedSize,
+          chunkOriginPin: chunkPayloadOriginPin
+        )
+      )
+    )
+    guard case .rootData(_, let semanticDocument) = buildResult.document,
+      case .some(.chunkPayloadRequest(let requestReference)) = semanticDocument
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    let (jsonBytes, jsonOverflow) = branchResult.byteSize.addingReportingOverflow(
+      buildResult.byteSize
+    )
+    guard !jsonOverflow, jsonBytes <= buildPlan.maximumTotalResponseBytes else {
+      throw ManifestSamplingError.oversized
+    }
+    try Task.checkCancellation()
+    let manifestRequestIdentity = ManifestMetadataDiscoveryProfile.requestIdentity(
+      for: requestReference.manifestRequest.manifestURL
+    )
+    guard manifestRequestIdentity.utf8.count == 64 else {
+      throw ManifestSamplingError.requestIdentityMismatch
+    }
+    let manifestResult: BranchTransportResult
+    do {
+      manifestResult = try await sample(
+        profile: BranchTransportProfile(
+          profileID: plan.profileID + "-manifest",
+          url: requestReference.manifestRequest.manifestURL,
+          requestIdentitySHA256: manifestRequestIdentity,
+          policySHA256: plan.policySHA256,
+          maximumResponseBytes: manifestBodyExpectedCompressedSize
+        ),
+        mode: .binaryBody(
+          expectedContentLength: manifestBodyExpectedCompressedSize,
+          retainBody: true,
+          allowsBoundedContentTypeParameters: true
+        )
+      )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw ManifestSamplingError.structureManifestResponseRejected
+    }
+    guard case .binary(_, let retainedManifest?) = manifestResult.document,
+      manifestResult.byteSize == manifestBodyExpectedCompressedSize,
+      manifestResult.bodySHA256 == manifestStructureExpectedBodySHA256
+    else {
+      throw ManifestSamplingError.structureManifestResponseRejected
+    }
+    let structural: ManifestChunkStructuralEvidence
+    do {
+      structural = try inspector.inspect(
+        ManifestLiveBodyInspectionInput(
+          data: retainedManifest,
+          compressedSHA256: manifestResult.bodySHA256,
+          byteSize: manifestResult.byteSize,
+          manifestID: requestReference.manifestRequest.manifestID.rawValue,
+          plan: structurePlan
+        )
+      )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch let error as ManifestSamplingError {
+      throw error
+    } catch {
+      throw ManifestSamplingError.manifestStructuralRejected
+    }
+    guard let candidate = structural.payloadCandidate,
+      candidate.compressedBytes > 0,
+      candidate.compressedBytes <= plan.maximumPayloadBytes,
+      candidate.wireField7OpaqueHash.utf8.count == 32
+    else {
+      throw ManifestSamplingError.chunkCandidateRejected
+    }
+    try Task.checkCancellation()
+    let chunkURL = try ManifestChunkPayloadDiscoveryProfile.makeChunkURL(
+      prefix: requestReference.chunkURLPrefix.rawValue,
+      objectID: candidate.objectID
+    )
+    let chunkRequestIdentity = ManifestChunkPayloadDiscoveryProfile.requestIdentity(for: chunkURL)
+    guard chunkRequestIdentity.utf8.count == 64 else {
+      throw ManifestSamplingError.requestIdentityMismatch
+    }
+    let chunkRequestPathSHA256 = try ManifestChunkPayloadDiscoveryProfile.requestPathSHA256(
+      chunkURL,
+      expectedSafeOrigin: requestReference.chunkSafeOrigin
+    )
+    let chunkResult: BranchTransportResult
+    do {
+      chunkResult = try await sample(
+        profile: BranchTransportProfile(
+          profileID: plan.profileID + "-chunk",
+          url: chunkURL,
+          requestIdentitySHA256: chunkRequestIdentity,
+          policySHA256: plan.policySHA256,
+          maximumResponseBytes: candidate.compressedBytes
+        ),
+        mode: .binaryBody(
+          expectedContentLength: candidate.compressedBytes,
+          retainBody: true,
+          allowsBoundedContentTypeParameters: true
+        )
+      )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw ManifestSamplingError.chunkResponseRejected
+    }
+    guard case .binary(_, let retainedChunk?) = chunkResult.document,
+      chunkResult.byteSize == candidate.compressedBytes
+    else {
+      throw ManifestSamplingError.chunkResponseRejected
+    }
+    let stored: ManifestChunkPayloadStoredEvidence
+    do {
+      stored = try verifier.verifyAndStore(
+        ManifestChunkPayloadVerificationInput(data: retainedChunk, candidate: candidate)
+      )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch let error as ManifestSamplingError {
+      throw error
+    } catch {
+      throw ManifestSamplingError.chunkIntegrityRejected
+    }
+    let expectedCachePath =
+      "objects/sha256/\(stored.sha256.prefix(2))/\(stored.sha256)"
+    guard stored.byteSize == candidate.compressedBytes,
+      stored.compressedXXHash == candidate.compressedXXHash,
+      stored.compressedMD5 == candidate.wireField7OpaqueHash,
+      stored.sha256.utf8.count == 64,
+      stored.cacheRelativePath == expectedCachePath,
+      ["stored", "reused", "concurrentCacheHit"].contains(stored.cacheDisposition)
+    else {
+      throw ManifestSamplingError.chunkCacheRejected
+    }
+    try Task.checkCancellation()
+    return ManifestChunkPayloadReceipt(
+      schemaVersion: 1,
+      profileID: plan.profileID,
+      policySHA256: plan.policySHA256,
+      branchBodySHA256: branchResult.bodySHA256,
+      buildBodySHA256: buildResult.bodySHA256,
+      manifestBodySHA256: manifestResult.bodySHA256,
+      manifestDecompressedSHA256: structural.decompressedBodySHA256,
+      chunkObjectIDSHA256: SHA256.hash(data: Data(candidate.objectID.utf8))
+        .map { String(format: "%02x", $0) }.joined(),
+      chunkRequestPathSHA256: chunkRequestPathSHA256,
+      chunkByteSize: stored.byteSize,
+      chunkSHA256: stored.sha256,
+      compressedXXHashVerified: true,
+      field7CompressedMD5Verified: true,
+      cacheDisposition: stored.cacheDisposition,
+      cacheRelativePath: stored.cacheRelativePath,
+      observedAtUnixSeconds: chunkResult.observedAtUnixSeconds,
+      requestCount: 4
+    )
+  }
+
   private func sample(
     profile: BranchTransportProfile,
     mode: JSONDiscoveryMode
@@ -1355,6 +1588,14 @@ private enum MainBuildSemanticContext: Sendable {
     branchCapability: ValidatedCNBranchCapability,
     policy: MainBuildSemanticPolicy
   )
+  case chunkPayloadRequest(
+    branchCapability: ValidatedCNBranchCapability,
+    policy: MainBuildSemanticPolicy,
+    manifestOriginPin: ManifestOriginPin,
+    expectedManifestRequestPathSHA256: String,
+    expectedManifestCompressedSize: UInt64,
+    chunkOriginPin: ManifestOriginPin
+  )
 }
 
 private enum MainBuildSemanticDocument: Sendable {
@@ -1362,6 +1603,7 @@ private enum MainBuildSemanticDocument: Sendable {
   case manifestRequest(ValidatedMainManifestRequestReference)
   case manifestBodyRequest(ValidatedMainManifestBodyRequestReference)
   case chunkOrigin(ValidatedMainBuildChunkOriginReference)
+  case chunkPayloadRequest(ValidatedMainChunkPayloadBuildReference)
 }
 
 private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
@@ -1685,6 +1927,27 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
               body,
               branchCapability: branchCapability,
               transportPolicySHA256: profile.policySHA256,
+              semanticPolicy: policy,
+              cancellationCheck: cancellationToken.check
+            )
+          )
+        case .chunkPayloadRequest(
+          let branchCapability,
+          let policy,
+          let manifestOriginPin,
+          let expectedManifestRequestPathSHA256,
+          let expectedManifestCompressedSize,
+          let chunkOriginPin
+        ):
+          semanticDocument = .chunkPayloadRequest(
+            try StrictMainChunkPayloadRequestDecoder.decode(
+              body,
+              branchCapability: branchCapability,
+              transportPolicySHA256: profile.policySHA256,
+              manifestOriginPin: manifestOriginPin,
+              expectedManifestRequestPathSHA256: expectedManifestRequestPathSHA256,
+              expectedManifestCompressedSize: expectedManifestCompressedSize,
+              chunkOriginPin: chunkOriginPin,
               semanticPolicy: policy,
               cancellationCheck: cancellationToken.check
             )

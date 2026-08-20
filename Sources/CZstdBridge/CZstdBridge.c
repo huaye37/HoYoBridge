@@ -1,6 +1,7 @@
 #include "CZstdBridge.h"
 
 #include <stdlib.h>
+#include <common/xxhash.h>
 #include <zstd.h>
 
 struct MGBZstdDecoder {
@@ -115,4 +116,12 @@ MGBZstdStatus mgb_zstd_decoder_destroy(MGBZstdDecoder *decoder) {
   size_t status = ZSTD_freeDStream(decoder->stream);
   free(decoder);
   return ZSTD_isError(status) ? MGB_ZSTD_STATUS_DECODE_ERROR : MGB_ZSTD_STATUS_OK;
+}
+
+uint64_t mgb_xxhash64(
+    const uint8_t *input,
+    size_t input_size,
+    uint64_t seed) {
+  if (input == NULL && input_size != 0) return 0;
+  return XXH64(input, input_size, seed);
 }

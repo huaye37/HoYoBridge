@@ -21,6 +21,9 @@ struct ManifestLiveChunkInspectorTests {
     #expect(evidence.uniqueChunkObjectBytes == 5)
     #expect(evidence.wireNodeCount == 3)
     #expect(evidence.decompressedByteSize > 0)
+    #expect(evidence.payloadCandidate.objectID == "object")
+    #expect(evidence.payloadCandidate.compressedBytes == 5)
+    #expect(evidence.payloadCandidate.wireField7OpaqueHash == String(repeating: "c", count: 32))
   }
 
   @Test

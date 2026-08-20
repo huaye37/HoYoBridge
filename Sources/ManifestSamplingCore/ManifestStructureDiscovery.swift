@@ -93,6 +93,7 @@ package struct ManifestChunkStructuralEvidence: Equatable, Sendable {
   package let uniqueChunkObjectBytes: UInt64
   package let wireNodeCount: UInt64
   package let wireStringBytes: UInt64
+  package let payloadCandidate: ManifestChunkPayloadCandidate?
 
   package init(
     decompressedBodySHA256: String,
@@ -106,7 +107,8 @@ package struct ManifestChunkStructuralEvidence: Equatable, Sendable {
     referencedChunkCompressedBytes: UInt64,
     uniqueChunkObjectBytes: UInt64,
     wireNodeCount: UInt64,
-    wireStringBytes: UInt64
+    wireStringBytes: UInt64,
+    payloadCandidate: ManifestChunkPayloadCandidate? = nil
   ) {
     self.decompressedBodySHA256 = decompressedBodySHA256
     self.decompressedByteSize = decompressedByteSize
@@ -120,10 +122,38 @@ package struct ManifestChunkStructuralEvidence: Equatable, Sendable {
     self.uniqueChunkObjectBytes = uniqueChunkObjectBytes
     self.wireNodeCount = wireNodeCount
     self.wireStringBytes = wireStringBytes
+    self.payloadCandidate = payloadCandidate
   }
 }
 
 extension ManifestChunkStructuralEvidence: ManifestSamplingRedactedValue {}
+
+package struct ManifestChunkPayloadCandidate: Equatable, Sendable {
+  package let objectID: String
+  package let compressedBytes: UInt64
+  package let uncompressedBytes: UInt64
+  package let uncompressedMD5: String
+  package let compressedXXHash: UInt64
+  package let wireField7OpaqueHash: String
+
+  package init(
+    objectID: String,
+    compressedBytes: UInt64,
+    uncompressedBytes: UInt64,
+    uncompressedMD5: String,
+    compressedXXHash: UInt64,
+    wireField7OpaqueHash: String
+  ) {
+    self.objectID = objectID
+    self.compressedBytes = compressedBytes
+    self.uncompressedBytes = uncompressedBytes
+    self.uncompressedMD5 = uncompressedMD5
+    self.compressedXXHash = compressedXXHash
+    self.wireField7OpaqueHash = wireField7OpaqueHash
+  }
+}
+
+extension ManifestChunkPayloadCandidate: ManifestSamplingRedactedValue {}
 
 package protocol ManifestBodyStructurallyInspecting: Sendable {
   func inspect(

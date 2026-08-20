@@ -30,6 +30,42 @@ package struct ManifestLiveChunkInspectionEvidence: Equatable, Sendable {
   package let uniqueChunkObjectBytes: UInt64
   package let wireNodeCount: UInt64
   package let wireStringBytes: UInt64
+  package let payloadCandidate: ManifestLiveChunkPayloadCandidate
+}
+
+package struct ManifestLiveChunkPayloadCandidate: Equatable, Sendable {
+  package let objectID: String
+  package let compressedBytes: UInt64
+  package let uncompressedBytes: UInt64
+  package let uncompressedMD5: String
+  package let compressedXXHash: UInt64
+  package let wireField7OpaqueHash: String
+
+  package init(
+    objectID: String,
+    compressedBytes: UInt64,
+    uncompressedBytes: UInt64,
+    uncompressedMD5: String,
+    compressedXXHash: UInt64,
+    wireField7OpaqueHash: String
+  ) {
+    self.objectID = objectID
+    self.compressedBytes = compressedBytes
+    self.uncompressedBytes = uncompressedBytes
+    self.uncompressedMD5 = uncompressedMD5
+    self.compressedXXHash = compressedXXHash
+    self.wireField7OpaqueHash = wireField7OpaqueHash
+  }
+}
+
+extension ManifestLiveChunkPayloadCandidate: CustomStringConvertible,
+  CustomDebugStringConvertible, CustomReflectable
+{
+  package var description: String { "<redacted>" }
+  package var debugDescription: String { "<redacted>" }
+  package var customMirror: Mirror {
+    Mirror(self, children: ["redacted": true], displayStyle: .struct)
+  }
 }
 
 package enum ManifestLiveChunkInspector {
@@ -149,6 +185,17 @@ package enum ManifestLiveChunkInspector {
         schemaBaseline: try ManifestSchemaBaseline(schemaBaseline)
       )
       let summary = mapped.validated.summary
+      guard
+        let candidate = mapped.validated.objects.min(by: { left, right in
+          if left.compressedBytes != right.compressedBytes {
+            return left.compressedBytes < right.compressedBytes
+          }
+          return ManifestSemanticValidation.utf8Less(left.id, right.id)
+        }),
+        let wireField7OpaqueHash = candidate.wireField7OpaqueHash
+      else {
+        throw ManifestAdapterError.invalidManifest
+      }
       try Task.checkCancellation()
       return ManifestLiveChunkInspectionEvidence(
         decompressedBodySHA256: wireReceipt.decompressedSHA256.lowercaseHex,
@@ -162,7 +209,15 @@ package enum ManifestLiveChunkInspector {
         referencedChunkCompressedBytes: summary.sizes.referencedChunkCompressedBytes,
         uniqueChunkObjectBytes: summary.sizes.uniqueChunkObjectBytes,
         wireNodeCount: wireReceipt.nodeCount,
-        wireStringBytes: wireReceipt.totalStringBytes
+        wireStringBytes: wireReceipt.totalStringBytes,
+        payloadCandidate: ManifestLiveChunkPayloadCandidate(
+          objectID: candidate.id,
+          compressedBytes: candidate.compressedBytes,
+          uncompressedBytes: candidate.uncompressedBytes,
+          uncompressedMD5: candidate.uncompressedMD5,
+          compressedXXHash: candidate.compressedXXHash,
+          wireField7OpaqueHash: wireField7OpaqueHash
+        )
       )
     } catch is CancellationError {
       throw CancellationError()
