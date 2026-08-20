@@ -34,12 +34,31 @@ private struct BridgeCoreManifestBodyInspector: ManifestBodyStructurallyInspecti
       )
     } catch is CancellationError {
       throw CancellationError()
-    } catch ManifestLiveChunkInspectionError.decompressionRejected {
-      throw ManifestSamplingError.manifestDecompressionRejected
-    } catch ManifestLiveChunkInspectionError.wireRejected {
-      throw ManifestSamplingError.manifestWireRejected
-    } catch ManifestLiveChunkInspectionError.structuralRejected {
-      throw ManifestSamplingError.manifestStructuralRejected
+    } catch let error as ManifestLiveChunkInspectionError {
+      switch error {
+      case .invalidInput:
+        throw ManifestSamplingError.semanticShapeRejected
+      case .zstdInvalidFrame:
+        throw ManifestSamplingError.manifestZstdFrameRejected
+      case .zstdDictionaryRejected:
+        throw ManifestSamplingError.manifestZstdDictionaryRejected
+      case .zstdWindowRejected:
+        throw ManifestSamplingError.manifestZstdWindowRejected
+      case .zstdOutputRejected:
+        throw ManifestSamplingError.manifestZstdOutputRejected
+      case .zstdRatioRejected:
+        throw ManifestSamplingError.manifestZstdRatioRejected
+      case .zstdTruncated:
+        throw ManifestSamplingError.manifestZstdTruncated
+      case .zstdTrailingData:
+        throw ManifestSamplingError.manifestZstdTrailingData
+      case .zstdDecoderRejected:
+        throw ManifestSamplingError.manifestZstdDecoderRejected
+      case .wireRejected:
+        throw ManifestSamplingError.manifestWireRejected
+      case .structuralRejected:
+        throw ManifestSamplingError.manifestStructuralRejected
+      }
     } catch {
       throw ManifestSamplingError.semanticShapeRejected
     }

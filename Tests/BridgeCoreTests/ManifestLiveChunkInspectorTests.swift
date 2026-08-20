@@ -38,7 +38,7 @@ struct ManifestLiveChunkInspectorTests {
         schemaBaseline: "yaagl-ca78abc-sophon-protobuf-structural-v1"
       )
     }
-    #expect(throws: ManifestLiveChunkInspectionError.decompressionRejected) {
+    #expect(throws: ManifestLiveChunkInspectionError.zstdInvalidFrame) {
       try inspect(Data("not-zstd".utf8))
     }
     #expect(throws: ManifestLiveChunkInspectionError.wireRejected) {
@@ -46,6 +46,21 @@ struct ManifestLiveChunkInspectorTests {
     }
     #expect(throws: ManifestLiveChunkInspectionError.structuralRejected) {
       try inspect(try compress(try Manifest().serializedData()))
+    }
+    let payload = Data(repeating: 0x42, count: 32_000)
+    #expect(throws: ManifestLiveChunkInspectionError.zstdDictionaryRejected) {
+      try inspect(
+        try compress(payload, flags: UInt32(MGB_ZSTD_TEST_DICTIONARY))
+      )
+    }
+    #expect(throws: ManifestLiveChunkInspectionError.zstdWindowRejected) {
+      try inspect(
+        try compress(
+          payload,
+          flags: UInt32(MGB_ZSTD_TEST_UNKNOWN_CONTENT_SIZE),
+          windowLog: 24
+        )
+      )
     }
   }
 
@@ -83,18 +98,22 @@ struct ManifestLiveChunkInspectorTests {
     return manifest
   }
 
-  private func compress(_ input: Data) throws -> Data {
+  private func compress(
+    _ input: Data,
+    flags: UInt32 = 0,
+    windowLog: UInt32 = 0
+  ) throws -> Data {
     var buffer = MGBZstdTestBuffer(bytes: nil, size: 0)
     let status = input.withUnsafeBytes { bytes in
       mgb_zstd_test_compress(
         bytes.bindMemory(to: UInt8.self).baseAddress,
         bytes.count,
-        0,
-        0,
+        flags,
+        windowLog,
         &buffer
       )
     }
-    guard status == 0 else { throw ManifestLiveChunkInspectionError.decompressionRejected }
+    guard status == 0 else { throw ManifestLiveChunkInspectionError.zstdDecoderRejected }
     defer { mgb_zstd_test_buffer_destroy(&buffer) }
     return Data(bytes: buffer.bytes, count: buffer.size)
   }

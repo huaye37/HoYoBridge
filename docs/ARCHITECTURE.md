@@ -161,17 +161,18 @@ magic 分类，不保留 Data、不落盘、不解压、不请求 payload。5 �
 `zstdStandardFrame`，`requestCount=3`。receipt 生成后 Data 已丢弃。
 
 structural inspection 使用 `plan-manifest-structure-cn` / `sample-manifest-structure-cn` 和
-`ALLOW_BRANCH_BUILD_MANIFEST_STRUCTURE_CN_V1`。policy
-v1 policy `1782e2bb3924c6360c0515603cee6fb7d9067b65b6ce4e486aace2fd914a6af3` 绑定上述
+`ALLOW_BRANCH_BUILD_MANIFEST_STRUCTURE_CN_V1`。v1 policy
+`1782e2bb3924c6360c0515603cee6fb7d9067b65b6ce4e486aace2fd914a6af3` 绑定上述
 compressed SHA/size、profile revision `1`、`genshinOfficialCN/game` 和 fixed structural baseline。
 `ManifestSamplingCore` 仍不依赖 `BridgeCore`；只有 `bridge-manifest-sample` executable 同时依赖
 两个 target，把同一 fresh transaction 内的 detached package bytes capability 交给窄
 `ManifestLiveChunkInspector`。façade 重新验证 compressed SHA 后执行现有 bounded zstd、wire
 scanner、generated decode/unknown reject 和 structural mapper/validator。receipt 只输出聚合 SHA/count/bytes，
 不含 path/object/raw Data，不产生 Registry capability 或 payload 请求。首次 v1 live 在进入解压前以
-`content-type-rejected` 停止。v2 只将 transport failure 分为 branch/build/manifest 三个无值 stage code，
-不改变接受规则；policy 更新为
-`45b1f1e3bf97530c932cf08c0e6e424657eb54bde8835644c091a8e5dad59dc0`。当前 4 项
+`content-type-rejected` 停止。v2 确认 transport 通过，但 zstd 以无值
+`manifest-decompression-rejected` 停止。v3 只将 zstd 失败分为 frame/dictionary/window/output/
+ratio/truncated/trailing/decoder 无值原因，不改变任何 limit；policy 更新为
+`820ad945c5ce247c99f39d03169d275509aac49a5b8199446624c667997914d5`。当前 4 项
 structure-specific sampling 与 2 项 BridgeCore 定向测试通过。
 
 ## Manifest zstd 字节门

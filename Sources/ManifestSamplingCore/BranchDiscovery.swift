@@ -46,7 +46,14 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case buildDownloadReferenceRejected
   case buildValueBudgetRejected
   case originRejected
-  case manifestDecompressionRejected
+  case manifestZstdFrameRejected
+  case manifestZstdDictionaryRejected
+  case manifestZstdWindowRejected
+  case manifestZstdOutputRejected
+  case manifestZstdRatioRejected
+  case manifestZstdTruncated
+  case manifestZstdTrailingData
+  case manifestZstdDecoderRejected
   case manifestWireRejected
   case manifestStructuralRejected
   case structureBranchRejected
@@ -83,7 +90,14 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .buildDownloadReferenceRejected: "build-download-reference-rejected"
     case .buildValueBudgetRejected: "build-value-budget-rejected"
     case .originRejected: "origin-rejected"
-    case .manifestDecompressionRejected: "manifest-decompression-rejected"
+    case .manifestZstdFrameRejected: "manifest-zstd-frame-rejected"
+    case .manifestZstdDictionaryRejected: "manifest-zstd-dictionary-rejected"
+    case .manifestZstdWindowRejected: "manifest-zstd-window-rejected"
+    case .manifestZstdOutputRejected: "manifest-zstd-output-rejected"
+    case .manifestZstdRatioRejected: "manifest-zstd-ratio-rejected"
+    case .manifestZstdTruncated: "manifest-zstd-truncated"
+    case .manifestZstdTrailingData: "manifest-zstd-trailing-data"
+    case .manifestZstdDecoderRejected: "manifest-zstd-decoder-rejected"
     case .manifestWireRejected: "manifest-wire-rejected"
     case .manifestStructuralRejected: "manifest-structural-rejected"
     case .structureBranchRejected: "structure-branch-rejected"

@@ -3,7 +3,14 @@ import Foundation
 
 package enum ManifestLiveChunkInspectionError: Error, Equatable, Sendable {
   case invalidInput
-  case decompressionRejected
+  case zstdInvalidFrame
+  case zstdDictionaryRejected
+  case zstdWindowRejected
+  case zstdOutputRejected
+  case zstdRatioRejected
+  case zstdTruncated
+  case zstdTrailingData
+  case zstdDecoderRejected
   case wireRejected
   case structuralRejected
 }
@@ -80,8 +87,29 @@ package enum ManifestLiveChunkInspector {
       )
     } catch is CancellationError {
       throw CancellationError()
+    } catch let error as ManifestZstdDecompressionError {
+      switch error {
+      case .invalidLimits, .invalidArtifact:
+        throw ManifestLiveChunkInspectionError.invalidInput
+      case .invalidFrame:
+        throw ManifestLiveChunkInspectionError.zstdInvalidFrame
+      case .dictionaryRequired:
+        throw ManifestLiveChunkInspectionError.zstdDictionaryRejected
+      case .windowLimitExceeded:
+        throw ManifestLiveChunkInspectionError.zstdWindowRejected
+      case .outputLimitExceeded:
+        throw ManifestLiveChunkInspectionError.zstdOutputRejected
+      case .ratioLimitExceeded:
+        throw ManifestLiveChunkInspectionError.zstdRatioRejected
+      case .truncatedFrame:
+        throw ManifestLiveChunkInspectionError.zstdTruncated
+      case .trailingData:
+        throw ManifestLiveChunkInspectionError.zstdTrailingData
+      case .noProgress, .decoderFailure:
+        throw ManifestLiveChunkInspectionError.zstdDecoderRejected
+      }
     } catch {
-      throw ManifestLiveChunkInspectionError.decompressionRejected
+      throw ManifestLiveChunkInspectionError.zstdDecoderRejected
     }
 
     let wireReceipt: ManifestProtobufWireBudgetSummary

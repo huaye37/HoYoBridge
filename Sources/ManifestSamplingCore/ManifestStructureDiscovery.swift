@@ -146,7 +146,7 @@ enum ManifestStructureDiscoveryProfile {
       category: "game",
       schemaBaseline: "yaagl-ca78abc-sophon-protobuf-structural-v1",
       inspectionPolicy: "boundedZstdThenWireBudgetThenFixedStructuralMapper",
-      failurePolicy: "branchBuildManifestStageCodeNoValue",
+      failurePolicy: "branchBuildManifestAndZstdStageCodeNoValue",
       outputPolicy: "aggregateCountsAndBytesOnlyNoPathsObjectsOrRawData",
       stopPolicy: "structureReceiptOnlyNoRegistryNoPayload"
     )

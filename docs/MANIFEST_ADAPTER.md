@@ -349,11 +349,11 @@ owned Data。CLI 内的 `ManifestLiveChunkInspector` 先再 hash 一次，再经
 `ManifestProtobufStructuralMapper` 和 `ChunkManifestValidator`。receipt 只保留 compressed/decompressed SHA/size、
 wire counts 和 public chunk summary 聚合值；不输出 manifest ID、path、object、hash leaf 或 raw Data，也不签发
 `ManifestInspection`/Registry capability。首次 v1 live 在解压前以无值 `content-type-rejected`
-停止，没有 structural receipt 或 payload 请求。v2 仅把 transport 失败细分为
-`structure-branch-rejected` / `structure-build-rejected` / `structure-manifest-response-rejected`，
-不改变任何 media/shape/value 接受规则；policy 为
-`45b1f1e3bf97530c932cf08c0e6e424657eb54bde8835644c091a8e5dad59dc0`。structure-specific
-sampling 4 项与 BridgeCore façade 2 项测试通过。
+停止，v2 确认三个 transport stage 通过，但以 `manifest-decompression-rejected` 停止；
+两次都没有 structural receipt 或 payload 请求。v3 仅将 zstd 拒绝细分为 frame/dictionary/
+window/output/ratio/truncated/trailing/decoder 无值 safe code，不改变 window/output/ratio 等任何
+limit；policy 为 `820ad945c5ce247c99f39d03169d275509aac49a5b8199446624c667997914d5`。
+structure-specific sampling 4 项与 BridgeCore façade 2 项测试通过。
 
 ## Canonical descriptor-only decoder
 
