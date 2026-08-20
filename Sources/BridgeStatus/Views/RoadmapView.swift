@@ -18,7 +18,7 @@ struct RoadmapView: View {
       number: "03",
       title: "当前：保护驱动兼容阻塞",
       detail:
-        "Wine 11.0 + DXMT 0.80 和 win64 prefix 已实装，YuanShen.exe 已真实启动两次；当前在窗口出现前因 WDFLDR.SYS 依赖退出。",
+        "Wine 11.0 + DXMT 0.80 和 win64 prefix 已实装，YuanShen.exe 已真实启动三次；10 秒离线窗口实验仍因 WDFLDR.SYS 依赖退出。",
       color: .orange
     ),
     RoadmapPhase(
@@ -44,7 +44,7 @@ struct RoadmapView: View {
         }
 
         Label(
-          "完整游戏文件和实验运行时已经准备好。下一步涉及上游建议的断网启动时序实验，必须单独确认其账号风控影响，不能静默启用。",
+          "完整游戏文件和实验运行时已经准备好。断网启动时序实验未改变结果；下一步必须更换或修复 Wine 保护驱动兼容层，不能继续重复网络实验。",
           systemImage: "scope"
         )
         .font(.callout.weight(.medium))

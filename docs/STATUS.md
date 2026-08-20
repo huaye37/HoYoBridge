@@ -57,6 +57,7 @@
 51. 首个真实 chunk：policy `36e23a25…5f6d0` 的受控 live 下载 21 bytes；压缩大小、field7 compressed MD5、zstd exact output 和 field2 uncompressed MD5 全部通过。计算 SHA-256 `8a1c5ac944823490b4879b551f5862fe3718e96738f7f4e29490c280391b5391`，以 `0444`/单链接存入 `LocalRuntimes/ChunkProbeCache/objects/sha256/8a/...`，独立 `stat/shasum/md5` 复验通过，缓存中只有这 1 个 object。
 52. 国服 7.0.0 完整客户端：`script/download_genshin_cn_full.py` 固定 YAAGL `ca78abc`，完成容量预检后以 4 workers 下载、续传并逐文件 MD5 校验 2,673 个清单文件。目标目录为用户管理的 `~/Games/MacGameBridge/Genshin Impact`，实测占用 119 GiB；`config.ini` 为 7.0.0，`YuanShen.exe`、`YuanShen_Data/globalgamemanagers` 和 complete marker 已独立复核。该结果只证明文件下载完整，不代表兼容运行时、启动、登录或可玩。
 53. 首次运行时与启动：从 GitHub Release 固定 Wine 11.0 signed `4ebba536…8b4c` 和 DXMT 0.80 `8f260e36…529d`，归档路径/链接检查后安装到 `LocalRuntimes` 私有目录，DXMT 注入文件逐项 SHA 比对。win64 prefix 返回 Windows 10.0.19045，并通过 M5 Pro/Metal 枚举与 `cmd /c ver`。原始启动和 YAAGL cloud 参数对照启动均在窗口前退出，日志一致为 `WDFLDR.SYS` 缺失、HoYoKProtect driver load `c0000142`；未修改游戏文件、hosts、代理、Gatekeeper 或 SIP。
+54. 已确认的离线时序实验：同时禁用 USB LAN/Wi-Fi Network Service，在离线状态用同一普通用户 Wine prefix 启动，10 秒后自动恢复网络并再观察 20 秒。游戏仍以 code 5 退出，日志与前两次完全一致为 `WDFLDR.SYS`/HoYoKProtect `c0000142`；两个网络服务和默认路由已复验恢复，未修改游戏文件、hosts、DNS、代理或系统安全设置。该结果否定了在本机重复网络时序 workaround 的价值。
 
 ## 真实状态
 

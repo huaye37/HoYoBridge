@@ -110,7 +110,7 @@ struct RuntimeExperimentSnapshot: Equatable, Sendable {
     wineVersion: "11.0",
     dxmtVersion: "0.80",
     windowsVersion: "10.0.19045",
-    launchAttemptCount: 2,
+    launchAttemptCount: 3,
     blockerCode: "WDFLDR.SYS missing",
     gameFilesModified: false,
     systemSettingsModified: false
@@ -172,7 +172,7 @@ enum StatusDemoData {
     DeliveryMilestone(
       id: "launch",
       title: "真实启动、登录与可玩性",
-      detail: "已尝试启动 2 次，均在窗口出现前被保护驱动依赖 WDFLDR.SYS 阻断。",
+      detail: "已尝试启动 3 次（含一次 10 秒离线窗口），均被 WDFLDR.SYS 依赖阻断。",
       state: .blocked
     ),
   ]

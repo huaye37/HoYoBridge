@@ -88,7 +88,7 @@ struct BridgeStatusTests {
     #expect(runtime.wineVersion == "11.0")
     #expect(runtime.dxmtVersion == "0.80")
     #expect(runtime.windowsVersion == "10.0.19045")
-    #expect(runtime.launchAttemptCount == 2)
+    #expect(runtime.launchAttemptCount == 3)
     #expect(runtime.blockerCode == "WDFLDR.SYS missing")
     #expect(!runtime.gameFilesModified)
     #expect(!runtime.systemSettingsModified)
