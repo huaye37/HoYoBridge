@@ -10,8 +10,8 @@ struct RoadmapView: View {
     ),
     RoadmapPhase(
       number: "02",
-      title: "下一步：变成真正的启动器闭环",
-      detail: "将当前的资源证据变成可审核的版本配置，接通受信下载、空间预检和安全安装流程。",
+      title: "当前：可见计划与启动器闭环",
+      detail: "空间预算已可见；下一步是将资源证据变成可审核版本配置，再接通受信下载和安全安装。",
       color: .blue
     ),
     RoadmapPhase(
@@ -37,7 +37,7 @@ struct RoadmapView: View {
         }
 
         Label(
-          "下一个对你有感知的成果，应该是“可见的下载计划和空间预检”，而不是再增加一层隐藏协议代码。",
+          "已经可以看到下载规模和本机空间结论。下一个可见成果应该是经用户确认的受信下载任务，不是无限扩展隐藏协议。",
           systemImage: "scope"
         )
         .font(.callout.weight(.medium))

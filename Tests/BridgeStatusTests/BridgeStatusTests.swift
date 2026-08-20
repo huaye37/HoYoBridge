@@ -12,9 +12,36 @@ struct BridgeStatusTests {
     #expect(snapshot.fileCount == 2_673)
     #expect(snapshot.chunkReferenceCount == 107_480)
     #expect(snapshot.uniqueChunkObjectCount == 107_325)
+    #expect(snapshot.uniqueChunkObjectBytes == 121_185_381_917)
     #expect(snapshot.targetInstalledBytes == 124_827_264_431)
     #expect(snapshot.compressedManifestBytes == 8_521_303)
     #expect(snapshot.decompressedManifestBytes == 15_913_977)
+  }
+
+  @Test("download plan uses checked conservative peak space")
+  func downloadPlanSpace() {
+    let plan = DownloadSpacePlan.genshinOfficialCNInitialInstall
+
+    #expect(plan.requiredPeakBytes == 266_012_646_348)
+    #expect(
+      plan.readiness(freeDiskBytes: 300_000_000_000)
+        == .ready(remainingBytes: 33_987_353_652))
+    #expect(
+      plan.readiness(freeDiskBytes: 200_000_000_000)
+        == .insufficient(missingBytes: 66_012_646_348))
+    #expect(plan.readiness(freeDiskBytes: nil) == .unknown)
+  }
+
+  @Test("download plan fails closed on aggregate overflow")
+  func downloadPlanOverflow() {
+    let plan = DownloadSpacePlan(
+      resourceCacheBytes: .max,
+      installedGameBytes: 1,
+      safetyReserveBytes: 0
+    )
+
+    #expect(plan.requiredPeakBytes == nil)
+    #expect(plan.readiness(freeDiskBytes: .max) == .unknown)
   }
 
   @Test("demo states do not imply download or launch completion")

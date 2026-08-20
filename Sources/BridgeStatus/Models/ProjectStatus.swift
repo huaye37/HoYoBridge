@@ -2,6 +2,7 @@ import Foundation
 
 enum StatusSection: String, CaseIterable, Identifiable {
   case overview
+  case downloadPlan
   case environment
   case roadmap
 
@@ -10,6 +11,7 @@ enum StatusSection: String, CaseIterable, Identifiable {
   var title: String {
     switch self {
     case .overview: "项目概览"
+    case .downloadPlan: "下载计划"
     case .environment: "本机环境"
     case .roadmap: "路线图"
     }
@@ -18,6 +20,7 @@ enum StatusSection: String, CaseIterable, Identifiable {
   var subtitle: String {
     switch self {
     case .overview: "已有成果与边界"
+    case .downloadPlan: "空间预检与明细"
     case .environment: "只读兼容性检测"
     case .roadmap: "距离能玩还有多远"
     }
@@ -26,6 +29,7 @@ enum StatusSection: String, CaseIterable, Identifiable {
   var systemImage: String {
     switch self {
     case .overview: "rectangle.grid.2x2"
+    case .downloadPlan: "arrow.down.circle"
     case .environment: "macbook.and.iphone"
     case .roadmap: "point.topleft.down.to.point.bottomright.curvepath"
     }
@@ -37,6 +41,7 @@ struct ObservedManifestSnapshot: Equatable, Sendable {
   let fileCount: UInt64
   let chunkReferenceCount: UInt64
   let uniqueChunkObjectCount: UInt64
+  let uniqueChunkObjectBytes: UInt64
   let targetInstalledBytes: UInt64
   let compressedManifestBytes: UInt64
   let decompressedManifestBytes: UInt64
@@ -46,6 +51,7 @@ struct ObservedManifestSnapshot: Equatable, Sendable {
     fileCount: 2_673,
     chunkReferenceCount: 107_480,
     uniqueChunkObjectCount: 107_325,
+    uniqueChunkObjectBytes: 121_185_381_917,
     targetInstalledBytes: 124_827_264_431,
     compressedManifestBytes: 8_521_303,
     decompressedManifestBytes: 15_913_977

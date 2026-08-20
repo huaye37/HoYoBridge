@@ -51,6 +51,7 @@
 45. bounded manifest body discovery：独立 plan/gate 再绑定 fresh build compressed_size、request path SHA、exact octet-stream/encoding/Content-Length；body 只在内存中逐 chunk 计数并计算 SHA-256，short/extra/header mismatch 均拒绝。receipt 只含 SHA/size/magic kind，不落盘、不解压、不请求 payload。policy `e253f675…7dc3`；5 项 mock 后的一次受控 live 返回 exact `8,521,303` bytes、SHA `ca70fab4…04c82` 和 `zstdStandardFrame`，随后丢弃 Data。
 46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v8/v9 确认 `chunkInfo f7 w2`共107,480次、全32-byte lowerHex。v10 升为 profile revision2/observed CN structural v2，一次受控 live 完整通过：2,673 files、107,480 refs、107,325 unique objects，decompressed `15,913,977` bytes / SHA `e5b3a018…96fea`，未进 Registry/payload。
 47. 可见 macOS 状态 Demo：新增 `MacGameBridgeStatus` SwiftUI executable、三页原生侧边栏界面、本机只读 `SystemProbe` 刷新、离线国服快照指标和交付路线。`script/build_and_run.sh` 会构建真实 `.app` 并启动，Codex `Run` 操作与之共用；界面显式标注未下载、未安装、未启动。
+48. 下载计划与空间预检页：将 observed CN v2 的 `121,185,381,917` unique compressed bytes、`124,827,264,431` target installed bytes 与 20 GB 本地安全余量 checked 求和为保守峰值 `266,012,646,348` bytes。页面对照实时 `SystemProbe.freeDiskBytes` 输出空间充足/不足/未知，不触网、不创建文件，也不替代下载时的真实分卷容量门。
 
 ## 真实状态
 
@@ -90,8 +91,8 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridgeStatus`；后者已由项目脚本封装为 `.app` 并成功启动。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：44 个测试套件、333 项测试全部通过；新增 2 项状态 Demo 测试锁定受审核的清单聚合值，并防止界面把下载/启动误标为已完成。测试本身不触网；当前最新 live 证据为已完整通过的 observed CN v2/v10 structural summary。
-- `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge Status.app`；已实际检查概览、本机环境和路线图三页，进程保持运行。
+- `env -u PROTOC_PATH swift test`：44 个测试套件、335 项测试全部通过；状态 Demo 的 4 项测试锁定受审核的清单聚合值、保守峰值算术、空间充足/不足/未知与溢出失败关闭，并防止 UI 把下载/启动误标为已完成。测试本身不触网。
+- `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge Status.app`；已实际检查概览、下载计划、本机环境和路线图四页，当前本机在预览时显示保守预算后约剩 177.28 GB。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 

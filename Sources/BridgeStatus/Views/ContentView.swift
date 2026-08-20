@@ -35,6 +35,8 @@ struct ContentView: View {
       switch StatusSection(rawValue: selection) ?? .overview {
       case .overview:
         OverviewView()
+      case .downloadPlan:
+        DownloadPlanView(store: store)
       case .environment:
         EnvironmentView(store: store)
       case .roadmap:
