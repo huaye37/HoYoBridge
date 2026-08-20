@@ -373,6 +373,10 @@ v6 live 已通过 response 与 bounded zstd/log24，但 wire scanner 返回无�
 `manifest-wire-schema-drift` / `manifest-wire-invalid` / `manifest-wire-resource-limit`，不改变
 schema 或 budgets；policy 为
 `28ef671cdbaa67bb91242d8d7699e5158c031ce0326f04d6e2498355307d8332`。
+v7 live 返回 `manifest-wire-schema-drift`。v8 仅为该失败路径增加
+`messageKind/fieldNumber/wireType` 定位；scanner 正常 API 仍对该字段抛 `schemaDrift`，
+diagnostic 不保留或输出 field value/length/body offset。policy 为
+`70f8ab8689c1af6c2a1ba6319c9f16632c81149637c27f9ce57101d322db134b`。
 
 ## Canonical descriptor-only decoder
 

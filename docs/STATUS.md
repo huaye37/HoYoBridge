@@ -49,7 +49,7 @@
 43. manifest origin discovery：独立 plan/command/gate 只重跑 fresh branches + getBuild，然后从 origin-only reference 失败关闭验证 HTTPS/lowercase ASCII DNS/no IP/no port/no credential/no query/no fragment/no dot-segment 的 bounded prefix；receipt 只输出 safe origin、path component count/SHA，以 no-manifest/no-payload 硬停止。v1 以 `semantic-value-rejected` 停止，v2 定位为 `build-download-reference-rejected`；两次都只执行两个 GET，没有 receipt/第三请求。v3 只消费 exact shape/report、fresh tag、unique game 与 url_prefix，一次受控 live 成功返回 `https://autopatchcn.yuanshen.com`、5 个 path components 和 path SHA `ea1f952a…0485`，随后停止，未访问 manifest/payload。
 44. manifest response metadata discovery：独立 plan/gate 把 observed origin/path pin、manifest ID single-component 规则、request template 和 response-header-only 停止绑定到 policy `32809f02…ff8b`。第三个 GET 只接收 exact final URL/200 和 Content-Type/Encoding/Length metadata，在 body 交付前取消；unknown header 只输出 SHA classification，receipt 不含 manifest ID/path/header value/body。5 项 mock 通过后，一次受控 live 观测到 `application/octet-stream`、encoding absent、length `8,521,303`、request path SHA `ce154736…fea8`且 `responseBodyAccepted=false`。
 45. bounded manifest body discovery：独立 plan/gate 再绑定 fresh build compressed_size、request path SHA、exact octet-stream/encoding/Content-Length；body 只在内存中逐 chunk 计数并计算 SHA-256，short/extra/header mismatch 均拒绝。receipt 只含 SHA/size/magic kind，不落盘、不解压、不请求 payload。policy `e253f675…7dc3`；5 项 mock 后的一次受控 live 返回 exact `8,521,303` bytes、SHA `ca70fab4…04c82` 和 `zstdStandardFrame`，随后丢弃 Data。
-46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v1–v5 分别定位 media/generic zstd/window/media parameter，v6 通过 response+zstd 后在 wire 拒绝。v7 只新增 schema-drift/invalid-wire/resource-limit 无值分类，policy `28ef671c…7d8332`，不改 schema/budgets。
+46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v1–v6 逐层通过 transport/zstd，v7 确认当前 wire 为 schema drift。v8 只在失败路径输出 first message kind/field/wire，不读值、不跳过 unknown，policy `70f8ab86…db134b`。
 
 ## 真实状态
 
@@ -99,5 +99,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 用预构建 binary 和 v7 wire reason policy 受控重试一次。若为 schema drift，只做 safe field/tag 证据发现；若 invalid wire，复核是否选错 manifest 类型/压缩 envelope；若 resource limit，只评审对应预算。
+4. 用预构建 binary 和 v8 field/tag diagnostic policy 受控重试一次；根据实际 message/field/wire 对照 pinned YAAGL proto 与 upstream 实现，先只评审 schema 差异，不直接加 unknown-field 容忍。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

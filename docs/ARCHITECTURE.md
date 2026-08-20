@@ -191,6 +191,10 @@ v6 live 通过 response 与 zstd/log24 后在 wire scanner 以 `manifest-wire-re
 scanner 拒绝细分为 schema drift、invalid wire 和 resource limit，不改 fixed 10-message schema、
 depth/count/string/node budgets 或 generated decode；policy 为
 `28ef671cdbaa67bb91242d8d7699e5158c031ce0326f04d6e2498355307d8332`。
+v7 live 定位为 `manifest-wire-schema-drift`。v8 在不改变 scanner 接受结果的前提下，仅在
+schema-drift 失败路径重跑 zero-copy scanner，输出首个 drift 的 fixed message kind、field number 和
+wire type；不读取 field value，不跳过 unknown，不进 generated decoder。policy 为
+`70f8ab8689c1af6c2a1ba6319c9f16632c81149637c27f9ce57101d322db134b`。
 
 ## Manifest zstd 字节门
 

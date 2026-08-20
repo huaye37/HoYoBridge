@@ -101,6 +101,16 @@ enum ManifestProtobufWireScanningError: Error, Equatable, Sendable {
   case resourceLimit
 }
 
+struct ManifestProtobufWireSchemaDriftObservation: Equatable, Sendable {
+  let messageKind: String
+  let fieldNumber: UInt64
+  let wireType: UInt8
+}
+
+private struct ManifestProtobufDetailedSchemaDrift: Error {
+  let observation: ManifestProtobufWireSchemaDriftObservation
+}
+
 struct ManifestProtobufWireBudgetSummary: Equatable, Sendable {
   static let currentPolicyVersion: UInt8 = 1
 
@@ -151,13 +161,43 @@ enum ManifestProtobufWireBudgetScanner {
     case .diffManifest: root = .diffManifest
     default: throw ManifestProtobufWireScanningError.schemaDrift
     }
-    let counters = try capability.data.withUnsafeBytes { bytes in
-      var scanner = ManifestWireScanner(bytes: bytes, limits: limits)
-      try scanner.scan(root: root)
-      return scanner.counters
+    let counters: ManifestWireCounters
+    do {
+      counters = try capability.data.withUnsafeBytes { bytes in
+        var scanner = ManifestWireScanner(bytes: bytes, limits: limits)
+        try scanner.scan(root: root)
+        return scanner.counters
+      }
+    } catch is ManifestProtobufDetailedSchemaDrift {
+      throw ManifestProtobufWireScanningError.schemaDrift
     }
     try Task.checkCancellation()
     return ManifestProtobufWireBudgetSummary(capability: capability, counters: counters)
+  }
+
+  static func diagnoseSchemaDrift(
+    _ capability: ManifestZstdDecompressedCapability,
+    limits: ManifestProtobufWireBudgetLimits = .default
+  ) throws -> ManifestProtobufWireSchemaDriftObservation? {
+    try Task.checkCancellation()
+    guard UInt64(capability.data.count) == capability.byteSize else {
+      throw ManifestProtobufWireScanningError.invalidWire
+    }
+    let root: ManifestWireMessage
+    switch capability.compressedArtifactIdentity.kind {
+    case .chunkManifest: root = .chunkManifest
+    case .diffManifest: root = .diffManifest
+    default: throw ManifestProtobufWireScanningError.schemaDrift
+    }
+    do {
+      try capability.data.withUnsafeBytes { bytes in
+        var scanner = ManifestWireScanner(bytes: bytes, limits: limits)
+        try scanner.scan(root: root)
+      }
+      return nil
+    } catch let error as ManifestProtobufDetailedSchemaDrift {
+      return error.observation
+    }
   }
 }
 
@@ -172,6 +212,21 @@ private enum ManifestWireMessage {
   case deleteFile
   case deleteFiles
   case deleteFileInfo
+
+  var safeName: String {
+    switch self {
+    case .chunkManifest: "chunkManifest"
+    case .chunkFile: "chunkFile"
+    case .chunkInfo: "chunkInfo"
+    case .diffManifest: "diffManifest"
+    case .diffFile: "diffFile"
+    case .patch: "patch"
+    case .patchInfo: "patchInfo"
+    case .deleteFile: "deleteFile"
+    case .deleteFiles: "deleteFiles"
+    case .deleteFileInfo: "deleteFileInfo"
+    }
+  }
 }
 
 private enum ManifestWireCounter {
@@ -216,6 +271,9 @@ private struct ManifestWireScanner {
   var counters = ManifestWireCounters()
   private var scannedFieldCount: UInt64 = 0
   private var lastCancellationByte = 0
+  private var currentMessage: ManifestWireMessage?
+  private var currentFieldNumber: UInt64?
+  private var currentWireType: UInt8?
 
   init(bytes: UnsafeRawBufferPointer, limits: ManifestProtobufWireBudgetLimits) {
     self.bytes = bytes
@@ -223,8 +281,21 @@ private struct ManifestWireScanner {
   }
 
   mutating func scan(root: ManifestWireMessage) throws {
-    try addNode()
-    try scanMessage(root, start: 0, end: bytes.count, depth: 0)
+    do {
+      try addNode()
+      try scanMessage(root, start: 0, end: bytes.count, depth: 0)
+    } catch ManifestProtobufWireScanningError.schemaDrift {
+      guard let currentMessage, let currentFieldNumber, let currentWireType else {
+        throw ManifestProtobufWireScanningError.schemaDrift
+      }
+      throw ManifestProtobufDetailedSchemaDrift(
+        observation: ManifestProtobufWireSchemaDriftObservation(
+          messageKind: currentMessage.safeName,
+          fieldNumber: currentFieldNumber,
+          wireType: currentWireType
+        )
+      )
+    }
   }
 
   private mutating func scanMessage(
@@ -248,6 +319,9 @@ private struct ManifestWireScanner {
       guard fieldNumber > 0, fieldNumber <= 536_870_911 else {
         throw ManifestProtobufWireScanningError.invalidWire
       }
+      currentMessage = message
+      currentFieldNumber = fieldNumber
+      currentWireType = wireType
       scannedFieldCount += 1
       try scanField(
         message: message,

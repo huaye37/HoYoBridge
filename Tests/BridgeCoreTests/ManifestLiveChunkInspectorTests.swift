@@ -44,8 +44,23 @@ struct ManifestLiveChunkInspectorTests {
     #expect(throws: ManifestLiveChunkInspectionError.wireInvalid) {
       try inspect(try compress(Data([0xFF])))
     }
-    #expect(throws: ManifestLiveChunkInspectionError.wireSchemaDrift) {
+    #expect(
+      throws: ManifestLiveChunkInspectionError.wireSchemaDrift(
+        messageKind: "chunkManifest",
+        fieldNumber: 2,
+        wireType: 0
+      )
+    ) {
       try inspect(try compress(Data([0x10, 0x01])))
+    }
+    #expect(
+      throws: ManifestLiveChunkInspectionError.wireSchemaDrift(
+        messageKind: "chunkFile",
+        fieldNumber: 6,
+        wireType: 0
+      )
+    ) {
+      try inspect(try compress(Data([0x0A, 0x02, 0x30, 0x01])))
     }
     #expect(throws: ManifestLiveChunkInspectionError.structuralRejected) {
       try inspect(try compress(try Manifest().serializedData()))
