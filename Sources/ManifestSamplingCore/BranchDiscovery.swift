@@ -49,6 +49,9 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case manifestDecompressionRejected
   case manifestWireRejected
   case manifestStructuralRejected
+  case structureBranchRejected
+  case structureBuildRejected
+  case structureManifestResponseRejected
 
   package var safeCode: String {
     switch self {
@@ -83,6 +86,9 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .manifestDecompressionRejected: "manifest-decompression-rejected"
     case .manifestWireRejected: "manifest-wire-rejected"
     case .manifestStructuralRejected: "manifest-structural-rejected"
+    case .structureBranchRejected: "structure-branch-rejected"
+    case .structureBuildRejected: "structure-build-rejected"
+    case .structureManifestResponseRejected: "structure-manifest-response-rejected"
     }
   }
 }
@@ -733,19 +739,26 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       throw ManifestSamplingError.executionGateClosed
     }
     let base = BranchDiscoveryProfile.cn
-    let branchResult = try await sample(
-      profile: BranchTransportProfile(
-        profileID: plan.profileID + "-branches",
-        url: base.url,
-        requestIdentitySHA256: buildPlan.branchRequestIdentitySHA256,
-        policySHA256: plan.policySHA256,
-        maximumResponseBytes: buildPlan.maximumBranchResponseBytes
-      ),
-      mode: .branches(
-        reportLimits: .standard,
-        semanticPolicy: mainBuildSemanticPolicy
+    let branchResult: BranchTransportResult
+    do {
+      branchResult = try await sample(
+        profile: BranchTransportProfile(
+          profileID: plan.profileID + "-branches",
+          url: base.url,
+          requestIdentitySHA256: buildPlan.branchRequestIdentitySHA256,
+          policySHA256: plan.policySHA256,
+          maximumResponseBytes: buildPlan.maximumBranchResponseBytes
+        ),
+        mode: .branches(
+          reportLimits: .standard,
+          semanticPolicy: mainBuildSemanticPolicy
+        )
       )
-    )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw ManifestSamplingError.structureBranchRejected
+    }
     guard case .branches(_, let branchCapability) = branchResult.document,
       let branchCapability
     else {
@@ -755,25 +768,32 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     let buildRequest = try MainBuildShapeDiscoveryProfile.makeBuildRequest(
       capability: branchCapability
     )
-    let buildResult = try await sample(
-      profile: BranchTransportProfile(
-        profileID: plan.profileID + "-build",
-        url: buildRequest.url,
-        requestIdentitySHA256: buildRequest.requestIdentitySHA256,
-        policySHA256: plan.policySHA256,
-        maximumResponseBytes: buildPlan.maximumBuildResponseBytes
-      ),
-      mode: .rootData(
-        reportLimits: .standard,
-        semanticContext: .manifestBodyRequest(
-          branchCapability: branchCapability,
-          policy: mainBuildResponseSemanticPolicy,
-          originPin: manifestMetadataOriginPin,
-          expectedRequestPathSHA256: manifestBodyExpectedRequestPathSHA256,
-          expectedCompressedSize: manifestBodyExpectedCompressedSize
+    let buildResult: BranchTransportResult
+    do {
+      buildResult = try await sample(
+        profile: BranchTransportProfile(
+          profileID: plan.profileID + "-build",
+          url: buildRequest.url,
+          requestIdentitySHA256: buildRequest.requestIdentitySHA256,
+          policySHA256: plan.policySHA256,
+          maximumResponseBytes: buildPlan.maximumBuildResponseBytes
+        ),
+        mode: .rootData(
+          reportLimits: .standard,
+          semanticContext: .manifestBodyRequest(
+            branchCapability: branchCapability,
+            policy: mainBuildResponseSemanticPolicy,
+            originPin: manifestMetadataOriginPin,
+            expectedRequestPathSHA256: manifestBodyExpectedRequestPathSHA256,
+            expectedCompressedSize: manifestBodyExpectedCompressedSize
+          )
         )
       )
-    )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw ManifestSamplingError.structureBuildRejected
+    }
     guard case .rootData(let buildShape, let semanticDocument) = buildResult.document,
       let buildReport = buildShape.safeReport,
       case .some(.manifestBodyRequest(let requestReference)) = semanticDocument
@@ -793,19 +813,26 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     guard manifestRequestIdentity.utf8.count == 64 else {
       throw ManifestSamplingError.requestIdentityMismatch
     }
-    let bodyResult = try await sample(
-      profile: BranchTransportProfile(
-        profileID: plan.profileID + "-manifest",
-        url: requestReference.manifestURL,
-        requestIdentitySHA256: manifestRequestIdentity,
-        policySHA256: plan.policySHA256,
-        maximumResponseBytes: manifestBodyExpectedCompressedSize
-      ),
-      mode: .binaryBody(
-        expectedContentLength: manifestBodyExpectedCompressedSize,
-        retainBody: true
+    let bodyResult: BranchTransportResult
+    do {
+      bodyResult = try await sample(
+        profile: BranchTransportProfile(
+          profileID: plan.profileID + "-manifest",
+          url: requestReference.manifestURL,
+          requestIdentitySHA256: manifestRequestIdentity,
+          policySHA256: plan.policySHA256,
+          maximumResponseBytes: manifestBodyExpectedCompressedSize
+        ),
+        mode: .binaryBody(
+          expectedContentLength: manifestBodyExpectedCompressedSize,
+          retainBody: true
+        )
       )
-    )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw ManifestSamplingError.structureManifestResponseRejected
+    }
     guard case .binary(_, let retainedBody?) = bodyResult.document,
       bodyResult.byteSize == manifestBodyExpectedCompressedSize,
       bodyResult.bodySHA256 == manifestStructureExpectedBodySHA256

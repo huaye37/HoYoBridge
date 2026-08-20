@@ -182,11 +182,12 @@ struct ManifestBodyDiscoveryTests {
     #expect(output == expected)
     #expect(
       plan.policySHA256
-        == "1782e2bb3924c6360c0515603cee6fb7d9067b65b6ce4e486aace2fd914a6af3")
+        == "45b1f1e3bf97530c932cf08c0e6e424657eb54bde8835644c091a8e5dad59dc0")
     #expect(
       plan.expectedCompressedBodySHA256
         == ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256)
     #expect(plan.stopPolicy == "structureReceiptOnlyNoRegistryNoPayload")
+    #expect(plan.failurePolicy == "branchBuildManifestStageCodeNoValue")
     #expect(!(ManifestStructurePlan.self is any Decodable.Type))
     #expect(BodySamplingURLProtocol.requests.isEmpty)
 
@@ -239,6 +240,34 @@ struct ManifestBodyDiscoveryTests {
       )
     }
     #expect(BodySamplingURLProtocol.requests.count == 3)
+  }
+
+  @Test
+  func structureTransportFailuresReportOnlyStageAndStop() async throws {
+    let cases: [(stage: String, expected: ManifestSamplingError, requestCount: Int)] = [
+      ("branch", .structureBranchRejected, 1),
+      ("build", .structureBuildRejected, 2),
+      ("manifest", .structureManifestResponseRejected, 3),
+    ]
+    for testCase in cases {
+      BodySamplingURLProtocol.reset()
+      switch testCase.stage {
+      case "branch": BodySamplingURLProtocol.branchContentType = "text/plain"
+      case "build": BodySamplingURLProtocol.buildContentType = "text/plain"
+      default:
+        BodySamplingURLProtocol.manifestHeaders["Content-Type"] = "text/plain"
+      }
+      let client = try makeClient()
+      let plan = BranchDiscoveryClient.manifestStructurePlan()
+      await #expect(throws: testCase.expected) {
+        try await client.sampleCNManifestStructure(
+          acknowledgedPlanSHA256: plan.policySHA256,
+          networkGate: BranchDiscoveryClient.requiredManifestStructureNetworkGate,
+          inspector: SyntheticBodyStructuralInspector()
+        )
+      }
+      #expect(BodySamplingURLProtocol.requests.count == testCase.requestCount)
+    }
   }
 
   private func makeClient() throws -> BranchDiscoveryClient {
@@ -405,6 +434,8 @@ private final class BodySamplingURLProtocol: URLProtocol, @unchecked Sendable {
   ]
   nonisolated(unsafe) static var manifestBody = bodyFixture
   nonisolated(unsafe) static var manifestResponseURL: URL?
+  nonisolated(unsafe) static var branchContentType = "application/json"
+  nonisolated(unsafe) static var buildContentType = "application/json"
 
   static func reset() {
     lock.lock()
@@ -415,6 +446,8 @@ private final class BodySamplingURLProtocol: URLProtocol, @unchecked Sendable {
     ]
     manifestBody = bodyFixture
     manifestResponseURL = nil
+    branchContentType = "application/json"
+    buildContentType = "application/json"
     lock.unlock()
   }
 
@@ -433,6 +466,8 @@ private final class BodySamplingURLProtocol: URLProtocol, @unchecked Sendable {
     let headers = Self.manifestHeaders
     let manifestBody = Self.manifestBody
     let overrideURL = Self.manifestResponseURL
+    let branchContentType = Self.branchContentType
+    let buildContentType = Self.buildContentType
     Self.lock.unlock()
 
     let body: Data
@@ -441,13 +476,13 @@ private final class BodySamplingURLProtocol: URLProtocol, @unchecked Sendable {
     case "hyp-api.mihoyo.com":
       body = bodyBranchJSON()
       responseHeaders = [
-        "Content-Type": "application/json",
+        "Content-Type": branchContentType,
         "Content-Length": String(body.count),
       ]
     case "api-takumi.mihoyo.com":
       body = bodyBuildJSON()
       responseHeaders = [
-        "Content-Type": "application/json",
+        "Content-Type": buildContentType,
         "Content-Length": String(body.count),
       ]
     case "cdn.example.com":

@@ -12,6 +12,7 @@ package struct ManifestStructurePlan: Encodable, Equatable, Sendable {
   package let category: String
   package let schemaBaseline: String
   package let inspectionPolicy: String
+  package let failurePolicy: String
   package let outputPolicy: String
   package let stopPolicy: String
 }
@@ -145,6 +146,7 @@ enum ManifestStructureDiscoveryProfile {
       category: "game",
       schemaBaseline: "yaagl-ca78abc-sophon-protobuf-structural-v1",
       inspectionPolicy: "boundedZstdThenWireBudgetThenFixedStructuralMapper",
+      failurePolicy: "branchBuildManifestStageCodeNoValue",
       outputPolicy: "aggregateCountsAndBytesOnlyNoPathsObjectsOrRawData",
       stopPolicy: "structureReceiptOnlyNoRegistryNoPayload"
     )
@@ -182,6 +184,7 @@ extension ManifestStructurePlan {
       category: category,
       schemaBaseline: schemaBaseline,
       inspectionPolicy: inspectionPolicy,
+      failurePolicy: failurePolicy,
       outputPolicy: outputPolicy,
       stopPolicy: stopPolicy
     )

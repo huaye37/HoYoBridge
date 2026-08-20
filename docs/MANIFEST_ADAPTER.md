@@ -338,7 +338,7 @@ evidence 与前次一致；receipt 后 Data 已丢弃，未解压或请求 paylo
 
 live structural inspection 不将 `ManifestSamplingCore` 与 `BridgeCore` 直接耦合。新的
 `plan-manifest-structure-cn` / `sample-manifest-structure-cn` 只在 `bridge-manifest-sample`
-executable 层注入 `ManifestBodyStructurallyInspecting`；采样核心仍无 `BridgeCore` 依赖。plan policy
+executable 层注入 `ManifestBodyStructurallyInspecting`；采样核心仍无 `BridgeCore` 依赖。v1 policy
 `1782e2bb3924c6360c0515603cee6fb7d9067b65b6ce4e486aace2fd914a6af3` 绑定 compressed
 body SHA `ca70fab4…04c82`、profile revision `1`、`genshinOfficialCN/game`、manifest ID 组合规则与
 `yaagl-ca78abc-sophon-protobuf-structural-v1` baseline。
@@ -348,8 +348,12 @@ owned Data。CLI 内的 `ManifestLiveChunkInspector` 先再 hash 一次，再经
 `ManifestZstdDecompressor`、`ManifestProtobufWireBudgetScanner`、generated decode/recursive unknown reject、
 `ManifestProtobufStructuralMapper` 和 `ChunkManifestValidator`。receipt 只保留 compressed/decompressed SHA/size、
 wire counts 和 public chunk summary 聚合值；不输出 manifest ID、path、object、hash leaf 或 raw Data，也不签发
-`ManifestInspection`/Registry capability。当前 structure-specific sampling 3 项与 BridgeCore façade 2 项测试通过，
-尚未 live。
+`ManifestInspection`/Registry capability。首次 v1 live 在解压前以无值 `content-type-rejected`
+停止，没有 structural receipt 或 payload 请求。v2 仅把 transport 失败细分为
+`structure-branch-rejected` / `structure-build-rejected` / `structure-manifest-response-rejected`，
+不改变任何 media/shape/value 接受规则；policy 为
+`45b1f1e3bf97530c932cf08c0e6e424657eb54bde8835644c091a8e5dad59dc0`。structure-specific
+sampling 4 项与 BridgeCore façade 2 项测试通过。
 
 ## Canonical descriptor-only decoder
 
