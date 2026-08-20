@@ -62,6 +62,18 @@ struct ManifestLiveChunkInspectorTests {
     ) {
       try inspect(try compress(Data([0x0A, 0x02, 0x30, 0x01])))
     }
+    #expect(
+      throws: ManifestLiveChunkInspectionError.wireChunkInfoField7(
+        occurrenceCount: 1,
+        minimumByteLength: 4,
+        maximumByteLength: 4,
+        valueClass: "lowerHex"
+      )
+    ) {
+      try inspect(
+        try compress(Data([0x0A, 0x08, 0x12, 0x06, 0x3A, 0x04, 0x61, 0x62, 0x63, 0x64]))
+      )
+    }
     #expect(throws: ManifestLiveChunkInspectionError.structuralRejected) {
       try inspect(try compress(try Manifest().serializedData()))
     }

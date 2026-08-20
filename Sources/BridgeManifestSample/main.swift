@@ -60,6 +60,18 @@ private struct BridgeCoreManifestBodyInspector: ManifestBodyStructurallyInspecti
           fieldNumber: fieldNumber,
           wireType: wireType
         )
+      case .wireChunkInfoField7(
+        let occurrenceCount,
+        let minimumByteLength,
+        let maximumByteLength,
+        let valueClass
+      ):
+        throw ManifestSamplingError.manifestWireChunkInfoField7(
+          occurrenceCount: occurrenceCount,
+          minimumByteLength: minimumByteLength,
+          maximumByteLength: maximumByteLength,
+          valueClass: valueClass
+        )
       case .wireInvalid:
         throw ManifestSamplingError.manifestWireInvalid
       case .wireResourceLimit:

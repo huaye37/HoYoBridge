@@ -195,6 +195,10 @@ v7 live 定位为 `manifest-wire-schema-drift`。v8 在不改变 scanner 接受�
 schema-drift 失败路径重跑 zero-copy scanner，输出首个 drift 的 fixed message kind、field number 和
 wire type；不读取 field value，不跳过 unknown，不进 generated decoder。policy 为
 `70f8ab8689c1af6c2a1ba6319c9f16632c81149637c27f9ce57101d322db134b`。
+v8 live 定位为 `chunkInfo` field 7 / wire type 2。v9 的正常 scanner 仍在此处拒绝；只有
+diagnostic 重扫描允许该一个 field，并在其他 schema/budget 仍完整通过时输出 occurrence count、
+min/max byte length 和无值 byte-class。policy 为
+`9acae25d3980ee16e67ae6cf2bbbe773c7706a7129da641b80ba34d87b5ee701`。
 
 ## Manifest zstd 字节门
 

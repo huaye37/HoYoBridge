@@ -377,6 +377,11 @@ v7 live 返回 `manifest-wire-schema-drift`。v8 仅为该失败路径增加
 `messageKind/fieldNumber/wireType` 定位；scanner 正常 API 仍对该字段抛 `schemaDrift`，
 diagnostic 不保留或输出 field value/length/body offset。policy 为
 `70f8ab8689c1af6c2a1ba6319c9f16632c81149637c27f9ce57101d322db134b`。
+v8 live 返回 `manifest-wire-schema-drift-chunkInfo-f7-w2`。YAAGL current main 与当前审核的
+Hi3Helper Sophon proto 都没有 field 7，因此 v9 不将它加入 generated schema。diagnostic-only scanner
+只容忍该一个 field 以统计 occurrence count、min/max length 和 byte class，任何其他 drift 仍失败；
+不输出 field value/hash/offset。policy 为
+`9acae25d3980ee16e67ae6cf2bbbe773c7706a7129da641b80ba34d87b5ee701`。
 
 ## Canonical descriptor-only decoder
 

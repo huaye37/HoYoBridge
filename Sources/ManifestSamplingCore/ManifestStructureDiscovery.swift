@@ -150,7 +150,7 @@ enum ManifestStructureDiscoveryProfile {
       maximumZstdWindowLog: 24,
       manifestContentTypePolicy: "applicationOctetStreamWithAtMostFourBoundedASCIIParameters",
       inspectionPolicy: "boundedZstdThenWireBudgetThenFixedStructuralMapper",
-      failurePolicy: "branchBuildManifestHeaderZstdAndWireTagCodeNoValue",
+      failurePolicy: "branchBuildManifestHeaderZstdWireTagAndField7ShapeCodeNoValue",
       outputPolicy: "aggregateCountsAndBytesOnlyNoPathsObjectsOrRawData",
       stopPolicy: "structureReceiptOnlyNoRegistryNoPayload"
     )

@@ -107,6 +107,13 @@ struct ManifestProtobufWireSchemaDriftObservation: Equatable, Sendable {
   let wireType: UInt8
 }
 
+struct ManifestChunkInfoField7Observation: Equatable, Sendable {
+  let occurrenceCount: UInt64
+  let minimumByteLength: UInt64
+  let maximumByteLength: UInt64
+  let valueClass: String
+}
+
 private struct ManifestProtobufDetailedSchemaDrift: Error {
   let observation: ManifestProtobufWireSchemaDriftObservation
 }
@@ -199,6 +206,31 @@ enum ManifestProtobufWireBudgetScanner {
       return error.observation
     }
   }
+
+  static func diagnoseChunkInfoField7(
+    _ capability: ManifestZstdDecompressedCapability,
+    limits: ManifestProtobufWireBudgetLimits = .default
+  ) throws -> ManifestChunkInfoField7Observation {
+    try Task.checkCancellation()
+    guard UInt64(capability.data.count) == capability.byteSize,
+      capability.compressedArtifactIdentity.kind == .chunkManifest
+    else {
+      throw ManifestProtobufWireScanningError.invalidWire
+    }
+    let observation = try capability.data.withUnsafeBytes { bytes in
+      var scanner = ManifestWireScanner(
+        bytes: bytes,
+        limits: limits,
+        allowsChunkInfoField7Diagnostic: true
+      )
+      try scanner.scan(root: .chunkManifest)
+      return scanner.chunkInfoField7Observation
+    }
+    guard let observation, observation.occurrenceCount > 0 else {
+      throw ManifestProtobufWireScanningError.schemaDrift
+    }
+    return observation
+  }
 }
 
 private enum ManifestWireMessage {
@@ -268,16 +300,23 @@ private struct ManifestWireCounters {
 private struct ManifestWireScanner {
   let bytes: UnsafeRawBufferPointer
   let limits: ManifestProtobufWireBudgetLimits
+  let allowsChunkInfoField7Diagnostic: Bool
   var counters = ManifestWireCounters()
+  private(set) var chunkInfoField7Observation: ManifestChunkInfoField7Observation?
   private var scannedFieldCount: UInt64 = 0
   private var lastCancellationByte = 0
   private var currentMessage: ManifestWireMessage?
   private var currentFieldNumber: UInt64?
   private var currentWireType: UInt8?
 
-  init(bytes: UnsafeRawBufferPointer, limits: ManifestProtobufWireBudgetLimits) {
+  init(
+    bytes: UnsafeRawBufferPointer,
+    limits: ManifestProtobufWireBudgetLimits,
+    allowsChunkInfoField7Diagnostic: Bool = false
+  ) {
     self.bytes = bytes
     self.limits = limits
+    self.allowsChunkInfoField7Diagnostic = allowsChunkInfoField7Diagnostic
   }
 
   mutating func scan(root: ManifestWireMessage) throws {
@@ -382,6 +421,13 @@ private struct ManifestWireScanner {
       case 4, 5:
         try singularVarint(
           fieldNumber, wireType, &index, end, &singularMask, kind: .uint32)
+      case 7:
+        guard allowsChunkInfoField7Diagnostic, wireType == 2 else {
+          throw ManifestProtobufWireScanningError.schemaDrift
+        }
+        try markSingular(7, mask: &singularMask)
+        let range = try readLengthDelimited(index: &index, end: end)
+        try recordChunkInfoField7(range)
       default: throw ManifestProtobufWireScanningError.schemaDrift
       }
     case .diffManifest:
@@ -546,6 +592,55 @@ private struct ManifestWireScanner {
     case .deleteGroups: counters.deleteGroupCount = next
     case .deleteEntries: counters.deleteEntryCount = next
     }
+  }
+
+  private mutating func recordChunkInfoField7(_ range: Range<Int>) throws {
+    try cancellationCheckpoint(at: range.upperBound)
+    let byteLength = UInt64(range.count)
+    guard byteLength <= 256 else {
+      throw ManifestProtobufWireScanningError.resourceLimit
+    }
+    let (totalStrings, stringOverflow) = counters.totalStringBytes.addingReportingOverflow(
+      byteLength)
+    guard !stringOverflow, totalStrings <= limits.maximumTotalStringBytes else {
+      throw ManifestProtobufWireScanningError.resourceLimit
+    }
+    counters.totalStringBytes = totalStrings
+    let valueClass = classifyChunkInfoField7(range)
+    if let current = chunkInfoField7Observation {
+      let (count, overflow) = current.occurrenceCount.addingReportingOverflow(1)
+      guard !overflow, count <= limits.maximumTotalChunkCount else {
+        throw ManifestProtobufWireScanningError.resourceLimit
+      }
+      chunkInfoField7Observation = ManifestChunkInfoField7Observation(
+        occurrenceCount: count,
+        minimumByteLength: min(current.minimumByteLength, byteLength),
+        maximumByteLength: max(current.maximumByteLength, byteLength),
+        valueClass: current.valueClass == valueClass ? valueClass : "mixed"
+      )
+    } else {
+      chunkInfoField7Observation = ManifestChunkInfoField7Observation(
+        occurrenceCount: 1,
+        minimumByteLength: byteLength,
+        maximumByteLength: byteLength,
+        valueClass: valueClass
+      )
+    }
+  }
+
+  private func classifyChunkInfoField7(_ range: Range<Int>) -> String {
+    guard !range.isEmpty else { return "empty" }
+    let values = bytes[range]
+    if values.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) {
+      return "lowerHex"
+    }
+    if values.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) {
+      return "upperHex"
+    }
+    if values.allSatisfy({ (32...126).contains($0) }) {
+      return "printableASCII"
+    }
+    return "binary"
   }
 
   private mutating func markSingular(
