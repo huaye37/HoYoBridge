@@ -182,6 +182,11 @@ v4 live 在 manifest response 门以 `structure-manifest-response-rejected` 停�
 只将该 stage 的 final URL/status/content-type/encoding/length/oversized 分为独立无值原因，
 不改变接受规则；policy 为
 `0bfe69619d500fa6078a1372b98bf645726f75cf93269b9d731c1a8aae1791c4`。
+v5 live 返回 `structure-manifest-content-type-rejected`，而紧随的 metadata-only 观测仍将
+media type 归类为 `applicationOctetStream`，因此可确定差异是 content-type parameters。v6 只在
+structure binary mode 允许最多 4 个、每个最多 128 printable ASCII bytes 的 parameter；body gate 仍
+要求无参数 exact type。policy 为
+`b0a99e73e2cbc49f211f7eb23a3068edccf04b5586a1008c3a47f9e5c8a04fc9`。
 
 ## Manifest zstd 字节门
 

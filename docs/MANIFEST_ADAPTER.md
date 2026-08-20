@@ -363,6 +363,11 @@ v4 live 在 manifest response 门以 `structure-manifest-response-rejected` 停�
 细分为 identity/status/content-type/encoding/length/oversized 无值 safe code，并保持 exact
 `application/octet-stream`、absent/identity encoding 和 exact Content-Length；policy 为
 `0bfe69619d500fa6078a1372b98bf645726f75cf93269b9d731c1a8aae1791c4`。
+v5 live 返回 `structure-manifest-content-type-rejected`，但 metadata-only gate 紧随观测到的
+media type 仍为 `applicationOctetStream`，证明 CDN 当次响应含 `;` parameter。v6 仅对
+structure gate 允许 0...4 个 bounded printable-ASCII parameter；不读取或解释 parameter value，不改变
+status/final URL/encoding/length/body SHA，也不改变旧 body gate。policy 为
+`b0a99e73e2cbc49f211f7eb23a3068edccf04b5586a1008c3a47f9e5c8a04fc9`。
 
 ## Canonical descriptor-only decoder
 

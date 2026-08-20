@@ -718,7 +718,8 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       ),
       mode: .binaryBody(
         expectedContentLength: manifestBodyExpectedCompressedSize,
-        retainBody: false
+        retainBody: false,
+        allowsBoundedContentTypeParameters: false
       )
     )
     guard case .binary(let evidence, nil) = bodyResult.document,
@@ -851,7 +852,8 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
         ),
         mode: .binaryBody(
           expectedContentLength: manifestBodyExpectedCompressedSize,
-          retainBody: true
+          retainBody: true,
+          allowsBoundedContentTypeParameters: true
         )
       )
     } catch is CancellationError {
@@ -1220,7 +1222,11 @@ private enum JSONDiscoveryMode: Sendable {
     semanticContext: MainBuildSemanticContext?
   )
   case metadataOnly
-  case binaryBody(expectedContentLength: UInt64, retainBody: Bool)
+  case binaryBody(
+    expectedContentLength: UInt64,
+    retainBody: Bool,
+    allowsBoundedContentTypeParameters: Bool
+  )
 
   var requestAccept: String {
     switch self {
@@ -1392,11 +1398,16 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
         completionHandler(.cancel)
         return
       }
-      if case .binaryBody(let expectedLength, _) = mode {
+      if case .binaryBody(let expectedLength, _, let allowsParameters) = mode {
         guard expectedLength > 0, expectedLength <= profile.maximumResponseBytes else {
           throw ManifestSamplingError.oversized
         }
-        guard Self.isExactOctetStream(response.value(forHTTPHeaderField: "Content-Type")) else {
+        guard
+          Self.isAllowedOctetStream(
+            response.value(forHTTPHeaderField: "Content-Type"),
+            allowsBoundedParameters: allowsParameters
+          )
+        else {
           throw ManifestSamplingError.contentTypeRejected
         }
         guard Self.isIdentityEncoding(response.value(forHTTPHeaderField: "Content-Encoding")) else {
@@ -1578,7 +1589,7 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
         document = .rootData(shape, semanticDocument)
       case .metadataOnly:
         throw ManifestSamplingError.transportFailure
-      case .binaryBody(_, let retainBody):
+      case .binaryBody(_, let retainBody, _):
         let retainedBody = retainBody ? body.withUnsafeBytes { Data($0) } : nil
         document = .binary(
           ManifestBinaryBodyEvidence(
@@ -1665,9 +1676,22 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
     return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "identity"
   }
 
-  private static func isExactOctetStream(_ value: String?) -> Bool {
-    value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      == "application/octet-stream"
+  private static func isAllowedOctetStream(
+    _ value: String?,
+    allowsBoundedParameters: Bool
+  ) -> Bool {
+    guard let value, value.utf8.count <= 512 else { return false }
+    let parts = value.split(separator: ";", omittingEmptySubsequences: false)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    guard parts.first?.lowercased() == "application/octet-stream" else {
+      return false
+    }
+    guard parts.count > 1 else { return true }
+    guard allowsBoundedParameters, parts.count <= 5 else { return false }
+    return parts.dropFirst().allSatisfy { parameter in
+      !parameter.isEmpty && parameter.utf8.count <= 128
+        && parameter.utf8.allSatisfy { (32...126).contains($0) }
+    }
   }
 
   private static func makeMetadata(

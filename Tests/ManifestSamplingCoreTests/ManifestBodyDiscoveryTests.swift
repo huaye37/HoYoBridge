@@ -96,6 +96,14 @@ struct ManifestBodyDiscoveryTests {
         ),
         (
           [
+            "Content-Type": "application/octet-stream; charset=utf-8",
+            "Content-Length": String(bodyFixture.count),
+          ],
+          bodyFixture,
+          .contentTypeRejected
+        ),
+        (
+          [
             "Content-Type": "application/octet-stream", "Content-Encoding": "gzip",
             "Content-Length": String(bodyFixture.count),
           ],
@@ -182,12 +190,15 @@ struct ManifestBodyDiscoveryTests {
     #expect(output == expected)
     #expect(
       plan.policySHA256
-        == "0bfe69619d500fa6078a1372b98bf645726f75cf93269b9d731c1a8aae1791c4")
+        == "b0a99e73e2cbc49f211f7eb23a3068edccf04b5586a1008c3a47f9e5c8a04fc9")
     #expect(
       plan.expectedCompressedBodySHA256
         == ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256)
     #expect(plan.stopPolicy == "structureReceiptOnlyNoRegistryNoPayload")
     #expect(plan.maximumZstdWindowLog == 24)
+    #expect(
+      plan.manifestContentTypePolicy
+        == "applicationOctetStreamWithAtMostFourBoundedASCIIParameters")
     #expect(plan.failurePolicy == "branchBuildManifestHeaderAndZstdStageCodeNoValue")
     #expect(!(ManifestStructurePlan.self is any Decodable.Type))
     #expect(BodySamplingURLProtocol.requests.isEmpty)
@@ -205,6 +216,8 @@ struct ManifestBodyDiscoveryTests {
   @Test
   func structureTransactionConsumesOwnedBodyAndReturnsOnlyAggregates() async throws {
     BodySamplingURLProtocol.reset()
+    BodySamplingURLProtocol.manifestHeaders["Content-Type"] =
+      "application/octet-stream; charset=utf-8"
     let client = try makeClient()
     let plan = BranchDiscoveryClient.manifestStructurePlan()
     let receipt = try await client.sampleCNManifestStructure(
