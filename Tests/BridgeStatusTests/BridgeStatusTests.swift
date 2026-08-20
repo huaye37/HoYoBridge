@@ -78,7 +78,20 @@ struct BridgeStatusTests {
     #expect(states["manifest"] == .verified)
     #expect(states["runtime"] == .foundation)
     #expect(states["download"] == .verified)
-    #expect(states["launch"] == .notStarted)
+    #expect(states["launch"] == .blocked)
+  }
+
+  @Test("runtime snapshot records the safe launch boundary")
+  func runtimeExperimentSnapshot() {
+    let runtime = RuntimeExperimentSnapshot.genshinOfficialCN
+
+    #expect(runtime.wineVersion == "11.0")
+    #expect(runtime.dxmtVersion == "0.80")
+    #expect(runtime.windowsVersion == "10.0.19045")
+    #expect(runtime.launchAttemptCount == 2)
+    #expect(runtime.blockerCode == "WDFLDR.SYS missing")
+    #expect(!runtime.gameFilesModified)
+    #expect(!runtime.systemSettingsModified)
   }
 
   @Test("downloaded game snapshot records the independently checked result")

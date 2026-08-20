@@ -56,6 +56,7 @@
 50. chunk origin 与单 payload 门：`plan-chunk-origin-cn` 以 2 GET 观测到 `https://autopatchcn.yuanshen.com`、5 个 path components 与 path SHA `50e6250f…d2eb`。`plan-one-chunk-payload-cn` 只选最小 unique object，限制 16 MiB compressed/64 MiB uncompressed，并以四 GET 后硬停止。
 51. 首个真实 chunk：policy `36e23a25…5f6d0` 的受控 live 下载 21 bytes；压缩大小、field7 compressed MD5、zstd exact output 和 field2 uncompressed MD5 全部通过。计算 SHA-256 `8a1c5ac944823490b4879b551f5862fe3718e96738f7f4e29490c280391b5391`，以 `0444`/单链接存入 `LocalRuntimes/ChunkProbeCache/objects/sha256/8a/...`，独立 `stat/shasum/md5` 复验通过，缓存中只有这 1 个 object。
 52. 国服 7.0.0 完整客户端：`script/download_genshin_cn_full.py` 固定 YAAGL `ca78abc`，完成容量预检后以 4 workers 下载、续传并逐文件 MD5 校验 2,673 个清单文件。目标目录为用户管理的 `~/Games/MacGameBridge/Genshin Impact`，实测占用 119 GiB；`config.ini` 为 7.0.0，`YuanShen.exe`、`YuanShen_Data/globalgamemanagers` 和 complete marker 已独立复核。该结果只证明文件下载完整，不代表兼容运行时、启动、登录或可玩。
+53. 首次运行时与启动：从 GitHub Release 固定 Wine 11.0 signed `4ebba536…8b4c` 和 DXMT 0.80 `8f260e36…529d`，归档路径/链接检查后安装到 `LocalRuntimes` 私有目录，DXMT 注入文件逐项 SHA 比对。win64 prefix 返回 Windows 10.0.19045，并通过 M5 Pro/Metal 枚举与 `cmd /c ver`。原始启动和 YAAGL cloud 参数对照启动均在窗口前退出，日志一致为 `WDFLDR.SYS` 缺失、HoYoKProtect driver load `c0000142`；未修改游戏文件、hosts、代理、Gatekeeper 或 SIP。
 
 ## 真实状态
 
@@ -95,7 +96,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridgeStatus`；后者已由项目脚本封装为 `.app` 并成功启动。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：47 个测试套件、348 项测试全部通过；新增完整客户端下载 safe snapshot 与下载/启动状态分离覆盖。测试本身不触网。
+- `env -u PROTOC_PATH swift test`：47 个测试套件、349 项测试全部通过；新增运行时烟测与真实启动阻塞状态覆盖。测试本身不触网。
 - `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge Status.app`；已实际检查概览、下载计划、本机环境和路线图四页，当前本机在预览时显示保守预算后约剩 177.28 GB。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。

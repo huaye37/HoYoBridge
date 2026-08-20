@@ -16,9 +16,10 @@ struct RoadmapView: View {
     ),
     RoadmapPhase(
       number: "03",
-      title: "当前：兼容运行时与启动闭环",
-      detail: "下一步接入合规的 Wine/DXMT/GPTK 组合，并首次启动已下载的 YuanShen.exe；当前没有可玩结论。",
-      color: .blue
+      title: "当前：保护驱动兼容阻塞",
+      detail:
+        "Wine 11.0 + DXMT 0.80 和 win64 prefix 已实装，YuanShen.exe 已真实启动两次；当前在窗口出现前因 WDFLDR.SYS 依赖退出。",
+      color: .orange
     ),
     RoadmapPhase(
       number: "04",
@@ -43,7 +44,7 @@ struct RoadmapView: View {
         }
 
         Label(
-          "完整游戏文件已经准备好。下一个可见成果必须是兼容运行时真实启动 YuanShen.exe，而不是继续扩展下载协议。",
+          "完整游戏文件和实验运行时已经准备好。下一步涉及上游建议的断网启动时序实验，必须单独确认其账号风控影响，不能静默启用。",
           systemImage: "scope"
         )
         .font(.callout.weight(.medium))

@@ -97,15 +97,37 @@ struct DownloadedGameSnapshot: Equatable, Sendable {
   )
 }
 
+struct RuntimeExperimentSnapshot: Equatable, Sendable {
+  let wineVersion: String
+  let dxmtVersion: String
+  let windowsVersion: String
+  let launchAttemptCount: UInt8
+  let blockerCode: String
+  let gameFilesModified: Bool
+  let systemSettingsModified: Bool
+
+  static let genshinOfficialCN = Self(
+    wineVersion: "11.0",
+    dxmtVersion: "0.80",
+    windowsVersion: "10.0.19045",
+    launchAttemptCount: 2,
+    blockerCode: "WDFLDR.SYS missing",
+    gameFilesModified: false,
+    systemSettingsModified: false
+  )
+}
+
 enum DeliveryState: String, Equatable, Sendable {
   case verified
   case foundation
+  case blocked
   case notStarted
 
   var title: String {
     switch self {
     case .verified: "已验证"
     case .foundation: "已有基础"
+    case .blocked: "已定位阻塞"
     case .notStarted: "未完成"
     }
   }
@@ -114,6 +136,7 @@ enum DeliveryState: String, Equatable, Sendable {
     switch self {
     case .verified: "checkmark.circle.fill"
     case .foundation: "hammer.circle.fill"
+    case .blocked: "exclamationmark.triangle.fill"
     case .notStarted: "circle.dashed"
     }
   }
@@ -137,7 +160,7 @@ enum StatusDemoData {
     DeliveryMilestone(
       id: "runtime",
       title: "安全下载与运行时管理",
-      detail: "完整资源下载已使用校验与续传能力完成；兼容运行时仍未接入。",
+      detail: "Wine 11.0 + DXMT 0.80 已安装到私有目录，win64 prefix 与 Windows 命令烟测通过。",
       state: .foundation
     ),
     DeliveryMilestone(
@@ -148,9 +171,9 @@ enum StatusDemoData {
     ),
     DeliveryMilestone(
       id: "launch",
-      title: "安装、登录与启动",
-      detail: "尚未完成真实运行时集成，也没有宣称当前版本可玩。",
-      state: .notStarted
+      title: "真实启动、登录与可玩性",
+      detail: "已尝试启动 2 次，均在窗口出现前被保护驱动依赖 WDFLDR.SYS 阻断。",
+      state: .blocked
     ),
   ]
 }
