@@ -389,6 +389,15 @@ v2 mapper 要求每个 chunk 的值精确为 32-byte lowercase hex，v1 mapper �
 `SemanticChunkObject.wireField7OpaqueHash` 参与相同 object ID 的 metadata conflict 检查，但不把它命名
 为 MD5/XXHash、不验证 chunk bytes。profile revision 升为 `2`，v10 policy 为
 `7ede9ed410cda836ac9ec2a43e2a5c33e7cf82e3d071bb8885dbf3ccccc5d382`。
+v10 live 以 requestCount `3` 通过全部边界：compressed SHA/size
+`ca70fab422a2324aaece888534b9f013d4daf6e2c4430c6edf4da30a3e204c82` / `8,521,303`，
+decompressed SHA/size
+`e5b3a018cf7db0901bdf4d85c3aabfec10612e0d5d9da77c9a9505c05eb96fea` / `15,913,977`；
+wire policy `1`、2,673 files、107,480 chunks、110,154 nodes、12,410,255 string bytes。validated chunk
+summary 为 0 directories、107,325 unique objects、124,827,264,431 target installed bytes、
+121,314,849,412 referenced compressed bytes、121,185,381,917 unique object bytes。observedAt
+`1787211698`。receipt 不含任何 path/chunk ID/MD5/xxhash/field7 value，两份 Data 在返回后释放；
+未构造 `ManifestInspection`、未进 Registry、未请求 chunk payload。
 
 ## Canonical descriptor-only decoder
 

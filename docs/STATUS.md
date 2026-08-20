@@ -49,7 +49,7 @@
 43. manifest origin discovery：独立 plan/command/gate 只重跑 fresh branches + getBuild，然后从 origin-only reference 失败关闭验证 HTTPS/lowercase ASCII DNS/no IP/no port/no credential/no query/no fragment/no dot-segment 的 bounded prefix；receipt 只输出 safe origin、path component count/SHA，以 no-manifest/no-payload 硬停止。v1 以 `semantic-value-rejected` 停止，v2 定位为 `build-download-reference-rejected`；两次都只执行两个 GET，没有 receipt/第三请求。v3 只消费 exact shape/report、fresh tag、unique game 与 url_prefix，一次受控 live 成功返回 `https://autopatchcn.yuanshen.com`、5 个 path components 和 path SHA `ea1f952a…0485`，随后停止，未访问 manifest/payload。
 44. manifest response metadata discovery：独立 plan/gate 把 observed origin/path pin、manifest ID single-component 规则、request template 和 response-header-only 停止绑定到 policy `32809f02…ff8b`。第三个 GET 只接收 exact final URL/200 和 Content-Type/Encoding/Length metadata，在 body 交付前取消；unknown header 只输出 SHA classification，receipt 不含 manifest ID/path/header value/body。5 项 mock 通过后，一次受控 live 观测到 `application/octet-stream`、encoding absent、length `8,521,303`、request path SHA `ce154736…fea8`且 `responseBodyAccepted=false`。
 45. bounded manifest body discovery：独立 plan/gate 再绑定 fresh build compressed_size、request path SHA、exact octet-stream/encoding/Content-Length；body 只在内存中逐 chunk 计数并计算 SHA-256，short/extra/header mismatch 均拒绝。receipt 只含 SHA/size/magic kind，不落盘、不解压、不请求 payload。policy `e253f675…7dc3`；5 项 mock 后的一次受控 live 返回 exact `8,521,303` bytes、SHA `ca70fab4…04c82` 和 `zstdStandardFrame`，随后丢弃 Data。
-46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v8/v9 确认 `chunkInfo f7 w2`共107,480次、全32-byte lowerHex。v10 升为 profile revision2/observed CN structural v2，以 `opaque_hash` 保留并参与 object conflict，不宣称哈希语义，policy `7ede9ed4…c5d382`。
+46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v8/v9 确认 `chunkInfo f7 w2`共107,480次、全32-byte lowerHex。v10 升为 profile revision2/observed CN structural v2，一次受控 live 完整通过：2,673 files、107,480 refs、107,325 unique objects，decompressed `15,913,977` bytes / SHA `e5b3a018…96fea`，未进 Registry/payload。
 
 ## 真实状态
 
@@ -79,6 +79,7 @@
 - manifest metadata 层已有只能从 fresh branch/build + observed origin pin 签发的 internal request reference，且 header-only live 已确认 media type/encoding/length；仍没有 manifest body capability、live zstd/protobuf 接线或 payload 请求。
 - manifest body sampler 已以 exact build/header/length 约束流式生成一次 live SHA/size/magic receipt；它不把 Data 升级为 zstd/protobuf capability，body 也未保留。
 - structure bridge 已在 mock/合成 protobuf 中证明同一 fresh transaction 的 owned Data 可被既有 zstd/scanner/mapper 消费；输出仍只是 discovery receipt，非 endpoint profile/inspection/registry 授权。
+- observed CN v2 已产生首份真实 structural summary，但 field7 仍只是 opaque claim，且 branch/build/manifest 证据尚未组合成可签发 `ManifestInspection` 的完整 `ObservedEndpointProfile`。
 - zstd 默认 window/output/ratio limits 是未见真实国服样本前的保守 provisional baseline；bundle cap 单独使用时仍发生在 compressed `Data` 已分配后，safe fixture loader 则已在 artifact Data 分配前完成 size/cap/total preflight。
 - fixed-baseline mapper 已将 wire `DiffManifest` 全量校验并映射为 source-filtered 领域结果；selection 可以为空或只含 unselected/deletion，其 selected object bytes 只表示 ldiff 对象声明量，不是整体 update 下载量。profile-authorized 国服 full decoder 仍未实现。
 - Gatekeeper 仍保持用户现有的 `assessments disabled` 状态；项目没有修改它。
@@ -99,5 +100,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 用预构建 binary 和 v10 observed-CN-v2 policy 受控重试一次；成功只记录 decompressed SHA/size、wire counts 与 chunk summary，不输出 field7 values、不进 Registry、不请求 payload。
+4. 将已审核的 branch/build/origin/body/structural pins 收敛为一个 internal `ObservedEndpointProfile` candidate，补 profile expiry/revision 与 branch→build request binding；先在 mock/fixture 中通过 Factory/materializer exact oracle，仍不请求 chunk payload。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

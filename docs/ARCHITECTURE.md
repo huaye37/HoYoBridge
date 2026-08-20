@@ -205,6 +205,11 @@ mapper 由 baseline 决定 v1 必须 absent、observed CN v2 必须 lowercase-he
 metadata equality，但无算法或 checked-bytes 语义。v10 plan 使用 profile revision 2、baseline
 `mgb-observed-cn-sophon-protobuf-structural-v2` 与 policy
 `7ede9ed410cda836ac9ec2a43e2a5c33e7cf82e3d071bb8885dbf3ccccc5d382`。
+v10 live 完整通过该链：compressed/decompressed SHA 分别为 `ca70fab4…04c82` /
+`e5b3a018…96fea`，解压后 15,913,977 bytes，wire receipt 为 2,673 files、107,480 chunks、
+110,154 nodes 和 12,410,255 string bytes；validated summary 为 107,325 unique objects、
+124,827,264,431 target bytes、121,314,849,412 referenced compressed bytes 与 121,185,381,917
+unique object bytes。这仍只是 discovery receipt，不是 `ManifestInspection` 或 Registry capability。
 
 ## Manifest zstd 字节门
 
