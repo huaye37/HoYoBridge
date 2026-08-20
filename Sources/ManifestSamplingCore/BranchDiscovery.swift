@@ -59,6 +59,12 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case structureBranchRejected
   case structureBuildRejected
   case structureManifestResponseRejected
+  case structureManifestIdentityRejected
+  case structureManifestStatusRejected
+  case structureManifestContentTypeRejected
+  case structureManifestEncodingRejected
+  case structureManifestLengthRejected
+  case structureManifestOversized
 
   package var safeCode: String {
     switch self {
@@ -103,6 +109,12 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .structureBranchRejected: "structure-branch-rejected"
     case .structureBuildRejected: "structure-build-rejected"
     case .structureManifestResponseRejected: "structure-manifest-response-rejected"
+    case .structureManifestIdentityRejected: "structure-manifest-identity-rejected"
+    case .structureManifestStatusRejected: "structure-manifest-status-rejected"
+    case .structureManifestContentTypeRejected: "structure-manifest-content-type-rejected"
+    case .structureManifestEncodingRejected: "structure-manifest-encoding-rejected"
+    case .structureManifestLengthRejected: "structure-manifest-length-rejected"
+    case .structureManifestOversized: "structure-manifest-oversized"
     }
   }
 }
@@ -844,6 +856,24 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       )
     } catch is CancellationError {
       throw CancellationError()
+    } catch let error as ManifestSamplingError {
+      switch error {
+      case .redirectRejected, .authenticationRejected, .responseIdentityMismatch:
+        throw ManifestSamplingError.structureManifestIdentityRejected
+      case .statusRejected:
+        throw ManifestSamplingError.structureManifestStatusRejected
+      case .contentTypeRejected, .contentTypeAndEncodingRejected,
+        .contentTypeAndLengthRejected, .contentTypeEncodingAndLengthRejected:
+        throw ManifestSamplingError.structureManifestContentTypeRejected
+      case .contentEncodingRejected, .contentEncodingAndLengthRejected:
+        throw ManifestSamplingError.structureManifestEncodingRejected
+      case .contentLengthRejected:
+        throw ManifestSamplingError.structureManifestLengthRejected
+      case .oversized:
+        throw ManifestSamplingError.structureManifestOversized
+      default:
+        throw ManifestSamplingError.structureManifestResponseRejected
+      }
     } catch {
       throw ManifestSamplingError.structureManifestResponseRejected
     }

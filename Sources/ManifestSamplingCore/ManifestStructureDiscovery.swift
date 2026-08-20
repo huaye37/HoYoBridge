@@ -148,7 +148,7 @@ enum ManifestStructureDiscoveryProfile {
       schemaBaseline: "yaagl-ca78abc-sophon-protobuf-structural-v1",
       maximumZstdWindowLog: 24,
       inspectionPolicy: "boundedZstdThenWireBudgetThenFixedStructuralMapper",
-      failurePolicy: "branchBuildManifestAndZstdStageCodeNoValue",
+      failurePolicy: "branchBuildManifestHeaderAndZstdStageCodeNoValue",
       outputPolicy: "aggregateCountsAndBytesOnlyNoPathsObjectsOrRawData",
       stopPolicy: "structureReceiptOnlyNoRegistryNoPayload"
     )

@@ -359,6 +359,10 @@ structure-specific sampling 4 项与 BridgeCore façade 2 项测试通过。一�
 `ManifestZstdDecompressionLimits.observedCNChunkManifest` (`windowLog=24`)；通用 initializer/default
 仍不允许超过 log 23，C bridge 只接受到 log 24，测试锁定 window-24 成功、window-25 拒绝。
 v4 policy 为 `0fd87d77b4e30bcb6b9157fd02f5cc95084eb316f8a10deea627e5cfb23aea2e`。
+v4 live 在 manifest response 门以 `structure-manifest-response-rejected` 停止。v5 只将该 stage
+细分为 identity/status/content-type/encoding/length/oversized 无值 safe code，并保持 exact
+`application/octet-stream`、absent/identity encoding 和 exact Content-Length；policy 为
+`0bfe69619d500fa6078a1372b98bf645726f75cf93269b9d731c1a8aae1791c4`。
 
 ## Canonical descriptor-only decoder
 

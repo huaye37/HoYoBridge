@@ -182,13 +182,13 @@ struct ManifestBodyDiscoveryTests {
     #expect(output == expected)
     #expect(
       plan.policySHA256
-        == "0fd87d77b4e30bcb6b9157fd02f5cc95084eb316f8a10deea627e5cfb23aea2e")
+        == "0bfe69619d500fa6078a1372b98bf645726f75cf93269b9d731c1a8aae1791c4")
     #expect(
       plan.expectedCompressedBodySHA256
         == ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256)
     #expect(plan.stopPolicy == "structureReceiptOnlyNoRegistryNoPayload")
     #expect(plan.maximumZstdWindowLog == 24)
-    #expect(plan.failurePolicy == "branchBuildManifestAndZstdStageCodeNoValue")
+    #expect(plan.failurePolicy == "branchBuildManifestHeaderAndZstdStageCodeNoValue")
     #expect(!(ManifestStructurePlan.self is any Decodable.Type))
     #expect(BodySamplingURLProtocol.requests.isEmpty)
 
@@ -248,15 +248,21 @@ struct ManifestBodyDiscoveryTests {
     let cases: [(stage: String, expected: ManifestSamplingError, requestCount: Int)] = [
       ("branch", .structureBranchRejected, 1),
       ("build", .structureBuildRejected, 2),
-      ("manifest", .structureManifestResponseRejected, 3),
+      ("manifest-type", .structureManifestContentTypeRejected, 3),
+      ("manifest-encoding", .structureManifestEncodingRejected, 3),
+      ("manifest-length", .structureManifestLengthRejected, 3),
     ]
     for testCase in cases {
       BodySamplingURLProtocol.reset()
       switch testCase.stage {
       case "branch": BodySamplingURLProtocol.branchContentType = "text/plain"
       case "build": BodySamplingURLProtocol.buildContentType = "text/plain"
-      default:
+      case "manifest-type":
         BodySamplingURLProtocol.manifestHeaders["Content-Type"] = "text/plain"
+      case "manifest-encoding":
+        BodySamplingURLProtocol.manifestHeaders["Content-Encoding"] = "gzip"
+      default:
+        BodySamplingURLProtocol.manifestHeaders["Content-Length"] = "1"
       }
       let client = try makeClient()
       let plan = BranchDiscoveryClient.manifestStructurePlan()

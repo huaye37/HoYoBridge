@@ -178,6 +178,10 @@ structure-specific sampling 与 2 项 BridgeCore 定向测试通过。一次受�
 wire scanner/mapper。v4 只对 `ManifestLiveChunkInspector` 使用 `windowLog=24` / 16 MiB，
 fixture/replay default 仍是 log 23；C bridge maximum 只提到 24，log 25 仍失败关闭。plan policy 为
 `0fd87d77b4e30bcb6b9157fd02f5cc95084eb316f8a10deea627e5cfb23aea2e`。
+v4 live 在 manifest response 门以 `structure-manifest-response-rejected` 停止，未进入 zstd。v5
+只将该 stage 的 final URL/status/content-type/encoding/length/oversized 分为独立无值原因，
+不改变接受规则；policy 为
+`0bfe69619d500fa6078a1372b98bf645726f75cf93269b9d731c1a8aae1791c4`。
 
 ## Manifest zstd 字节门
 
