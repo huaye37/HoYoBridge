@@ -211,6 +211,13 @@ v10 live 完整通过该链：compressed/decompressed SHA 分别为 `ca70fab4…
 124,827,264,431 target bytes、121,314,849,412 referenced compressed bytes 与 121,185,381,917
 unique object bytes。这仍只是 discovery receipt，不是 `ManifestInspection` 或 Registry capability。
 
+payload probe 在另一个 policy/gate 中从 validated objects 按 `compressedBytes`、再按 UTF-8
+object ID 确定性选一个最小候选，限制压缩 16 MiB/解压 64 MiB。请求链严格为
+branches → getBuild → manifest → one chunk，chunk prefix 须匹配已单独观测的 safe origin/path pin。
+下载字节先校验 exact compressed size 和 field7 compressed MD5，再以 windowLog 24 单帧解压，
+要求 exact uncompressed size 与 field2 MD5。成功后以 SHA-256 进入
+`LocalRuntimes/ChunkProbeCache` 私有 CAS；不解包成游戏文件、不请求第二个 chunk。
+
 ## Manifest zstd 字节门
 
 SwiftPM 精确固定 `facebook/zstd` `1.5.7`/`f8745da6ff1ad1e7bab384bd1f9d742439278e99`。

@@ -9,6 +9,7 @@ struct OverviewView: View {
       VStack(alignment: .leading, spacing: 22) {
         header
         boundaryBanner
+        VerifiedChunkProbeCard()
         metrics
         milestones
         evidenceNote
@@ -50,7 +51,7 @@ struct OverviewView: View {
       VStack(alignment: .leading, spacing: 5) {
         Text("现在还不能玩")
           .font(.headline)
-        Text("已读懂一份国服资源清单，但没有下载游戏、安装运行时、登录或启动《原神》。")
+        Text("已验证 1 个真实最小资源分块，但整套游戏尚未下载，也没有安装运行时、登录或启动《原神》。")
           .foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)

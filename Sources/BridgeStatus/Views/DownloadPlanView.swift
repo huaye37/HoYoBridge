@@ -10,6 +10,7 @@ struct DownloadPlanView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         header
+        VerifiedChunkProbeCard()
         installLocationCard
         readinessCard
         breakdownCard
@@ -56,7 +57,7 @@ struct DownloadPlanView: View {
       VStack(alignment: .leading, spacing: 6) {
         Text("首次安装空间预检")
           .font(.largeTitle.bold())
-        Text("使用已验证的国服清单聚合值计算，不会请求或写入任何游戏文件。")
+        Text("使用已验证的国服清单聚合值计算；查看本页不会触发新的网络请求。")
           .foregroundStyle(.secondary)
       }
       Spacer()

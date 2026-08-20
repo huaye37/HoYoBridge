@@ -53,13 +53,15 @@
 47. 可见 macOS 状态 Demo：新增 `MacGameBridgeStatus` SwiftUI executable、三页原生侧边栏界面、本机只读 `SystemProbe` 刷新、离线国服快照指标和交付路线。`script/build_and_run.sh` 会构建真实 `.app` 并启动，Codex `Run` 操作与之共用；界面显式标注未下载、未安装、未启动。
 48. 下载计划与空间预检页：将 observed CN v2 的 `121,185,381,917` unique compressed bytes、`124,827,264,431` target installed bytes 与 20 GB 本地安全余量 checked 求和为保守峰值 `266,012,646,348` bytes。页面对照实时 `SystemProbe.freeDiskBytes` 输出空间充足/不足/未知，不触网、不创建文件，也不替代下载时的真实分卷容量门。
 49. 安装位置只读选择：下载计划页通过窄 `NSOpenPanel` 边界选取一个已存在目录，禁止面板创建目录、禁止文件/多选/别名解析。`InstallVolumeProbe` 只接受绝对 file URL，用 `O_DIRECTORY|O_NOFOLLOW` + `fstatfs` 读取所在卷可用容量；所选 URL 只存活于当前进程，不创建/修改文件，也不是安装授权。已在真实 UI 中选择 `/Users/Shared` 并看到该卷容量结论更新。
+50. chunk origin 与单 payload 门：`plan-chunk-origin-cn` 以 2 GET 观测到 `https://autopatchcn.yuanshen.com`、5 个 path components 与 path SHA `50e6250f…d2eb`。`plan-one-chunk-payload-cn` 只选最小 unique object，限制 16 MiB compressed/64 MiB uncompressed，并以四 GET 后硬停止。
+51. 首个真实 chunk：policy `36e23a25…5f6d0` 的受控 live 下载 21 bytes；压缩大小、field7 compressed MD5、zstd exact output 和 field2 uncompressed MD5 全部通过。计算 SHA-256 `8a1c5ac944823490b4879b551f5862fe3718e96738f7f4e29490c280391b5391`，以 `0444`/单链接存入 `LocalRuntimes/ChunkProbeCache/objects/sha256/8a/...`，独立 `stat/shasum/md5` 复验通过，缓存中只有这 1 个 object。
 
 ## 真实状态
 
 - 开发目录有 1 个 GPTK 4 `detectOnly` 候选定义，但没有任何游戏版本 profile。
 - 本机没有检测到 GPTK/D3DMetal。
 - 当前程序不会宣称《原神》任何版本已经适配。
-- 网络下载核心只通过离线 `URLProtocol` 测试，尚未配置或访问任何真实运行时/游戏下载源。
+- 通用运行时下载仍只有离线 `URLProtocol` 覆盖；但独立受控的国服 chunk probe 已访问真实 CDN 并提交 1 个校验后 object。这不是批量游戏下载。
 - 归档层可以把测试用受控 source 写入安全 staging tree，但尚无真实 ZIP/tar/7z parser 或固定版本 libarchive backend，因此还不能处理真实归档端到端链路。
 - sealed tree 现在可在 store 持锁的同一调用链中发布为 fresh version；它仍不构成持久启动授权。
 - 安装 identity/record 会写入新版本目录；已有目标只有与本次可信 expected receipt/tree 精确一致时才复用，不 decode、不修改或修复，损坏目标失败关闭。
@@ -79,7 +81,7 @@
 - strict branch capability 已在受门控的 main getBuild live 事务中短暂生成并仅用于构造 exact getBuild request；没有 standalone credential 输出、持久化或缓存。
 - main getBuild transaction 的受控 live 恰好执行 branches+getBuild 两个 GET：build 200/4,518 bytes、observedAt `1787132716`、body SHA `c8bae16d…90a0`、shape SHA `21e89e02…b851`、report SHA `ab0d7df7…778f`、canonical report 4,521 bytes。receipt 不含 actual URL/request digest/credential，未访问 manifest/payload。safe tree 已确认 tag/build_id/manifests 与 manifest/download descriptor 层次；剩余 hashed keys 尚未审核，不能据此启用 manifest fetch。
 - strict full build decoder 继续保持 production pins 与完整 field/value gate；manifest-origin v3 不放宽或签发该 capability，而是另用最小权限 origin decoder 读取 url_prefix。下层 metadata-only gate 已以受 pin 约束的短暂 manifest request 完成一次 live header 观测，但未接受 body。
-- manifest metadata 层已有只能从 fresh branch/build + observed origin pin 签发的 internal request reference，且 header-only live 已确认 media type/encoding/length；仍没有 manifest body capability、live zstd/protobuf 接线或 payload 请求。
+- manifest body/live zstd/protobuf 和最小单 chunk payload 已在独立受控交易中证明；仍没有 production `ObservedEndpointProfile`、批量调度、用户确认、整体安装或 Registry 授权。
 - manifest body sampler 已以 exact build/header/length 约束流式生成一次 live SHA/size/magic receipt；它不把 Data 升级为 zstd/protobuf capability，body 也未保留。
 - structure bridge 已在 mock/合成 protobuf 中证明同一 fresh transaction 的 owned Data 可被既有 zstd/scanner/mapper 消费；输出仍只是 discovery receipt，非 endpoint profile/inspection/registry 授权。
 - observed CN v2 已产生首份真实 structural summary，但 field7 仍只是 opaque claim，且 branch/build/manifest 证据尚未组合成可签发 `ManifestInspection` 的完整 `ObservedEndpointProfile`。
@@ -92,7 +94,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridgeStatus`；后者已由项目脚本封装为 `.app` 并成功启动。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：44 个测试套件、337 项测试全部通过；状态 Demo 的 6 项测试锁定受审核的清单聚合值、保守峰值算术、空间充足/不足/未知、溢出失败关闭、本机卷只读 probe 和 non-file URL 拒绝。测试本身不触网。
+- `env -u PROTOC_PATH swift test`：47 个测试套件、347 项测试全部通过；新增 chunk origin、单 payload 调度、压缩/解压 integrity 和 UI safe snapshot 覆盖。测试本身不触网。
 - `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge Status.app`；已实际检查概览、下载计划、本机环境和路线图四页，当前本机在预览时显示保守预算后约剩 177.28 GB。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
@@ -104,5 +106,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 将已审核的 branch/build/origin/body/structural pins 收敛为一个 internal `ObservedEndpointProfile` candidate，补 profile expiry/revision 与 branch→build request binding；先在 mock/fixture 中通过 Factory/materializer exact oracle，仍不请求 chunk payload。
+4. 将已审核的 branch/build/origin/body/structural/payload pins 收敛为一个 internal `ObservedEndpointProfile` candidate，补 profile expiry/revision 与 branch→build request binding；然后实现经用户确认、可取消/续传的小批量下载，不直接扩展到全量 121 GB。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

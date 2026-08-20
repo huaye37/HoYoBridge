@@ -41,7 +41,7 @@ A1 分别在旧 metadata gate、在新 policy 安全 receipt 后停止，仍未�
 
 禁止：
 
-- 请求任何 chunk、ldiff 补丁或游戏文件 payload。
+- production adapter 或批量请求 chunk、ldiff 补丁或游戏文件 payload。唯一例外是独立双门的最小单 chunk 验证交易，它不进 Registry、不解包安装且在第一个 payload 后硬停止。
 - 读取、创建或修改游戏目录、`config.ini`、Wine prefix、运行时或系统设置。
 - 执行安装、更新、预下载、修复、删除、补丁应用、启动或登录。
 - 把版本查询成功写成游戏可安装、可更新或可运行。
@@ -631,9 +631,7 @@ artifact identity、decompressed SHA-256/size 全部相等。
 
 chunk mapper 映射每个 raw file/chunk，拒绝负 file size 和 flags 非 0/64，再交
 `ChunkManifestValidator`。`SemanticChunkObject.compressedXXHash` 已由 opaque String 迁移为 wire
-`UInt64` numeric claim，0 与 `UInt64.max` 都能无损保留。字段注释虽称 xxhash，但实际是否为 XXH64、
-seed、具体 checked compressed bytes 和 endianness comparison 尚未用真实样本验证，因此 capability
-不能宣称已经执行 chunk xxhash integrity check。
+`UInt64` numeric claim，0 与 `UInt64.max` 都能无损保留。单 chunk 实测已证明它不等于真实压缩字节的 seed-0 XXH64；活跃实现则从 chunk ID 前缀读取 XXH64 并在解压流上校验。因此 mapper 继续保留 field6 claim 但不用它作 integrity verdict；observed-CN-v2 单 chunk 门改用压缩大小 + field7 压缩 MD5 + zstd 精确大小 + field2 解压后 MD5。
 
 ldiff mapper 会先完整验证所有 source 的 raw patch records，而不只检查 requested source：每个 patch
 必须有 info，source key 必须是合法 opaque `GameVersion`、不得等于 target、同 file source 唯一，且
@@ -787,8 +785,7 @@ semantic validator 当前保证：
 - `ChunkFile.installedBytes` <- `size`；负数拒绝，转为 `UInt64` 时检查溢出。
 - `ChunkFile.md5` <- 整文件 `md5`。
 - `ChunkObject.id` <- `chunk_id`，ID 是 opaque string，不猜测其哈希算法。
-- chunk `md5` comment 指向解压后字节，`xxhash` comment 指向压缩字节；mapper 只保存两项 claim，
-  actual checksum verification 尚待真实样本，二者也都不是供应链签名。
+- chunk field2 `md5` 已由单样本确认为解压后 MD5；field7 在同一样本等于压缩字节 MD5。field6 仍只保留 numeric claim，不作该 payload 的 integrity verdict。这些 checksum 都不是供应链签名。
 - `offset`、`compressed_size`、`uncompressed_size` 均为字节；检查范围溢出、越界、重叠，
   同 ID 的大小/校验字段必须一致。
 

@@ -58,6 +58,27 @@ struct ObservedManifestSnapshot: Equatable, Sendable {
   )
 }
 
+struct VerifiedChunkProbeSnapshot: Equatable, Sendable {
+  let observedAt: Date
+  let compressedBytes: UInt64
+  let sha256: String
+  let cacheRelativePath: String
+  let requestCount: UInt8
+  let compressedMD5Verified: Bool
+  let uncompressedMD5Verified: Bool
+
+  static let genshinOfficialCN = Self(
+    observedAt: Date(timeIntervalSince1970: 1_787_217_671),
+    compressedBytes: 21,
+    sha256: "8a1c5ac944823490b4879b551f5862fe3718e96738f7f4e29490c280391b5391",
+    cacheRelativePath:
+      "objects/sha256/8a/8a1c5ac944823490b4879b551f5862fe3718e96738f7f4e29490c280391b5391",
+    requestCount: 4,
+    compressedMD5Verified: true,
+    uncompressedMD5Verified: true
+  )
+}
+
 enum DeliveryState: String, Equatable, Sendable {
   case verified
   case foundation
@@ -103,9 +124,9 @@ enum StatusDemoData {
     ),
     DeliveryMilestone(
       id: "download",
-      title: "《原神》游戏文件下载",
-      detail: "尚未请求任何 chunk payload，本机没有新增游戏文件。",
-      state: .notStarted
+      title: "真实资源获取（单分块）",
+      detail: "已下载并完整校验 1 个最小 chunk；整套游戏资源仍未开始下载。",
+      state: .foundation
     ),
     DeliveryMilestone(
       id: "launch",

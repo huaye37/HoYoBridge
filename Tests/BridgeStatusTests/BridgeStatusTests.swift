@@ -77,7 +77,21 @@ struct BridgeStatusTests {
 
     #expect(states["manifest"] == .verified)
     #expect(states["runtime"] == .foundation)
-    #expect(states["download"] == .notStarted)
+    #expect(states["download"] == .foundation)
     #expect(states["launch"] == .notStarted)
+  }
+
+  @Test("verified chunk probe snapshot records only safe aggregate evidence")
+  func verifiedChunkProbeSnapshot() {
+    let probe = VerifiedChunkProbeSnapshot.genshinOfficialCN
+
+    #expect(probe.compressedBytes == 21)
+    #expect(
+      probe.sha256
+        == "8a1c5ac944823490b4879b551f5862fe3718e96738f7f4e29490c280391b5391")
+    #expect(probe.requestCount == 4)
+    #expect(probe.compressedMD5Verified)
+    #expect(probe.uncompressedMD5Verified)
+    #expect(!probe.cacheRelativePath.contains("chunk_id"))
   }
 }
