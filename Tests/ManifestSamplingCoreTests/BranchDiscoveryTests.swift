@@ -222,11 +222,15 @@ struct BranchDiscoveryTests {
     let client = BranchDiscoveryClient(
       configuration: samplingConfiguration(SamplingMockURLProtocol.self))
     let task = Task { try await sample(client) }
-    for _ in 0..<1_000 where SamplingMockURLProtocol.counts.start == 0 { await Task.yield() }
+    for _ in 0..<100 where SamplingMockURLProtocol.counts.start == 0 {
+      try await Task.sleep(for: .milliseconds(1))
+    }
     #expect(SamplingMockURLProtocol.counts.start == 1)
     task.cancel()
     await #expect(throws: CancellationError.self) { try await task.value }
-    for _ in 0..<1_000 where SamplingMockURLProtocol.counts.stop == 0 { await Task.yield() }
+    for _ in 0..<100 where SamplingMockURLProtocol.counts.stop == 0 {
+      try await Task.sleep(for: .milliseconds(1))
+    }
     #expect(SamplingMockURLProtocol.counts.stop > 0)
   }
 
