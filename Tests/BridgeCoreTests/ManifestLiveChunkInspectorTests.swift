@@ -41,8 +41,11 @@ struct ManifestLiveChunkInspectorTests {
     #expect(throws: ManifestLiveChunkInspectionError.zstdInvalidFrame) {
       try inspect(Data("not-zstd".utf8))
     }
-    #expect(throws: ManifestLiveChunkInspectionError.wireRejected) {
+    #expect(throws: ManifestLiveChunkInspectionError.wireInvalid) {
       try inspect(try compress(Data([0xFF])))
+    }
+    #expect(throws: ManifestLiveChunkInspectionError.wireSchemaDrift) {
+      try inspect(try compress(Data([0x10, 0x01])))
     }
     #expect(throws: ManifestLiveChunkInspectionError.structuralRejected) {
       try inspect(try compress(try Manifest().serializedData()))

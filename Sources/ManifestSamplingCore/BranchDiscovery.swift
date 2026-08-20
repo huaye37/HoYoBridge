@@ -54,7 +54,9 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case manifestZstdTruncated
   case manifestZstdTrailingData
   case manifestZstdDecoderRejected
-  case manifestWireRejected
+  case manifestWireSchemaDrift
+  case manifestWireInvalid
+  case manifestWireResourceLimit
   case manifestStructuralRejected
   case structureBranchRejected
   case structureBuildRejected
@@ -104,7 +106,9 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .manifestZstdTruncated: "manifest-zstd-truncated"
     case .manifestZstdTrailingData: "manifest-zstd-trailing-data"
     case .manifestZstdDecoderRejected: "manifest-zstd-decoder-rejected"
-    case .manifestWireRejected: "manifest-wire-rejected"
+    case .manifestWireSchemaDrift: "manifest-wire-schema-drift"
+    case .manifestWireInvalid: "manifest-wire-invalid"
+    case .manifestWireResourceLimit: "manifest-wire-resource-limit"
     case .manifestStructuralRejected: "manifest-structural-rejected"
     case .structureBranchRejected: "structure-branch-rejected"
     case .structureBuildRejected: "structure-build-rejected"

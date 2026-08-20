@@ -187,6 +187,10 @@ media type 归类为 `applicationOctetStream`，因此可确定差异是 content
 structure binary mode 允许最多 4 个、每个最多 128 printable ASCII bytes 的 parameter；body gate 仍
 要求无参数 exact type。policy 为
 `b0a99e73e2cbc49f211f7eb23a3068edccf04b5586a1008c3a47f9e5c8a04fc9`。
+v6 live 通过 response 与 zstd/log24 后在 wire scanner 以 `manifest-wire-rejected` 停止。v7 只将
+scanner 拒绝细分为 schema drift、invalid wire 和 resource limit，不改 fixed 10-message schema、
+depth/count/string/node budgets 或 generated decode；policy 为
+`28ef671cdbaa67bb91242d8d7699e5158c031ce0326f04d6e2498355307d8332`。
 
 ## Manifest zstd 字节门
 

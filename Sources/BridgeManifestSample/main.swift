@@ -54,8 +54,12 @@ private struct BridgeCoreManifestBodyInspector: ManifestBodyStructurallyInspecti
         throw ManifestSamplingError.manifestZstdTrailingData
       case .zstdDecoderRejected:
         throw ManifestSamplingError.manifestZstdDecoderRejected
-      case .wireRejected:
-        throw ManifestSamplingError.manifestWireRejected
+      case .wireSchemaDrift:
+        throw ManifestSamplingError.manifestWireSchemaDrift
+      case .wireInvalid:
+        throw ManifestSamplingError.manifestWireInvalid
+      case .wireResourceLimit:
+        throw ManifestSamplingError.manifestWireResourceLimit
       case .structuralRejected:
         throw ManifestSamplingError.manifestStructuralRejected
       }

@@ -368,6 +368,11 @@ media type 仍为 `applicationOctetStream`，证明 CDN 当次响应含 `;` para
 structure gate 允许 0...4 个 bounded printable-ASCII parameter；不读取或解释 parameter value，不改变
 status/final URL/encoding/length/body SHA，也不改变旧 body gate。policy 为
 `b0a99e73e2cbc49f211f7eb23a3068edccf04b5586a1008c3a47f9e5c8a04fc9`。
+v6 live 已通过 response 与 bounded zstd/log24，但 wire scanner 返回无值
+`manifest-wire-rejected`，因此 generated SwiftProtobuf/mapper 仍未执行。v7 仅将该失败分为
+`manifest-wire-schema-drift` / `manifest-wire-invalid` / `manifest-wire-resource-limit`，不改变
+schema 或 budgets；policy 为
+`28ef671cdbaa67bb91242d8d7699e5158c031ce0326f04d6e2498355307d8332`。
 
 ## Canonical descriptor-only decoder
 

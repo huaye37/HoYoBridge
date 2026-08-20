@@ -11,7 +11,9 @@ package enum ManifestLiveChunkInspectionError: Error, Equatable, Sendable {
   case zstdTruncated
   case zstdTrailingData
   case zstdDecoderRejected
-  case wireRejected
+  case wireSchemaDrift
+  case wireInvalid
+  case wireResourceLimit
   case structuralRejected
 }
 
@@ -118,8 +120,14 @@ package enum ManifestLiveChunkInspector {
       wireReceipt = try ManifestProtobufWireBudgetScanner.scan(decompressed)
     } catch is CancellationError {
       throw CancellationError()
+    } catch ManifestProtobufWireScanningError.schemaDrift {
+      throw ManifestLiveChunkInspectionError.wireSchemaDrift
+    } catch ManifestProtobufWireScanningError.invalidWire {
+      throw ManifestLiveChunkInspectionError.wireInvalid
+    } catch ManifestProtobufWireScanningError.resourceLimit {
+      throw ManifestLiveChunkInspectionError.wireResourceLimit
     } catch {
-      throw ManifestLiveChunkInspectionError.wireRejected
+      throw ManifestLiveChunkInspectionError.wireInvalid
     }
 
     do {
