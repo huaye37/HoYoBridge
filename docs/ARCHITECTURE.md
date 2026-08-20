@@ -37,7 +37,7 @@
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1、sealed tree 发布/复用和 catalog-bound `reopenInstalled`；后续负责 GC 和运行时版本管理。
 10. Launcher 层：当前完成 `MGBCURRENT` v1、首次发布、exact CAS、rollback，以及 current resolve/重启恢复；后续负责紧邻启动的复验与实际启动。
-11. UI 层：已有独立 `MacGameBridgeStatus` SwiftUI executable，只读展示已审核的国服清单聚合快照、本机 `SystemProbe` 结果、交付路线和首次安装空间预算。预算只做 checked `unique compressed objects + target installed tree + 20 GB reserve`，不替代真正下载时对 download/CAS 所在卷的底层容量门。文件夹选择是唯一 AppKit 边界：`NSOpenPanel` 不允许创建目录，返回 URL 只在当前 SwiftUI store 内存活；容量 probe 以 `O_NOFOLLOW` 只读打开最终目录。UI 不注入 manifest live sampler、不下载游戏，也不具有安装或启动权限。
+11. UI 层：已有独立 `MacGameBridgeStatus` SwiftUI executable，只读展示已审核的国服清单聚合快照、本机 `SystemProbe` 结果、交付路线、首次安装空间预算和经独立复核的完整客户端下载结果。预算只做 checked `unique compressed objects + target installed tree + 20 GB reserve`，不替代真正下载时对目标卷的容量门。文件夹选择是唯一 AppKit 边界：`NSOpenPanel` 不允许创建目录，返回 URL 只在当前 SwiftUI store 内存活；容量 probe 以 `O_NOFOLLOW` 只读打开最终目录。UI 本身不注入 live sampler、不触发下载，也不具有安装或启动权限；本次国服 7.0.0 下载由固定 YAAGL revision 的显式 wrapper 完成。
 
 ## 代码生成验证门
 

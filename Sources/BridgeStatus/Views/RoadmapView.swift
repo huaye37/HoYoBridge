@@ -10,14 +10,20 @@ struct RoadmapView: View {
     ),
     RoadmapPhase(
       number: "02",
-      title: "当前：可见计划与启动器闭环",
-      detail: "空间预算和单分块真实下载已验证；下一步是将证据变成可审核版本配置，再接通可取消/续传的受信批量下载。",
-      color: .blue
+      title: "已完成：国服完整客户端下载",
+      detail: "国服 7.0.0 的 2,673 个清单文件已下载并逐文件校验，版本、入口程序和数据目录均已复核。",
+      color: .green
     ),
     RoadmapPhase(
       number: "03",
-      title: "之后：运行时、登录与真机验收",
-      detail: "引入合规的 Wine/DXMT/GPTK 组合，完成真实启动、登录、持续运行与帧时间/1% Low/画面正确性验收。",
+      title: "当前：兼容运行时与启动闭环",
+      detail: "下一步接入合规的 Wine/DXMT/GPTK 组合，并首次启动已下载的 YuanShen.exe；当前没有可玩结论。",
+      color: .blue
+    ),
+    RoadmapPhase(
+      number: "04",
+      title: "之后：登录、持续运行与性能验收",
+      detail: "完成登录、持续运行与帧时间、平均帧率、1% Low、内存和画面正确性验收。",
       color: .secondary
     ),
   ]
@@ -37,7 +43,7 @@ struct RoadmapView: View {
         }
 
         Label(
-          "下载链路已用 1 个真实 chunk 打通。下一个可见成果应该是经用户确认的可取消批量任务，不是无限扩展隐藏协议。",
+          "完整游戏文件已经准备好。下一个可见成果必须是兼容运行时真实启动 YuanShen.exe，而不是继续扩展下载协议。",
           systemImage: "scope"
         )
         .font(.callout.weight(.medium))

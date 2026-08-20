@@ -70,15 +70,26 @@ struct BridgeStatusTests {
     }
   }
 
-  @Test("demo states do not imply download or launch completion")
+  @Test("demo states distinguish download completion from launch completion")
   func honestDeliveryStates() {
     let states = Dictionary(
       uniqueKeysWithValues: StatusDemoData.milestones.map { ($0.id, $0.state) })
 
     #expect(states["manifest"] == .verified)
     #expect(states["runtime"] == .foundation)
-    #expect(states["download"] == .foundation)
+    #expect(states["download"] == .verified)
     #expect(states["launch"] == .notStarted)
+  }
+
+  @Test("downloaded game snapshot records the independently checked result")
+  func downloadedGameSnapshot() {
+    let download = DownloadedGameSnapshot.genshinOfficialCN
+
+    #expect(download.version == "7.0.0")
+    #expect(download.manifestFileCount == 2_673)
+    #expect(download.installedBytes == 124_827_264_431)
+    #expect(download.executableVerified)
+    #expect(download.dataDirectoryVerified)
   }
 
   @Test("verified chunk probe snapshot records only safe aggregate evidence")

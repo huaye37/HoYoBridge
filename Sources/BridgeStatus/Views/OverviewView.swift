@@ -9,6 +9,7 @@ struct OverviewView: View {
       VStack(alignment: .leading, spacing: 22) {
         header
         boundaryBanner
+        DownloadedGameCard()
         VerifiedChunkProbeCard()
         metrics
         milestones
@@ -51,7 +52,7 @@ struct OverviewView: View {
       VStack(alignment: .leading, spacing: 5) {
         Text("现在还不能玩")
           .font(.headline)
-        Text("已验证 1 个真实最小资源分块，但整套游戏尚未下载，也没有安装运行时、登录或启动《原神》。")
+        Text("国服 7.0.0 完整客户端已经下载并校验，但尚未安装兼容运行时，也没有完成启动、登录或可玩性验收。")
           .foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
@@ -85,7 +86,7 @@ struct OverviewView: View {
         MetricCard(
           title: "目标安装体积",
           value: StatusFormatting.bytes(snapshot.targetInstalledBytes),
-          detail: "清单声明，不是已下载",
+          detail: "完整客户端已落盘",
           systemImage: "internaldrive"
         )
         MetricCard(

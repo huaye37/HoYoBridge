@@ -2,7 +2,7 @@
 
 MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运行平台。首期目标是让《原神》国服在 Apple Silicon、macOS 26/27 上具备可持续更新、诊断、回滚和性能对比能力。
 
-当前仓库已有一个可直接启动的原生 macOS 状态 Demo，用来展示本机只读检测、已验证的国服资源清单快照和距离“能玩”的真实进度。底层已包含签名兼容目录、严格 HTTPS 下载/续传、内容寻址缓存、安全归档/runtime 事务和受控 manifest 结构解析。一次独立受控交易已从国服 CDN 下载并完整校验确定性最小的 1 个 chunk；整套游戏仍未下载，也尚未安装真实运行时或启动、登录《原神》。
+当前仓库已有一个可直接启动的原生 macOS 状态 Demo，用来展示本机只读检测、已验证的国服资源清单快照和距离“能玩”的真实进度。底层已包含签名兼容目录、严格 HTTPS 下载/续传、内容寻址缓存、安全归档/runtime 事务和受控 manifest 结构解析。2026-08-20 已使用固定 YAAGL `ca78abc` 后端把国服 7.0.0 的 2,673 个清单文件完整下载并逐文件校验到用户管理目录；实际目录占用 119 GiB，清单声明安装体积 124,827,264,431 bytes。尚未安装兼容运行时，也没有启动、登录或可玩性结论。
 
 ## 当前能力
 
@@ -98,7 +98,7 @@ swift run bridge-catalog validate Catalogs/development-catalog.json
 ```
 
 Codex 桌面端的 `Run` 操作也已绑定同一脚本；脚本会构建并启动
-`dist/MacGameBridge Status.app`。这个 Demo 不是游戏启动器，也不会下载游戏文件。
+`dist/MacGameBridge Status.app`。这个 Demo 只展示已经复核的下载结果，不会自行下载或启动游戏。完整下载由 `script/download_genshin_cn_full.py` 显式运行；脚本固定上游 revision、做容量预检、支持续传并逐文件校验。
 
 项目需求边界见 [docs/PRODUCT_BOUNDARIES.md](docs/PRODUCT_BOUNDARIES.md)，架构方向见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，当前进度见 [docs/STATUS.md](docs/STATUS.md)。网络下载边界见 [docs/NETWORK_DOWNLOADS.md](docs/NETWORK_DOWNLOADS.md)，安全解压策略见 [docs/SAFE_EXTRACTION.md](docs/SAFE_EXTRACTION.md)，staging 写入事务见 [docs/STAGING_EXTRACTION.md](docs/STAGING_EXTRACTION.md)，版本化 runtime store 见 [docs/RUNTIME_STORE.md](docs/RUNTIME_STORE.md)，激活身份见 [docs/RUNTIME_ACTIVATION.md](docs/RUNTIME_ACTIVATION.md)，归档后端决策见 [docs/ARCHIVE_BACKEND.md](docs/ARCHIVE_BACKEND.md)，国服只读资源协议契约见 [docs/MANIFEST_ADAPTER.md](docs/MANIFEST_ADAPTER.md)。
 
