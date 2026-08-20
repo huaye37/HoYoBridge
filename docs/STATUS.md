@@ -59,6 +59,7 @@
 53. 首次运行时与启动：从 GitHub Release 固定 Wine 11.0 signed `4ebba536…8b4c` 和 DXMT 0.80 `8f260e36…529d`，归档路径/链接检查后安装到 `LocalRuntimes` 私有目录，DXMT 注入文件逐项 SHA 比对。win64 prefix 返回 Windows 10.0.19045，并通过 M5 Pro/Metal 枚举与 `cmd /c ver`。原始启动和 YAAGL cloud 参数对照启动均在窗口前退出，日志一致为 `WDFLDR.SYS` 缺失、HoYoKProtect driver load `c0000142`；未修改游戏文件、hosts、代理、Gatekeeper 或 SIP。
 54. 已确认的离线时序实验：同时禁用 USB LAN/Wi-Fi Network Service，在离线状态用同一普通用户 Wine prefix 启动，10 秒后自动恢复网络并再观察 20 秒。游戏仍以 code 5 退出，日志与前两次完全一致为 `WDFLDR.SYS`/HoYoKProtect `c0000142`；两个网络服务和默认路由已复验恢复，未修改游戏文件、hosts、DNS、代理或系统安全设置。该结果否定了在本机重复网络时序 workaround 的价值。
 55. Wine 版本对照：另从 GitHub Release 固定 YAAGL Wine 11.8 `42430b7e…7a9c` 和 Dawn Wine 11.4 `b0ff5bb6…13aa`，分别完成归档安全检查、独立 DXMT 激活副本、全新 win64 prefix、Windows 10.0.19045/M5 Pro 烟测及正常联网启动。两者均与 Wine 11.0 一样在窗口前以 `WDFLDR.SYS`/HoYoKProtect `c0000142` 退出。三个独立候选的一致结果将下一步收窄为 Windows Driver Framework/Wine 驱动兼容研究，而非图形 backend、网络时序或游戏下载问题。
+56. 完整 YAAGL 默认链对照：从 pinned `secret.b64` 解析并确认 Dawn Winery Root CA 指纹，在全新 Wine 11.0 prefix 中通过 `wine.inf` 导入；复制 YAAGL 自带 32/64 位 Steam/lsteamclient stub；临时追加三条 YAAGL hosts，并临时移走 upload_crash/crashreport/vulkan-1。启动退出后 `/etc/hosts` 与三个游戏文件均按整文件 SHA 恢复。结果仍为 `WDFLDR.SYS`/HoYoKProtect `c0000142`，证明当前差异不是漏装 Docker、DWCA、Steam stub 或 YAAGL 文件/hosts 步骤。
 
 ## 真实状态
 

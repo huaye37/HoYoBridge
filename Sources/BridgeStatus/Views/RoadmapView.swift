@@ -18,7 +18,7 @@ struct RoadmapView: View {
       number: "03",
       title: "当前：保护驱动兼容阻塞",
       detail:
-        "Wine 11.0 / 11.4 / 11.8 + DXMT 0.80 已分别实装并启动五次；全部在窗口前因 WDFLDR.SYS 依赖退出。",
+        "Wine 11.0 / 11.4 / 11.8 + DXMT 0.80 已分别实装并启动六次；完整 YAAGL 默认链仍因 WDFLDR.SYS 退出。",
       color: .orange
     ),
     RoadmapPhase(

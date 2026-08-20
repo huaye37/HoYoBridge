@@ -14,7 +14,7 @@ struct RuntimeExperimentCard: View {
           Text("兼容运行时已安装，首次启动被阻断")
             .font(.headline)
           Text(
-            "Wine \(runtime.wineVersion) + DXMT \(runtime.dxmtVersion) 已创建独立 win64 prefix；五次真实启动均在窗口出现前退出。"
+            "Wine \(runtime.wineVersion) + DXMT \(runtime.dxmtVersion) 已创建独立 win64 prefix；六次真实启动均在窗口出现前退出。"
           )
           .foregroundStyle(.secondary)
         }

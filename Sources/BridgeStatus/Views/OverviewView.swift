@@ -53,7 +53,7 @@ struct OverviewView: View {
       VStack(alignment: .leading, spacing: 5) {
         Text("现在还不能玩")
           .font(.headline)
-        Text("国服 7.0.0 完整客户端与三套实验 Wine 已安装；五次真实启动均被同一保护驱动依赖阻断，尚未出现游戏窗口或完成登录。")
+        Text("国服 7.0.0 完整客户端与三套实验 Wine 已安装；六次真实启动（含完整 YAAGL 默认链）均被同一保护驱动依赖阻断。")
           .foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
