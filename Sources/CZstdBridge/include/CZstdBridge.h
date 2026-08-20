@@ -49,11 +49,6 @@ MGBZstdStatus mgb_zstd_decoder_step(
 
 MGBZstdStatus mgb_zstd_decoder_destroy(MGBZstdDecoder *decoder);
 
-uint64_t mgb_xxhash64(
-    const uint8_t *input,
-    size_t input_size,
-    uint64_t seed);
-
 #ifdef __cplusplus
 }
 #endif

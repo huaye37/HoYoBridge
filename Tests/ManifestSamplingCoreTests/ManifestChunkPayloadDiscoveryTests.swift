@@ -26,7 +26,7 @@ struct ManifestChunkPayloadDiscoveryTests {
     #expect(output == expected)
     #expect(
       plan.policySHA256
-        == "66df14c57c61777651a2d466643b3d9d2b3868e633d1ed9909fafb07301cce26")
+        == "36e23a25908d06ac4ad69dd4ea80b2cdcf6866924a35e93a22b5d8907845f6d0")
     #expect(plan.maximumPayloadBytes == 16 * 1_024 * 1_024)
     #expect(plan.stopPolicy == "oneChunkOnlyNoDecompressionInstallOrAdditionalPayload")
     #expect(ChunkPayloadSamplingURLProtocol.requests.isEmpty)
@@ -65,8 +65,8 @@ struct ManifestChunkPayloadDiscoveryTests {
         "chunks.example.com",
       ])
     #expect(text.contains(#""chunkByteSize":5"#))
-    #expect(text.contains(#""compressedXXHashVerified":true"#))
     #expect(text.contains(#""field7CompressedMD5Verified":true"#))
+    #expect(text.contains(#""uncompressedMD5Verified":true"#))
     #expect(text.contains(#""cacheDisposition":"stored""#))
     #expect(text.contains(chunkPayloadSHA256))
     #expect(text.contains(#""requestCount":4"#))
@@ -233,8 +233,9 @@ private struct SyntheticChunkPayloadVerifier: ManifestChunkPayloadVerifying {
     return ManifestChunkPayloadStoredEvidence(
       byteSize: 5,
       sha256: chunkPayloadSHA256,
-      compressedXXHash: input.candidate.compressedXXHash,
       compressedMD5: input.candidate.wireField7OpaqueHash,
+      uncompressedByteSize: input.candidate.uncompressedBytes,
+      uncompressedMD5: input.candidate.uncompressedMD5,
       cacheDisposition: "stored",
       cacheRelativePath: "objects/sha256/2c/" + chunkPayloadSHA256
     )

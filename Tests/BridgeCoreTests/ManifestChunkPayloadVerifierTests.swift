@@ -1,4 +1,5 @@
-import CZstdBridge
+import CZstdTestSupport
+import CryptoKit
 import Foundation
 import Testing
 
@@ -6,43 +7,30 @@ import Testing
 
 struct ManifestChunkPayloadVerifierTests {
   @Test
-  func verifiesCompressedSizeXXHashAndObservedField7MD5() throws {
-    let data = Data("hello".utf8)
-    let candidate = ManifestLiveChunkPayloadCandidate(
-      objectID: "object",
-      compressedBytes: 5,
-      uncompressedBytes: 8,
-      uncompressedMD5: String(repeating: "a", count: 32),
-      compressedXXHash: xxhash64(data),
-      wireField7OpaqueHash: "5d41402abc4b2a76b9719d911017c592"
-    )
-    let evidence = try ManifestChunkPayloadVerifier.verify(data, candidate: candidate)
+  func verifiesCompressedAndUncompressedIntegrity() throws {
+    let raw = Data("hello".utf8)
+    let compressed = try compress(raw)
+    let candidate = makeCandidate(compressed: compressed, raw: raw)
+    let evidence = try ManifestChunkPayloadVerifier.verify(compressed, candidate: candidate)
 
-    #expect(evidence.byteSize == 5)
-    #expect(evidence.compressedXXHash == 0x26C7_827D_889F_6DA3)
-    #expect(evidence.compressedMD5 == "5d41402abc4b2a76b9719d911017c592")
-    #expect(
-      evidence.sha256
-        == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+    #expect(evidence.byteSize == UInt64(compressed.count))
+    #expect(evidence.compressedMD5 == md5(compressed))
+    #expect(evidence.uncompressedByteSize == 5)
+    #expect(evidence.uncompressedMD5 == "5d41402abc4b2a76b9719d911017c592")
+    #expect(evidence.sha256 == sha256(compressed))
   }
 
   @Test
-  func rejectsSizeAndBothIntegrityMismatches() {
-    let data = Data("hello".utf8)
-    let base = ManifestLiveChunkPayloadCandidate(
-      objectID: "object",
-      compressedBytes: 5,
-      uncompressedBytes: 8,
-      uncompressedMD5: String(repeating: "a", count: 32),
-      compressedXXHash: xxhash64(data),
-      wireField7OpaqueHash: "5d41402abc4b2a76b9719d911017c592"
-    )
+  func rejectsSizeCompressedMD5AndUncompressedMD5Mismatches() throws {
+    let raw = Data("hello".utf8)
+    let compressed = try compress(raw)
+    let base = makeCandidate(compressed: compressed, raw: raw)
     #expect(throws: ManifestChunkPayloadVerificationError.sizeMismatch) {
       try ManifestChunkPayloadVerifier.verify(
-        data,
+        compressed,
         candidate: ManifestLiveChunkPayloadCandidate(
           objectID: base.objectID,
-          compressedBytes: 6,
+          compressedBytes: base.compressedBytes + 1,
           uncompressedBytes: base.uncompressedBytes,
           uncompressedMD5: base.uncompressedMD5,
           compressedXXHash: base.compressedXXHash,
@@ -50,22 +38,9 @@ struct ManifestChunkPayloadVerifierTests {
         )
       )
     }
-    #expect(throws: ManifestChunkPayloadVerificationError.compressedXXHashMismatch) {
-      try ManifestChunkPayloadVerifier.verify(
-        data,
-        candidate: ManifestLiveChunkPayloadCandidate(
-          objectID: base.objectID,
-          compressedBytes: base.compressedBytes,
-          uncompressedBytes: base.uncompressedBytes,
-          uncompressedMD5: base.uncompressedMD5,
-          compressedXXHash: 0,
-          wireField7OpaqueHash: base.wireField7OpaqueHash
-        )
-      )
-    }
     #expect(throws: ManifestChunkPayloadVerificationError.field7MD5Mismatch) {
       try ManifestChunkPayloadVerifier.verify(
-        data,
+        compressed,
         candidate: ManifestLiveChunkPayloadCandidate(
           objectID: base.objectID,
           compressedBytes: base.compressedBytes,
@@ -76,11 +51,58 @@ struct ManifestChunkPayloadVerifierTests {
         )
       )
     }
+    #expect(throws: ManifestChunkPayloadVerificationError.uncompressedMD5Mismatch) {
+      try ManifestChunkPayloadVerifier.verify(
+        compressed,
+        candidate: ManifestLiveChunkPayloadCandidate(
+          objectID: base.objectID,
+          compressedBytes: base.compressedBytes,
+          uncompressedBytes: base.uncompressedBytes,
+          uncompressedMD5: String(repeating: "0", count: 32),
+          compressedXXHash: base.compressedXXHash,
+          wireField7OpaqueHash: base.wireField7OpaqueHash
+        )
+      )
+    }
   }
 
-  private func xxhash64(_ data: Data) -> UInt64 {
-    data.withUnsafeBytes { bytes in
-      mgb_xxhash64(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, 0)
+  private func makeCandidate(
+    compressed: Data,
+    raw: Data
+  ) -> ManifestLiveChunkPayloadCandidate {
+    ManifestLiveChunkPayloadCandidate(
+      objectID: "object",
+      compressedBytes: UInt64(compressed.count),
+      uncompressedBytes: UInt64(raw.count),
+      uncompressedMD5: md5(raw),
+      compressedXXHash: 123,
+      wireField7OpaqueHash: md5(compressed)
+    )
+  }
+
+  private func compress(_ input: Data) throws -> Data {
+    var buffer = MGBZstdTestBuffer(bytes: nil, size: 0)
+    let status = input.withUnsafeBytes { bytes in
+      mgb_zstd_test_compress(
+        bytes.bindMemory(to: UInt8.self).baseAddress,
+        bytes.count,
+        0,
+        0,
+        &buffer
+      )
     }
+    guard status == 0 else {
+      throw ManifestChunkPayloadVerificationError.decompressionRejected
+    }
+    defer { mgb_zstd_test_buffer_destroy(&buffer) }
+    return Data(bytes: buffer.bytes, count: buffer.size)
+  }
+
+  private func md5(_ data: Data) -> String {
+    Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func sha256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 }

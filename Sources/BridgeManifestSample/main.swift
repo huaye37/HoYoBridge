@@ -102,10 +102,12 @@ private struct BridgeCoreManifestChunkPayloadVerifier: ManifestChunkPayloadVerif
       switch error {
       case .invalidCandidate, .sizeMismatch:
         throw ManifestSamplingError.chunkIntegrityRejected
-      case .compressedXXHashMismatch:
-        throw ManifestSamplingError.chunkCompressedXXHashRejected
       case .field7MD5Mismatch:
         throw ManifestSamplingError.chunkField7MD5Rejected
+      case .decompressionRejected, .uncompressedSizeMismatch:
+        throw ManifestSamplingError.chunkDecompressionRejected
+      case .uncompressedMD5Mismatch:
+        throw ManifestSamplingError.chunkUncompressedMD5Rejected
       }
     } catch {
       throw ManifestSamplingError.chunkIntegrityRejected
@@ -158,8 +160,9 @@ private struct BridgeCoreManifestChunkPayloadVerifier: ManifestChunkPayloadVerif
     return ManifestChunkPayloadStoredEvidence(
       byteSize: verification.byteSize,
       sha256: verification.sha256,
-      compressedXXHash: verification.compressedXXHash,
       compressedMD5: verification.compressedMD5,
+      uncompressedByteSize: verification.uncompressedByteSize,
+      uncompressedMD5: verification.uncompressedMD5,
       cacheDisposition: stored.disposition.rawValue,
       cacheRelativePath: relativePath
     )

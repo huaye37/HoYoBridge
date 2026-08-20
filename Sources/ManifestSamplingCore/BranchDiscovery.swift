@@ -70,8 +70,9 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case chunkCandidateRejected
   case chunkResponseRejected
   case chunkIntegrityRejected
-  case chunkCompressedXXHashRejected
   case chunkField7MD5Rejected
+  case chunkDecompressionRejected
+  case chunkUncompressedMD5Rejected
   case chunkCacheRejected
 
   package var safeCode: String {
@@ -129,8 +130,9 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .chunkCandidateRejected: "chunk-candidate-rejected"
     case .chunkResponseRejected: "chunk-response-rejected"
     case .chunkIntegrityRejected: "chunk-integrity-rejected"
-    case .chunkCompressedXXHashRejected: "chunk-compressed-xxhash-rejected"
     case .chunkField7MD5Rejected: "chunk-field7-md5-rejected"
+    case .chunkDecompressionRejected: "chunk-decompression-rejected"
+    case .chunkUncompressedMD5Rejected: "chunk-uncompressed-md5-rejected"
     case .chunkCacheRejected: "chunk-cache-rejected"
     }
   }
@@ -1162,6 +1164,8 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     guard let candidate = structural.payloadCandidate,
       candidate.compressedBytes > 0,
       candidate.compressedBytes <= plan.maximumPayloadBytes,
+      candidate.uncompressedBytes > 0,
+      candidate.uncompressedBytes <= plan.maximumUncompressedPayloadBytes,
       candidate.wireField7OpaqueHash.utf8.count == 32
     else {
       throw ManifestSamplingError.chunkCandidateRejected
@@ -1220,8 +1224,9 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
     let expectedCachePath =
       "objects/sha256/\(stored.sha256.prefix(2))/\(stored.sha256)"
     guard stored.byteSize == candidate.compressedBytes,
-      stored.compressedXXHash == candidate.compressedXXHash,
       stored.compressedMD5 == candidate.wireField7OpaqueHash,
+      stored.uncompressedByteSize == candidate.uncompressedBytes,
+      stored.uncompressedMD5 == candidate.uncompressedMD5,
       stored.sha256.utf8.count == 64,
       stored.cacheRelativePath == expectedCachePath,
       ["stored", "reused", "concurrentCacheHit"].contains(stored.cacheDisposition)
@@ -1242,8 +1247,8 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       chunkRequestPathSHA256: chunkRequestPathSHA256,
       chunkByteSize: stored.byteSize,
       chunkSHA256: stored.sha256,
-      compressedXXHashVerified: true,
       field7CompressedMD5Verified: true,
+      uncompressedMD5Verified: true,
       cacheDisposition: stored.cacheDisposition,
       cacheRelativePath: stored.cacheRelativePath,
       observedAtUnixSeconds: chunkResult.observedAtUnixSeconds,

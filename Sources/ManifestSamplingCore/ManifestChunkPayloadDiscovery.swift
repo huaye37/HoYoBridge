@@ -12,6 +12,7 @@ package struct ManifestChunkPayloadPlan: Encodable, Equatable, Sendable {
   package let chunkPrefixPathSHA256: String
   package let selectionPolicy: String
   package let maximumPayloadBytes: UInt64
+  package let maximumUncompressedPayloadBytes: UInt64
   package let requestPolicy: String
   package let responsePolicy: String
   package let integrityPolicy: String
@@ -35,8 +36,8 @@ package struct ManifestChunkPayloadReceipt: Encodable, Equatable, Sendable {
   package let chunkRequestPathSHA256: String
   package let chunkByteSize: UInt64
   package let chunkSHA256: String
-  package let compressedXXHashVerified: Bool
   package let field7CompressedMD5Verified: Bool
+  package let uncompressedMD5Verified: Bool
   package let cacheDisposition: String
   package let cacheRelativePath: String
   package let observedAtUnixSeconds: Int64
@@ -60,23 +61,26 @@ extension ManifestChunkPayloadVerificationInput: ManifestSamplingRedactedValue {
 package struct ManifestChunkPayloadStoredEvidence: Equatable, Sendable {
   package let byteSize: UInt64
   package let sha256: String
-  package let compressedXXHash: UInt64
   package let compressedMD5: String
+  package let uncompressedByteSize: UInt64
+  package let uncompressedMD5: String
   package let cacheDisposition: String
   package let cacheRelativePath: String
 
   package init(
     byteSize: UInt64,
     sha256: String,
-    compressedXXHash: UInt64,
     compressedMD5: String,
+    uncompressedByteSize: UInt64,
+    uncompressedMD5: String,
     cacheDisposition: String,
     cacheRelativePath: String
   ) {
     self.byteSize = byteSize
     self.sha256 = sha256
-    self.compressedXXHash = compressedXXHash
     self.compressedMD5 = compressedMD5
+    self.uncompressedByteSize = uncompressedByteSize
+    self.uncompressedMD5 = uncompressedMD5
     self.cacheDisposition = cacheDisposition
     self.cacheRelativePath = cacheRelativePath
   }
@@ -93,6 +97,7 @@ package protocol ManifestChunkPayloadVerifying: Sendable {
 enum ManifestChunkPayloadDiscoveryProfile {
   static let profileID = "mgb-observed-cn-main-smallest-chunk-payload-v1"
   static let maximumPayloadBytes: UInt64 = 16 * 1_024 * 1_024
+  static let maximumUncompressedPayloadBytes: UInt64 = 64 * 1_024 * 1_024
   static let chunkOriginPin = ManifestOriginPin(
     safeOrigin: "https://autopatchcn.yuanshen.com",
     pathComponentCount: 5,
@@ -165,12 +170,14 @@ enum ManifestChunkPayloadDiscoveryProfile {
       chunkPrefixPathSHA256: chunkOriginPin.pathSHA256,
       selectionPolicy: "minimumCompressedBytesThenUTF8ObjectID",
       maximumPayloadBytes: maximumPayloadBytes,
+      maximumUncompressedPayloadBytes: maximumUncompressedPayloadBytes,
       requestPolicy: "freshFourGETsExactPrefixPlusSingleSafeObjectIDNoRedirectOrRetry",
       responsePolicy: "exact200OctetStreamIdentityAndManifestCompressedSize",
-      integrityPolicy: "exactSizeXXH64Seed0AndObservedField7AsCompressedMD5",
+      integrityPolicy:
+        "exactCompressedSizeField7CompressedMD5ZstdSizeAndUncompressedMD5Field2",
       cachePolicy: "privateContentAddressedSHA256UnderLocalRuntimesChunkProbeCache",
       outputPolicy: "digestSizeIntegrityAndRelativeCachePathOnlyNoObjectIDOrURL",
-      failurePolicy: "safeSizeXXHashField7AndCacheStageCodesNoPayloadValue",
+      failurePolicy: "safeSizeField7ZstdUncompressedMD5AndCacheStageCodesNoPayloadValue",
       stopPolicy: "oneChunkOnlyNoDecompressionInstallOrAdditionalPayload"
     )
     return planWithoutPolicy.replacingPolicySHA256(
@@ -207,6 +214,7 @@ extension ManifestChunkPayloadPlan {
       chunkPrefixPathSHA256: chunkPrefixPathSHA256,
       selectionPolicy: selectionPolicy,
       maximumPayloadBytes: maximumPayloadBytes,
+      maximumUncompressedPayloadBytes: maximumUncompressedPayloadBytes,
       requestPolicy: requestPolicy,
       responsePolicy: responsePolicy,
       integrityPolicy: integrityPolicy,
