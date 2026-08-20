@@ -19,6 +19,9 @@ package enum ManifestSampleCommandRunner {
     if arguments == ["plan-manifest-origin-cn"] {
       return try ManifestSamplingCanonicalJSON.encode(BranchDiscoveryClient.manifestOriginPlan())
     }
+    if arguments == ["plan-chunk-origin-cn"] {
+      return try ManifestSamplingCanonicalJSON.encode(BranchDiscoveryClient.chunkOriginPlan())
+    }
     if arguments == ["plan-manifest-metadata-cn"] {
       return try ManifestSamplingCanonicalJSON.encode(
         BranchDiscoveryClient.manifestMetadataPlan()
@@ -58,6 +61,12 @@ package enum ManifestSampleCommandRunner {
       return try ManifestSamplingCanonicalJSON.encode(receipt)
     case "sample-manifest-origin-cn":
       let receipt = try await client.sampleCNManifestOrigin(
+        acknowledgedPlanSHA256: arguments[2],
+        networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey]
+      )
+      return try ManifestSamplingCanonicalJSON.encode(receipt)
+    case "sample-chunk-origin-cn":
+      let receipt = try await client.sampleCNChunkOrigin(
         acknowledgedPlanSHA256: arguments[2],
         networkGate: environment[BranchDiscoveryClient.networkGateEnvironmentKey]
       )

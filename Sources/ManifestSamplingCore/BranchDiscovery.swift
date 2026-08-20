@@ -181,6 +181,7 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
   package static let requiredShapeReportNetworkGate = "ALLOW_BRANCH_CN_SHAPE_V1"
   package static let requiredMainBuildNetworkGate = "ALLOW_BRANCH_BUILD_MAIN_CN_V1"
   package static let requiredManifestOriginNetworkGate = "ALLOW_BRANCH_BUILD_ORIGIN_CN_V1"
+  package static let requiredChunkOriginNetworkGate = "ALLOW_BRANCH_BUILD_CHUNK_ORIGIN_CN_V1"
   package static let requiredManifestMetadataNetworkGate =
     "ALLOW_BRANCH_BUILD_MANIFEST_METADATA_CN_V1"
   package static let requiredManifestBodyNetworkGate =
@@ -249,6 +250,10 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
 
   package static func manifestOriginPlan() -> ManifestOriginPlan {
     ManifestOriginDiscoveryProfile.plan
+  }
+
+  package static func chunkOriginPlan() -> ChunkOriginPlan {
+    ChunkOriginDiscoveryProfile.plan
   }
 
   package static func manifestMetadataPlan() -> ManifestMetadataPlan {
@@ -523,6 +528,87 @@ package struct BranchDiscoveryClient: @unchecked Sendable {
       manifestSafeOrigin: origin.safeOrigin,
       manifestPathComponentCount: origin.pathComponentCount,
       manifestPathSHA256: origin.pathSHA256,
+      observedAtUnixSeconds: buildResult.observedAtUnixSeconds,
+      requestCount: 2
+    )
+  }
+
+  package func sampleCNChunkOrigin(
+    acknowledgedPlanSHA256: String,
+    networkGate: String?
+  ) async throws -> ChunkOriginReceipt {
+    try Task.checkCancellation()
+    let plan = ChunkOriginDiscoveryProfile.plan
+    let buildPlan = plan.mainBuildPlan
+    guard networkGate == Self.requiredChunkOriginNetworkGate,
+      acknowledgedPlanSHA256 == plan.policySHA256
+    else {
+      throw ManifestSamplingError.executionGateClosed
+    }
+    let base = BranchDiscoveryProfile.cn
+    let branchResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-branches",
+        url: base.url,
+        requestIdentitySHA256: buildPlan.branchRequestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: buildPlan.maximumBranchResponseBytes
+      ),
+      mode: .branches(
+        reportLimits: .standard,
+        semanticPolicy: mainBuildSemanticPolicy
+      )
+    )
+    guard case .branches(_, let branchCapability) = branchResult.document,
+      let branchCapability
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    try Task.checkCancellation()
+    let buildRequest = try MainBuildShapeDiscoveryProfile.makeBuildRequest(
+      capability: branchCapability
+    )
+    let buildResult = try await sample(
+      profile: BranchTransportProfile(
+        profileID: plan.profileID + "-build",
+        url: buildRequest.url,
+        requestIdentitySHA256: buildRequest.requestIdentitySHA256,
+        policySHA256: plan.policySHA256,
+        maximumResponseBytes: buildPlan.maximumBuildResponseBytes
+      ),
+      mode: .rootData(
+        reportLimits: .standard,
+        semanticContext: .chunkOrigin(
+          branchCapability: branchCapability,
+          policy: mainBuildResponseSemanticPolicy
+        )
+      )
+    )
+    guard case .rootData(let buildShape, let semanticDocument) = buildResult.document,
+      let buildReport = buildShape.safeReport,
+      case .some(.chunkOrigin(let originReference)) = semanticDocument
+    else {
+      throw ManifestSamplingError.semanticShapeRejected
+    }
+    let origin = try ChunkOriginDiscoveryProfile.inspect(capability: originReference)
+    let (totalBytes, overflow) = branchResult.byteSize.addingReportingOverflow(
+      buildResult.byteSize
+    )
+    guard !overflow, totalBytes <= buildPlan.maximumTotalResponseBytes else {
+      throw ManifestSamplingError.oversized
+    }
+    try Task.checkCancellation()
+    return ChunkOriginReceipt(
+      schemaVersion: 1,
+      profileID: plan.profileID,
+      policySHA256: plan.policySHA256,
+      branchBodySHA256: branchResult.bodySHA256,
+      buildBodySHA256: buildResult.bodySHA256,
+      buildShapeSHA256: buildShape.sha256,
+      buildReportSHA256: buildReport.sha256,
+      chunkSafeOrigin: origin.safeOrigin,
+      chunkPathComponentCount: origin.pathComponentCount,
+      chunkPathSHA256: origin.pathSHA256,
       observedAtUnixSeconds: buildResult.observedAtUnixSeconds,
       requestCount: 2
     )
@@ -1265,12 +1351,17 @@ private enum MainBuildSemanticContext: Sendable {
     expectedRequestPathSHA256: String,
     expectedCompressedSize: UInt64
   )
+  case chunkOrigin(
+    branchCapability: ValidatedCNBranchCapability,
+    policy: MainBuildSemanticPolicy
+  )
 }
 
 private enum MainBuildSemanticDocument: Sendable {
   case origin(ValidatedMainBuildOriginReference)
   case manifestRequest(ValidatedMainManifestRequestReference)
   case manifestBodyRequest(ValidatedMainManifestBodyRequestReference)
+  case chunkOrigin(ValidatedMainBuildChunkOriginReference)
 }
 
 private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
@@ -1584,6 +1675,16 @@ private final class BranchDiscoveryDelegate: NSObject, URLSessionDataDelegate,
               originPin: originPin,
               expectedRequestPathSHA256: expectedRequestPathSHA256,
               expectedCompressedSize: expectedCompressedSize,
+              semanticPolicy: policy,
+              cancellationCheck: cancellationToken.check
+            )
+          )
+        case .chunkOrigin(let branchCapability, let policy):
+          semanticDocument = .chunkOrigin(
+            try StrictMainBuildChunkOriginDecoder.decode(
+              body,
+              branchCapability: branchCapability,
+              transportPolicySHA256: profile.policySHA256,
               semanticPolicy: policy,
               cancellationCheck: cancellationToken.check
             )
