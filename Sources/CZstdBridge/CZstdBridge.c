@@ -32,7 +32,7 @@ MGBZstdStatus mgb_zstd_probe(
 MGBZstdStatus mgb_zstd_decoder_create(
     uint32_t maximum_window_log,
     MGBZstdDecoder **decoder) {
-  if (decoder == NULL || maximum_window_log < 10 || maximum_window_log > 23) {
+  if (decoder == NULL || maximum_window_log < 10 || maximum_window_log > 24) {
     return MGB_ZSTD_STATUS_INVALID_ARGUMENT;
   }
   *decoder = NULL;

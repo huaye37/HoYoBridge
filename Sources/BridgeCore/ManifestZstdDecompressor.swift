@@ -10,6 +10,13 @@ struct ManifestZstdDecompressionLimits: Equatable, Sendable {
     ratioBaseBytes: 1 * 1_024 * 1_024,
     ratioMultiplier: 128
   )
+  static let observedCNChunkManifest = ManifestZstdDecompressionLimits(
+    uncheckedMaximumWindowLog: 24,
+    maximumChunkManifestBytes: 256 * 1_024 * 1_024,
+    maximumDiffManifestBytes: 256 * 1_024 * 1_024,
+    ratioBaseBytes: 1 * 1_024 * 1_024,
+    ratioMultiplier: 128
+  )
 
   let maximumWindowLog: UInt32
   let maximumChunkManifestBytes: UInt64

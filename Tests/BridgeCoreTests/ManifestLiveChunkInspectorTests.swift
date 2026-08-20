@@ -53,12 +53,18 @@ struct ManifestLiveChunkInspectorTests {
         try compress(payload, flags: UInt32(MGB_ZSTD_TEST_DICTIONARY))
       )
     }
+    let acceptedWindow = try compress(
+      try validManifest().serializedData(),
+      flags: UInt32(MGB_ZSTD_TEST_UNKNOWN_CONTENT_SIZE),
+      windowLog: 24
+    )
+    #expect(try inspect(acceptedWindow).fileCount == 1)
     #expect(throws: ManifestLiveChunkInspectionError.zstdWindowRejected) {
       try inspect(
         try compress(
           payload,
           flags: UInt32(MGB_ZSTD_TEST_UNKNOWN_CONTENT_SIZE),
-          windowLog: 24
+          windowLog: 25
         )
       )
     }

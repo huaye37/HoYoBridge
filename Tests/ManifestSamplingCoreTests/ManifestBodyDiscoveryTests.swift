@@ -182,11 +182,12 @@ struct ManifestBodyDiscoveryTests {
     #expect(output == expected)
     #expect(
       plan.policySHA256
-        == "820ad945c5ce247c99f39d03169d275509aac49a5b8199446624c667997914d5")
+        == "0fd87d77b4e30bcb6b9157fd02f5cc95084eb316f8a10deea627e5cfb23aea2e")
     #expect(
       plan.expectedCompressedBodySHA256
         == ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256)
     #expect(plan.stopPolicy == "structureReceiptOnlyNoRegistryNoPayload")
+    #expect(plan.maximumZstdWindowLog == 24)
     #expect(plan.failurePolicy == "branchBuildManifestAndZstdStageCodeNoValue")
     #expect(!(ManifestStructurePlan.self is any Decodable.Type))
     #expect(BodySamplingURLProtocol.requests.isEmpty)

@@ -355,7 +355,10 @@ window/output/ratio/truncated/trailing/decoder 无值 safe code，不改变 wind
 limit；policy 为 `820ad945c5ce247c99f39d03169d275509aac49a5b8199446624c667997914d5`。
 structure-specific sampling 4 项与 BridgeCore façade 2 项测试通过。一次受控 v3 live 返回
 `manifest-zstd-window-rejected`；它只证明当前 frame 需要大于 8 MiB 的 window，尚未证明
-16 MiB 足够，也未进入 wire/semantic 验证。
+16 MiB 足够，也未进入 wire/semantic 验证。v4 仅为 live inspector 增加
+`ManifestZstdDecompressionLimits.observedCNChunkManifest` (`windowLog=24`)；通用 initializer/default
+仍不允许超过 log 23，C bridge 只接受到 log 24，测试锁定 window-24 成功、window-25 拒绝。
+v4 policy 为 `0fd87d77b4e30bcb6b9157fd02f5cc95084eb316f8a10deea627e5cfb23aea2e`。
 
 ## Canonical descriptor-only decoder
 

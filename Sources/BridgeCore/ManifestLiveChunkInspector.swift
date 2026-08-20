@@ -83,7 +83,8 @@ package enum ManifestLiveChunkInspector {
     do {
       decompressed = try ManifestZstdDecompressor.decompress(
         artifact,
-        manifestReference: reference
+        manifestReference: reference,
+        limits: .observedCNChunkManifest
       )
     } catch is CancellationError {
       throw CancellationError()

@@ -175,7 +175,9 @@ ratio/truncated/trailing/decoder 无值原因，不改变任何 limit；policy �
 `820ad945c5ce247c99f39d03169d275509aac49a5b8199446624c667997914d5`。当前 4 项
 structure-specific sampling 与 2 项 BridgeCore 定向测试通过。一次受控 v3 live 返回
 `manifest-zstd-window-rejected`，因此已确认当前 CN frame 超出 8 MiB window，但尚未进入
-wire scanner/mapper。
+wire scanner/mapper。v4 只对 `ManifestLiveChunkInspector` 使用 `windowLog=24` / 16 MiB，
+fixture/replay default 仍是 log 23；C bridge maximum 只提到 24，log 25 仍失败关闭。plan policy 为
+`0fd87d77b4e30bcb6b9157fd02f5cc95084eb316f8a10deea627e5cfb23aea2e`。
 
 ## Manifest zstd 字节门
 

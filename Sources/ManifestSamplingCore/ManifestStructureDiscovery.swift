@@ -11,6 +11,7 @@ package struct ManifestStructurePlan: Encodable, Equatable, Sendable {
   package let release: String
   package let category: String
   package let schemaBaseline: String
+  package let maximumZstdWindowLog: UInt32
   package let inspectionPolicy: String
   package let failurePolicy: String
   package let outputPolicy: String
@@ -145,6 +146,7 @@ enum ManifestStructureDiscoveryProfile {
       release: "genshinOfficialCN",
       category: "game",
       schemaBaseline: "yaagl-ca78abc-sophon-protobuf-structural-v1",
+      maximumZstdWindowLog: 24,
       inspectionPolicy: "boundedZstdThenWireBudgetThenFixedStructuralMapper",
       failurePolicy: "branchBuildManifestAndZstdStageCodeNoValue",
       outputPolicy: "aggregateCountsAndBytesOnlyNoPathsObjectsOrRawData",
@@ -183,6 +185,7 @@ extension ManifestStructurePlan {
       release: release,
       category: category,
       schemaBaseline: schemaBaseline,
+      maximumZstdWindowLog: maximumZstdWindowLog,
       inspectionPolicy: inspectionPolicy,
       failurePolicy: failurePolicy,
       outputPolicy: outputPolicy,
