@@ -1,6 +1,6 @@
 # 当前研发状态
 
-更新时间：2026-08-19
+更新时间：2026-08-20
 
 ## 已完成
 
@@ -50,6 +50,7 @@
 44. manifest response metadata discovery：独立 plan/gate 把 observed origin/path pin、manifest ID single-component 规则、request template 和 response-header-only 停止绑定到 policy `32809f02…ff8b`。第三个 GET 只接收 exact final URL/200 和 Content-Type/Encoding/Length metadata，在 body 交付前取消；unknown header 只输出 SHA classification，receipt 不含 manifest ID/path/header value/body。5 项 mock 通过后，一次受控 live 观测到 `application/octet-stream`、encoding absent、length `8,521,303`、request path SHA `ce154736…fea8`且 `responseBodyAccepted=false`。
 45. bounded manifest body discovery：独立 plan/gate 再绑定 fresh build compressed_size、request path SHA、exact octet-stream/encoding/Content-Length；body 只在内存中逐 chunk 计数并计算 SHA-256，short/extra/header mismatch 均拒绝。receipt 只含 SHA/size/magic kind，不落盘、不解压、不请求 payload。policy `e253f675…7dc3`；5 项 mock 后的一次受控 live 返回 exact `8,521,303` bytes、SHA `ca70fab4…04c82` 和 `zstdStandardFrame`，随后丢弃 Data。
 46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v8/v9 确认 `chunkInfo f7 w2`共107,480次、全32-byte lowerHex。v10 升为 profile revision2/observed CN structural v2，一次受控 live 完整通过：2,673 files、107,480 refs、107,325 unique objects，decompressed `15,913,977` bytes / SHA `e5b3a018…96fea`，未进 Registry/payload。
+47. 可见 macOS 状态 Demo：新增 `MacGameBridgeStatus` SwiftUI executable、三页原生侧边栏界面、本机只读 `SystemProbe` 刷新、离线国服快照指标和交付路线。`script/build_and_run.sh` 会构建真实 `.app` 并启动，Codex `Run` 操作与之共用；界面显式标注未下载、未安装、未启动。
 
 ## 真实状态
 
@@ -87,9 +88,10 @@
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
-- `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe`、`bridge-catalog` 和非产品采样 executable `bridge-manifest-sample`，尚无图形应用包。
+- `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridgeStatus`；后者已由项目脚本封装为 `.app` 并成功启动。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：43 个测试套件、331 项测试全部通过；原有 request/header/shape/value/cancel/redaction 覆盖保持；新增 field7 hardcoded wire tag、scanner wire/duplicate/size、v1/v2 baseline 双向拒绝、opaque metadata conflict 与 live façade v2 验证。测试本身不触网；当前最新 live 证据仍停在 v9 field shape，v10 尚未 live。既有 fixture-loader FD 时序测试在部分 full 中偶发波动，隔离与后续 full 通过。
+- `env -u PROTOC_PATH swift test`：44 个测试套件、333 项测试全部通过；新增 2 项状态 Demo 测试锁定受审核的清单聚合值，并防止界面把下载/启动误标为已完成。测试本身不触网；当前最新 live 证据为已完整通过的 observed CN v2/v10 structural summary。
+- `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge Status.app`；已实际检查概览、本机环境和路线图三页，进程保持运行。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 

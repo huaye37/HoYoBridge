@@ -37,7 +37,7 @@
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1、sealed tree 发布/复用和 catalog-bound `reopenInstalled`；后续负责 GC 和运行时版本管理。
 10. Launcher 层：当前完成 `MGBCURRENT` v1、首次发布、exact CAS、rollback，以及 current resolve/重启恢复；后续负责紧邻启动的复验与实际启动。
-11. UI 层：核心稳定后再引入原生 macOS 图形界面。
+11. UI 层：已有独立 `MacGameBridgeStatus` SwiftUI executable，只读展示已审核的国服清单聚合快照、本机 `SystemProbe` 结果和交付路线。它不注入 manifest live sampler、不下载游戏，也不具有安装或启动权限。
 
 ## 代码生成验证门
 

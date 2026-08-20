@@ -12,6 +12,7 @@ let package = Package(
     .executable(name: "bridge-probe", targets: ["BridgeProbe"]),
     .executable(name: "bridge-catalog", targets: ["BridgeCatalog"]),
     .executable(name: "bridge-manifest-sample", targets: ["BridgeManifestSample"]),
+    .executable(name: "MacGameBridgeStatus", targets: ["BridgeStatus"]),
   ],
   dependencies: [
     .package(
@@ -46,6 +47,7 @@ let package = Package(
       name: "BridgeManifestSample",
       dependencies: ["ManifestSamplingCore", "BridgeCore"]
     ),
+    .executableTarget(name: "BridgeStatus", dependencies: ["BridgeCore"]),
     .target(
       name: "CZstdTestSupport",
       dependencies: [.product(name: "libzstd", package: "zstd")],
@@ -66,5 +68,6 @@ let package = Package(
       name: "ManifestSamplingCoreTests",
       dependencies: ["ManifestSamplingCore"]
     ),
+    .testTarget(name: "BridgeStatusTests", dependencies: ["BridgeStatus"]),
   ]
 )
