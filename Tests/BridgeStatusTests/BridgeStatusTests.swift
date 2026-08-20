@@ -44,6 +44,32 @@ struct BridgeStatusTests {
     #expect(plan.readiness(freeDiskBytes: .max) == .unknown)
   }
 
+  @Test("install volume selection remains a read-only preview")
+  func installVolumeSelection() throws {
+    let selection = try InstallVolumeProbe.inspect(
+      FileManager.default.homeDirectoryForCurrentUser,
+      isDefaultPreview: true
+    )
+
+    #expect(selection.isDefaultPreview)
+    #expect(selection.freeDiskBytes > 0)
+    #expect(!selection.directoryName.isEmpty)
+    #expect(
+      DownloadSpacePlan.genshinOfficialCNInitialInstall.readiness(
+        freeDiskBytes: selection.freeDiskBytes
+      ) != .unknown)
+  }
+
+  @Test("install volume probe rejects non-file locations")
+  func rejectsRemoteInstallLocation() {
+    #expect(throws: InstallVolumeProbeError.invalidLocation) {
+      try InstallVolumeProbe.inspect(
+        #require(URL(string: "https://example.com/install")),
+        isDefaultPreview: false
+      )
+    }
+  }
+
   @Test("demo states do not imply download or launch completion")
   func honestDeliveryStates() {
     let states = Dictionary(

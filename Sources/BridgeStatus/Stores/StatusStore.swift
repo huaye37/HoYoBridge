@@ -5,6 +5,8 @@ import Foundation
 final class StatusStore: ObservableObject {
   @Published private(set) var report: CapabilityReport?
   @Published private(set) var isRefreshing = false
+  @Published private(set) var installLocation: InstallVolumeSelection?
+  @Published private(set) var installLocationError: String?
 
   func refresh() async {
     guard !isRefreshing else { return }
@@ -13,6 +15,31 @@ final class StatusStore: ObservableObject {
       SystemProbe().capture()
     }.value
     report = captured
+    refreshInstallLocation()
     isRefreshing = false
+  }
+
+  func selectInstallLocation(_ url: URL) {
+    do {
+      installLocation = try InstallVolumeProbe.inspect(url, isDefaultPreview: false)
+      installLocationError = nil
+    } catch {
+      installLocationError = "无法只读检查所选位置。"
+    }
+  }
+
+  private func refreshInstallLocation() {
+    let currentURL = installLocation?.url ?? FileManager.default.homeDirectoryForCurrentUser
+    let isDefaultPreview = installLocation?.isDefaultPreview ?? true
+    do {
+      installLocation = try InstallVolumeProbe.inspect(
+        currentURL,
+        isDefaultPreview: isDefaultPreview
+      )
+      installLocationError = nil
+    } catch {
+      installLocation = nil
+      installLocationError = "无法只读检查当前位置。"
+    }
   }
 }

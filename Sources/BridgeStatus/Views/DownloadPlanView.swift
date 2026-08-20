@@ -10,6 +10,7 @@ struct DownloadPlanView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         header
+        installLocationCard
         readinessCard
         breakdownCard
         contentCard
@@ -19,6 +20,35 @@ struct DownloadPlanView: View {
       .frame(maxWidth: 900, alignment: .leading)
     }
     .navigationTitle("下载计划")
+  }
+
+  private var installLocationCard: some View {
+    HStack(spacing: 14) {
+      Image(systemName: "externaldrive")
+        .font(.title2)
+        .foregroundStyle(.blue)
+        .frame(width: 30)
+
+      VStack(alignment: .leading, spacing: 4) {
+        Text(locationTitle)
+          .font(.headline)
+        Text(locationDetail)
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+      }
+
+      Spacer()
+
+      Button {
+        if let url = InstallFolderPicker.choose(startingAt: store.installLocation?.url) {
+          store.selectInstallLocation(url)
+        }
+      } label: {
+        Label("选择位置…", systemImage: "folder.badge.plus")
+      }
+    }
+    .padding(16)
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
   }
 
   private var header: some View {
@@ -55,7 +85,7 @@ struct DownloadPlanView: View {
           .foregroundStyle(readinessColor)
       }
 
-      if let freeDiskBytes = store.report?.freeDiskBytes, let required = plan.requiredPeakBytes {
+      if let freeDiskBytes = selectedFreeDiskBytes, let required = plan.requiredPeakBytes {
         ProgressView(value: min(Double(freeDiskBytes) / Double(required), 1))
           .tint(readinessColor)
         HStack {
@@ -159,7 +189,27 @@ struct DownloadPlanView: View {
   }
 
   private var readiness: DownloadSpaceReadiness {
-    plan.readiness(freeDiskBytes: store.report?.freeDiskBytes)
+    plan.readiness(freeDiskBytes: selectedFreeDiskBytes)
+  }
+
+  private var selectedFreeDiskBytes: UInt64? {
+    store.installLocation?.freeDiskBytes ?? store.report?.freeDiskBytes
+  }
+
+  private var locationTitle: String {
+    guard let location = store.installLocation else { return "安装位置待检测" }
+    return location.isDefaultPreview ? "默认预览位置" : "已选位置"
+  }
+
+  private var locationDetail: String {
+    if let error = store.installLocationError {
+      return error
+    }
+    guard let location = store.installLocation else {
+      return "尚未获取磁盘容量。"
+    }
+    return
+      "\(location.directoryName) · \(location.volumeName) · 可用 \(StatusFormatting.bytes(location.freeDiskBytes))"
   }
 
   private var readinessTitle: String {
