@@ -49,7 +49,7 @@
 43. manifest origin discovery：独立 plan/command/gate 只重跑 fresh branches + getBuild，然后从 origin-only reference 失败关闭验证 HTTPS/lowercase ASCII DNS/no IP/no port/no credential/no query/no fragment/no dot-segment 的 bounded prefix；receipt 只输出 safe origin、path component count/SHA，以 no-manifest/no-payload 硬停止。v1 以 `semantic-value-rejected` 停止，v2 定位为 `build-download-reference-rejected`；两次都只执行两个 GET，没有 receipt/第三请求。v3 只消费 exact shape/report、fresh tag、unique game 与 url_prefix，一次受控 live 成功返回 `https://autopatchcn.yuanshen.com`、5 个 path components 和 path SHA `ea1f952a…0485`，随后停止，未访问 manifest/payload。
 44. manifest response metadata discovery：独立 plan/gate 把 observed origin/path pin、manifest ID single-component 规则、request template 和 response-header-only 停止绑定到 policy `32809f02…ff8b`。第三个 GET 只接收 exact final URL/200 和 Content-Type/Encoding/Length metadata，在 body 交付前取消；unknown header 只输出 SHA classification，receipt 不含 manifest ID/path/header value/body。5 项 mock 通过后，一次受控 live 观测到 `application/octet-stream`、encoding absent、length `8,521,303`、request path SHA `ce154736…fea8`且 `responseBodyAccepted=false`。
 45. bounded manifest body discovery：独立 plan/gate 再绑定 fresh build compressed_size、request path SHA、exact octet-stream/encoding/Content-Length；body 只在内存中逐 chunk 计数并计算 SHA-256，short/extra/header mismatch 均拒绝。receipt 只含 SHA/size/magic kind，不落盘、不解压、不请求 payload。policy `e253f675…7dc3`；5 项 mock 后的一次受控 live 返回 exact `8,521,303` bytes、SHA `ca70fab4…04c82` 和 `zstdStandardFrame`，随后丢弃 Data。
-46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v1–v7 逐层通过 transport/zstd 并定位 schema drift，v8 live 确认为 `chunkInfo f7 w2`。v9 正常 scanner 仍拒绝，diagnostic-only 只统计 count/min/max/byte-class，policy `9acae25d…5ee701`。
+46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v8/v9 确认 `chunkInfo f7 w2`共107,480次、全32-byte lowerHex。v10 升为 profile revision2/observed CN structural v2，以 `opaque_hash` 保留并参与 object conflict，不宣称哈希语义，policy `7ede9ed4…c5d382`。
 
 ## 真实状态
 
@@ -88,7 +88,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前产品为 `BridgeCore`、`bridge-probe`、`bridge-catalog` 和非产品采样 executable `bridge-manifest-sample`，尚无图形应用包。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：43 个测试套件、329 项测试全部通过；fixture loader 9项覆盖 pinned local byte loading；A0/A1/A1b 与 branches/getBuild/origin/metadata/body 各层保持原有 request/header/shape/value/cancel/redaction 覆盖；structure-specific sampling 4 项覆盖独立 plan/gate、owned Data inspector、聚合 receipt、inspector fail-stop 与三阶段 transport safe code，BridgeCore façade 2 项覆盖真实 zstd+protobuf happy path 与 identity/decompression/wire/structural 错误分类。测试本身不触网；首次 structure live 在解压前失败关闭，没有 structure/payload receipt。
+- `env -u PROTOC_PATH swift test`：43 个测试套件、331 项测试全部通过；原有 request/header/shape/value/cancel/redaction 覆盖保持；新增 field7 hardcoded wire tag、scanner wire/duplicate/size、v1/v2 baseline 双向拒绝、opaque metadata conflict 与 live façade v2 验证。测试本身不触网；当前最新 live 证据仍停在 v9 field shape，v10 尚未 live。既有 fixture-loader FD 时序测试在部分 full 中偶发波动，隔离与后续 full 通过。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
@@ -99,5 +99,5 @@
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
 3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
-4. 用预构建 binary 和 v9 field7 shape diagnostic policy 受控重试一次；根据 count/length/class 搜寻或获取当前脱敏 schema 证据。在字段语义和许可来源确认前，generated proto/mapper 仍不新增 field 7。
+4. 用预构建 binary 和 v10 observed-CN-v2 policy 受控重试一次；成功只记录 decompressed SHA/size、wire counts 与 chunk summary，不输出 field7 values、不进 Registry、不请求 payload。
 5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。

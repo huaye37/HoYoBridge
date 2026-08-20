@@ -13,6 +13,7 @@ package struct ManifestStructurePlan: Encodable, Equatable, Sendable {
   package let schemaBaseline: String
   package let maximumZstdWindowLog: UInt32
   package let manifestContentTypePolicy: String
+  package let chunkInfoField7Policy: String
   package let inspectionPolicy: String
   package let failurePolicy: String
   package let outputPolicy: String
@@ -143,14 +144,15 @@ enum ManifestStructureDiscoveryProfile {
       policySHA256: "",
       bodyPlan: ManifestBodyDiscoveryProfile.plan,
       expectedCompressedBodySHA256: expectedCompressedBodySHA256,
-      profileRevision: 1,
+      profileRevision: 2,
       release: "genshinOfficialCN",
       category: "game",
-      schemaBaseline: "yaagl-ca78abc-sophon-protobuf-structural-v1",
+      schemaBaseline: "mgb-observed-cn-sophon-protobuf-structural-v2",
       maximumZstdWindowLog: 24,
       manifestContentTypePolicy: "applicationOctetStreamWithAtMostFourBoundedASCIIParameters",
+      chunkInfoField7Policy: "requiredLowercaseHex32OpaqueNoIntegrityClaim",
       inspectionPolicy: "boundedZstdThenWireBudgetThenFixedStructuralMapper",
-      failurePolicy: "branchBuildManifestHeaderZstdWireTagAndField7ShapeCodeNoValue",
+      failurePolicy: "branchBuildManifestHeaderZstdWireAndStructuralCodeNoValue",
       outputPolicy: "aggregateCountsAndBytesOnlyNoPathsObjectsOrRawData",
       stopPolicy: "structureReceiptOnlyNoRegistryNoPayload"
     )
@@ -189,6 +191,7 @@ extension ManifestStructurePlan {
       schemaBaseline: schemaBaseline,
       maximumZstdWindowLog: maximumZstdWindowLog,
       manifestContentTypePolicy: manifestContentTypePolicy,
+      chunkInfoField7Policy: chunkInfoField7Policy,
       inspectionPolicy: inspectionPolicy,
       failurePolicy: failurePolicy,
       outputPolicy: outputPolicy,

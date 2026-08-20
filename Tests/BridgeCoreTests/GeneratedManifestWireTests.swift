@@ -13,6 +13,11 @@ struct GeneratedManifestWireTests {
     #expect(chunk.files[0].filename == "x")
     #expect(try chunk.serializedData() == chunkVector)
 
+    let field7Vector = Data([0x0A, 0x05, 0x12, 0x03, 0x3A, 0x01, 0x63])
+    let field7 = try Manifest(serializedBytes: field7Vector)
+    #expect(field7.files[0].chunks[0].opaqueHash == "c")
+    #expect(try field7.serializedData() == field7Vector)
+
     let ldiffVector = Data([
       0x0A, 0x0A, 0x22, 0x08, 0x0A, 0x01, 0x73, 0x12,
       0x03, 0x0A, 0x01, 0x70, 0x12, 0x0A, 0x0A, 0x01,
@@ -34,6 +39,7 @@ struct GeneratedManifestWireTests {
     chunk.compressedSize = 10
     chunk.uncompressedSize = 20
     chunk.xxhash = 42
+    chunk.opaqueHash = String(repeating: "c", count: 32)
 
     var file = FileInfo()
     file.filename = "Game/Data.bin"
@@ -50,6 +56,7 @@ struct GeneratedManifestWireTests {
     #expect(decoded == manifest)
     #expect(decoded.files[0].chunks[0].chunkID == "chunk-a")
     #expect(decoded.files[0].chunks[0].xxhash == 42)
+    #expect(decoded.files[0].chunks[0].opaqueHash == String(repeating: "c", count: 32))
   }
 
   @Test

@@ -11,13 +11,15 @@ struct SemanticChunkObject: Equatable, Sendable {
   let uncompressedBytes: UInt64
   let uncompressedMD5: String
   let compressedXXHash: UInt64
+  let wireField7OpaqueHash: String?
 
   init(
     id: String,
     compressedBytes: UInt64,
     uncompressedBytes: UInt64,
     uncompressedMD5: String,
-    compressedXXHash: UInt64
+    compressedXXHash: UInt64,
+    wireField7OpaqueHash: String? = nil
   ) throws {
     _ = try ManifestReferenceID(id)
     guard compressedBytes > 0, uncompressedBytes > 0,
@@ -25,11 +27,21 @@ struct SemanticChunkObject: Equatable, Sendable {
     else {
       throw ManifestAdapterError.invalidManifest
     }
+    if let wireField7OpaqueHash {
+      guard wireField7OpaqueHash.utf8.count == 32,
+        wireField7OpaqueHash.utf8.allSatisfy({
+          (48...57).contains($0) || (97...102).contains($0)
+        })
+      else {
+        throw ManifestAdapterError.invalidManifest
+      }
+    }
     self.id = id
     self.compressedBytes = compressedBytes
     self.uncompressedBytes = uncompressedBytes
     self.uncompressedMD5 = md5
     self.compressedXXHash = compressedXXHash
+    self.wireField7OpaqueHash = wireField7OpaqueHash
   }
 }
 

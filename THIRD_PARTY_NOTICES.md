@@ -53,3 +53,5 @@ bridge exposes decompression only; compression helpers exist only in the test ta
 The original provenance comments in both schema files are retained. In particular,
 `manifest_ldiff.proto` states that its source was a Lightczx contribution associated with
 `DGP-Studio/Snap.Hutao/issues/2446` and records YAAGL's MIT-license assumption for that comment.
+MacGameBridge locally adds `ChunkInfo` field 7 to `manifest.proto` under an explicitly separate
+observed-CN-v2 comment; that local field name and validation policy are not attributed to YAAGL.

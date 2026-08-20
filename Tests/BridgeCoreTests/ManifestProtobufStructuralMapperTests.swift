@@ -31,6 +31,32 @@ struct ManifestProtobufStructuralMapperTests {
   }
 
   @Test
+  func bindsObservedCNField7WithoutInventingHashSemantics() throws {
+    var observed = chunkManifest(xxhashes: [42])
+    observed.files[0].chunks[0].opaqueHash = String(repeating: "c", count: 32)
+    let observedArtifact = try chunkArtifact(observed, id: "mapper-cn-field7")
+    let mapped = try mapChunk(
+      observedArtifact,
+      schemaBaseline: ManifestProtobufStructuralMapper.observedCNChunkSchemaBaseline
+    )
+    #expect(
+      mapped.candidate.files[0].references[0].object.wireField7OpaqueHash
+        == String(repeating: "c", count: 32))
+    #expect(mapped.validated.objects[0].wireField7OpaqueHash == String(repeating: "c", count: 32))
+
+    #expect(throws: ManifestAdapterError.schemaDrift) {
+      try mapChunk(observedArtifact)
+    }
+    let legacy = try chunkArtifact(chunkManifest(xxhashes: [42]), id: "mapper-v1-no-field7")
+    #expect(throws: ManifestAdapterError.schemaDrift) {
+      try mapChunk(
+        legacy,
+        schemaBaseline: ManifestProtobufStructuralMapper.observedCNChunkSchemaBaseline
+      )
+    }
+  }
+
+  @Test
   func selectsExactAAndBSourcesAndDeletionGroups() throws {
     let manifest = try ldiffManifest()
     let artifact = try ldiffArtifact(manifest, id: "mapper-ldiff-selection")
@@ -284,12 +310,13 @@ struct ManifestProtobufStructuralMapperTests {
   )
 
   private func mapChunk(
-    _ artifact: DecompressedArtifact
+    _ artifact: DecompressedArtifact,
+    schemaBaseline: String = ManifestProtobufStructuralMapper.requiredSchemaBaseline
   ) throws -> ManifestProtobufStructuralChunkCapability {
     try ManifestProtobufStructuralMapper.mapChunk(
       artifact.capability,
       expectedManifestReference: artifact.reference,
-      schemaBaseline: baseline()
+      schemaBaseline: baseline(schemaBaseline)
     )
   }
 
@@ -516,8 +543,10 @@ struct ManifestProtobufStructuralMapperTests {
     )
   }
 
-  private func baseline() throws -> ManifestSchemaBaseline {
-    try ManifestSchemaBaseline(ManifestProtobufStructuralMapper.requiredSchemaBaseline)
+  private func baseline(
+    _ value: String = ManifestProtobufStructuralMapper.requiredSchemaBaseline
+  ) throws -> ManifestSchemaBaseline {
+    try ManifestSchemaBaseline(value)
   }
 
   private func md5(_ character: Character) -> String {

@@ -32,10 +32,10 @@ struct ManifestLiveChunkInspectorTests {
         compressedSHA256: String(repeating: "0", count: 64),
         compressedByteSize: UInt64(valid.count),
         manifestID: "live-inspector",
-        profileRevision: 1,
+        profileRevision: 2,
         release: "genshinOfficialCN",
         category: "game",
-        schemaBaseline: "yaagl-ca78abc-sophon-protobuf-structural-v1"
+        schemaBaseline: "mgb-observed-cn-sophon-protobuf-structural-v2"
       )
     }
     #expect(throws: ManifestLiveChunkInspectionError.zstdInvalidFrame) {
@@ -62,14 +62,7 @@ struct ManifestLiveChunkInspectorTests {
     ) {
       try inspect(try compress(Data([0x0A, 0x02, 0x30, 0x01])))
     }
-    #expect(
-      throws: ManifestLiveChunkInspectionError.wireChunkInfoField7(
-        occurrenceCount: 1,
-        minimumByteLength: 4,
-        maximumByteLength: 4,
-        valueClass: "lowerHex"
-      )
-    ) {
+    #expect(throws: ManifestLiveChunkInspectionError.structuralRejected) {
       try inspect(
         try compress(Data([0x0A, 0x08, 0x12, 0x06, 0x3A, 0x04, 0x61, 0x62, 0x63, 0x64]))
       )
@@ -106,10 +99,10 @@ struct ManifestLiveChunkInspectorTests {
       compressedSHA256: sha256(compressed),
       compressedByteSize: UInt64(compressed.count),
       manifestID: "live-inspector",
-      profileRevision: 1,
+      profileRevision: 2,
       release: "genshinOfficialCN",
       category: "game",
-      schemaBaseline: "yaagl-ca78abc-sophon-protobuf-structural-v1"
+      schemaBaseline: "mgb-observed-cn-sophon-protobuf-structural-v2"
     )
   }
 
@@ -121,6 +114,7 @@ struct ManifestLiveChunkInspectorTests {
     chunk.uncompressedSize = 4
     chunk.md5 = String(repeating: "a", count: 32)
     chunk.xxhash = 0
+    chunk.opaqueHash = String(repeating: "c", count: 32)
 
     var file = FileInfo()
     file.filename = "asset.bin"

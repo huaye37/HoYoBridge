@@ -199,6 +199,12 @@ v8 live 定位为 `chunkInfo` field 7 / wire type 2。v9 的正常 scanner 仍�
 diagnostic 重扫描允许该一个 field，并在其他 schema/budget 仍完整通过时输出 occurrence count、
 min/max byte length 和无值 byte-class。policy 为
 `9acae25d3980ee16e67ae6cf2bbbe773c7706a7129da641b80ba34d87b5ee701`。
+v9 live 确认 field 7 在 107,480 个 chunk 中均为 32-byte lowercase hex，且 diagnostic 容忍后
+无其他 drift。v10 删除临时 field7 diagnostic 双路径，正式 scanner 读取 singular string field 7；
+mapper 由 baseline 决定 v1 必须 absent、observed CN v2 必须 lowercase-hex32。opaque claim 参与 object
+metadata equality，但无算法或 checked-bytes 语义。v10 plan 使用 profile revision 2、baseline
+`mgb-observed-cn-sophon-protobuf-structural-v2` 与 policy
+`7ede9ed410cda836ac9ec2a43e2a5c33e7cf82e3d071bb8885dbf3ccccc5d382`。
 
 ## Manifest zstd 字节门
 

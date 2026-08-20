@@ -55,12 +55,6 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
   case manifestZstdTrailingData
   case manifestZstdDecoderRejected
   case manifestWireSchemaDrift(messageKind: String, fieldNumber: UInt64, wireType: UInt8)
-  case manifestWireChunkInfoField7(
-    occurrenceCount: UInt64,
-    minimumByteLength: UInt64,
-    maximumByteLength: UInt64,
-    valueClass: String
-  )
   case manifestWireInvalid
   case manifestWireResourceLimit
   case manifestStructuralRejected
@@ -114,13 +108,6 @@ package enum ManifestSamplingError: Error, Equatable, Sendable {
     case .manifestZstdDecoderRejected: "manifest-zstd-decoder-rejected"
     case .manifestWireSchemaDrift(let messageKind, let fieldNumber, let wireType):
       "manifest-wire-schema-drift-\(messageKind)-f\(fieldNumber)-w\(wireType)"
-    case .manifestWireChunkInfoField7(
-      let occurrenceCount,
-      let minimumByteLength,
-      let maximumByteLength,
-      let valueClass
-    ):
-      "manifest-wire-chunkInfo-f7-w2-count\(occurrenceCount)-min\(minimumByteLength)-max\(maximumByteLength)-\(valueClass)"
     case .manifestWireInvalid: "manifest-wire-invalid"
     case .manifestWireResourceLimit: "manifest-wire-resource-limit"
     case .manifestStructuralRejected: "manifest-structural-rejected"

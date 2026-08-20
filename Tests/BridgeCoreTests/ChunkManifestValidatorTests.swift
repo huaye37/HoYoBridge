@@ -67,7 +67,13 @@ struct ChunkManifestValidatorTests {
     let conflict = try object(id: "shared", compressed: 5, uncompressed: 4)
     let xxhashConflict = try object(
       id: "shared", compressed: 4, uncompressed: 4, xxhash: .max)
-    for candidate in [conflict, xxhashConflict] {
+    let field7Conflict = try object(
+      id: "shared",
+      compressed: 4,
+      uncompressed: 4,
+      field7: String(repeating: "c", count: 32)
+    )
+    for candidate in [conflict, xxhashConflict, field7Conflict] {
       #expect(throws: ManifestAdapterError.invalidManifest) {
         try validate([
           file("a", bytes: 4, references: [reference(original, at: 0)]),
@@ -187,6 +193,27 @@ struct ChunkManifestValidatorTests {
       uncompressedMD5: String(repeating: "A", count: 32), compressedXXHash: 0)
     #expect(uppercase.uncompressedMD5 == md5)
     #expect(uppercase.compressedXXHash == 0)
+    let observed = try SemanticChunkObject(
+      id: "observed",
+      compressedBytes: 1,
+      uncompressedBytes: 1,
+      uncompressedMD5: md5,
+      compressedXXHash: 0,
+      wireField7OpaqueHash: String(repeating: "c", count: 32)
+    )
+    #expect(observed.wireField7OpaqueHash == String(repeating: "c", count: 32))
+    for invalidField7 in ["bad", String(repeating: "C", count: 32)] {
+      #expect(throws: ManifestAdapterError.invalidManifest) {
+        try SemanticChunkObject(
+          id: "observed",
+          compressedBytes: 1,
+          uncompressedBytes: 1,
+          uncompressedMD5: md5,
+          compressedXXHash: 0,
+          wireField7OpaqueHash: invalidField7
+        )
+      }
+    }
 
     for id in [
       "", " leading", "trailing ", "e\u{301}", "line\n",
@@ -242,11 +269,15 @@ struct ChunkManifestValidatorTests {
     id: String,
     compressed: UInt64,
     uncompressed: UInt64,
-    xxhash: UInt64? = nil
+    xxhash: UInt64? = nil,
+    field7: String? = nil
   ) throws -> SemanticChunkObject {
     try SemanticChunkObject(
       id: id, compressedBytes: compressed, uncompressedBytes: uncompressed,
-      uncompressedMD5: md5, compressedXXHash: xxhash ?? UInt64(id.utf8.count))
+      uncompressedMD5: md5,
+      compressedXXHash: xxhash ?? UInt64(id.utf8.count),
+      wireField7OpaqueHash: field7
+    )
   }
 
   private func reference(

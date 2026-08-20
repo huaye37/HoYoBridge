@@ -38,6 +38,8 @@ extension ManifestProtobufStructuralLdiffCapability: ManifestReplayRedactedValue
 
 enum ManifestProtobufStructuralMapper {
   static let requiredSchemaBaseline = "yaagl-ca78abc-sophon-protobuf-structural-v1"
+  static let observedCNChunkSchemaBaseline =
+    "mgb-observed-cn-sophon-protobuf-structural-v2"
 
   static func mapChunk(
     _ capability: ManifestZstdDecompressedCapability,
@@ -51,6 +53,7 @@ enum ManifestProtobufStructuralMapper {
       schemaBaseline: schemaBaseline
     )
     let receipt = try scan(capability)
+    let requiresField7 = schemaBaseline.value == observedCNChunkSchemaBaseline
     return try normalizeErrors {
       let manifest: Manifest = try decode(capability.data)
       try requireNoUnknownFields(manifest)
@@ -78,12 +81,26 @@ enum ManifestProtobufStructuralMapper {
           try counts.addChunk()
           try counts.addString(chunk.chunkID)
           try counts.addString(chunk.md5)
+          try counts.addString(chunk.opaqueHash)
+          let wireField7OpaqueHash: String?
+          if requiresField7 {
+            guard !chunk.opaqueHash.isEmpty else {
+              throw ManifestAdapterError.schemaDrift
+            }
+            wireField7OpaqueHash = chunk.opaqueHash
+          } else {
+            guard chunk.opaqueHash.isEmpty else {
+              throw ManifestAdapterError.schemaDrift
+            }
+            wireField7OpaqueHash = nil
+          }
           let object = try SemanticChunkObject(
             id: chunk.chunkID,
             compressedBytes: UInt64(chunk.compressedSize),
             uncompressedBytes: UInt64(chunk.uncompressedSize),
             uncompressedMD5: chunk.md5,
-            compressedXXHash: chunk.xxhash
+            compressedXXHash: chunk.xxhash,
+            wireField7OpaqueHash: wireField7OpaqueHash
           )
           references.append(
             SemanticChunkReference(object: object, fileOffset: chunk.offset))
@@ -288,7 +305,18 @@ enum ManifestProtobufStructuralMapper {
     schemaBaseline: ManifestSchemaBaseline
   ) throws {
     try Task.checkCancellation()
-    guard schemaBaseline.value == requiredSchemaBaseline else {
+    let acceptsBaseline: Bool
+    switch kind {
+    case .chunkManifest:
+      acceptsBaseline =
+        schemaBaseline.value == requiredSchemaBaseline
+        || schemaBaseline.value == observedCNChunkSchemaBaseline
+    case .diffManifest:
+      acceptsBaseline = schemaBaseline.value == requiredSchemaBaseline
+    default:
+      acceptsBaseline = false
+    }
+    guard acceptsBaseline else {
       throw ManifestAdapterError.schemaDrift
     }
     guard capability.compressedArtifactIdentity.kind == kind,

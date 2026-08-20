@@ -382,6 +382,13 @@ Hi3Helper Sophon proto 都没有 field 7，因此 v9 不将它加入 generated s
 只容忍该一个 field 以统计 occurrence count、min/max length 和 byte class，任何其他 drift 仍失败；
 不输出 field value/hash/offset。policy 为
 `9acae25d3980ee16e67ae6cf2bbbe773c7706a7129da641b80ba34d87b5ee701`。
+v9 live 返回 field 7 occurrence `107,480`、min/max length `32/32`、class `lowerHex`，且 diagnostic
+容忍后没有其他 drift。v10 将该观测锁为独立
+`mgb-observed-cn-sophon-protobuf-structural-v2` baseline：本地 proto 增加 `string opaque_hash = 7`，
+v2 mapper 要求每个 chunk 的值精确为 32-byte lowercase hex，v1 mapper 则要求缺失。
+`SemanticChunkObject.wireField7OpaqueHash` 参与相同 object ID 的 metadata conflict 检查，但不把它命名
+为 MD5/XXHash、不验证 chunk bytes。profile revision 升为 `2`，v10 policy 为
+`7ede9ed410cda836ac9ec2a43e2a5c33e7cf82e3d071bb8885dbf3ccccc5d382`。
 
 ## Canonical descriptor-only decoder
 

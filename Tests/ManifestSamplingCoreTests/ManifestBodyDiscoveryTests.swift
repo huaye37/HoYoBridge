@@ -190,17 +190,20 @@ struct ManifestBodyDiscoveryTests {
     #expect(output == expected)
     #expect(
       plan.policySHA256
-        == "9acae25d3980ee16e67ae6cf2bbbe773c7706a7129da641b80ba34d87b5ee701")
+        == "7ede9ed410cda836ac9ec2a43e2a5c33e7cf82e3d071bb8885dbf3ccccc5d382")
     #expect(
       plan.expectedCompressedBodySHA256
         == ManifestStructureDiscoveryProfile.expectedCompressedBodySHA256)
     #expect(plan.stopPolicy == "structureReceiptOnlyNoRegistryNoPayload")
     #expect(plan.maximumZstdWindowLog == 24)
+    #expect(plan.profileRevision == 2)
+    #expect(plan.schemaBaseline == "mgb-observed-cn-sophon-protobuf-structural-v2")
+    #expect(plan.chunkInfoField7Policy == "requiredLowercaseHex32OpaqueNoIntegrityClaim")
     #expect(
       plan.manifestContentTypePolicy
         == "applicationOctetStreamWithAtMostFourBoundedASCIIParameters")
     #expect(
-      plan.failurePolicy == "branchBuildManifestHeaderZstdWireTagAndField7ShapeCodeNoValue")
+      plan.failurePolicy == "branchBuildManifestHeaderZstdWireAndStructuralCodeNoValue")
     #expect(!(ManifestStructurePlan.self is any Decodable.Type))
     #expect(BodySamplingURLProtocol.requests.isEmpty)
 
@@ -413,10 +416,10 @@ private struct SyntheticBodyStructuralInspector: ManifestBodyStructurallyInspect
       input.compressedSHA256 == sha256(bodyFixture),
       input.byteSize == UInt64(bodyFixture.count),
       input.manifestID == bodyManifestID,
-      input.profileRevision == 1,
+      input.profileRevision == 2,
       input.release == "genshinOfficialCN",
       input.category == "game",
-      input.schemaBaseline == "yaagl-ca78abc-sophon-protobuf-structural-v1"
+      input.schemaBaseline == "mgb-observed-cn-sophon-protobuf-structural-v2"
     else {
       throw ManifestSamplingError.manifestStructuralRejected
     }

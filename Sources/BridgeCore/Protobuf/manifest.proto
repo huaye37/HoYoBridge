@@ -2,6 +2,8 @@
   Vendored from yaagl/yet-another-anime-game-launcher at
   ca78abc29c2fc236261d088c6907d28cab6e9476 under that repository's MIT license.
   See LICENSES/YAAGL-MIT.txt. Original provenance comment retained below.
+  ChunkInfo field 7 is a local MacGameBridge extension based only on the
+  redacted CN wire observation documented in docs/MANIFEST_ADAPTER.md.
 */
 /*
 	Information kindly provided by EternalStudentDesuKa
@@ -27,4 +29,5 @@ message ChunkInfo {
 	uint32 compressed_size = 4;   // Size of the compressed chunk
 	uint32 uncompressed_size = 5; // Size of the uncompressed chunk
 	uint64 xxhash = 6;            // Xxhash checksum of the compressed chunk data
+	string opaque_hash = 7;       // Observed as 32 lowercase hex bytes; semantics unverified
 }

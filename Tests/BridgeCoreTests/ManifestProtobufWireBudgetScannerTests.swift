@@ -37,6 +37,45 @@ struct ManifestProtobufWireBudgetScannerTests {
   }
 
   @Test
+  func acceptsBoundedChunkInfoField7ButStillRejectsWrongWireAndDuplicates() throws {
+    let valid = try capability(
+      bytes: chunkInfoMessage(stringField(7, String(repeating: "c", count: 32))),
+      kind: .chunkManifest,
+      id: "wire-field7-valid"
+    )
+    #expect(try ManifestProtobufWireBudgetScanner.scan(valid).chunkCount == 1)
+
+    let wrongWire = try capability(
+      bytes: chunkInfoMessage(varintField(7, 1)),
+      kind: .chunkManifest,
+      id: "wire-field7-wrong-wire"
+    )
+    #expect(throws: ManifestProtobufWireScanningError.schemaDrift) {
+      try ManifestProtobufWireBudgetScanner.scan(wrongWire)
+    }
+
+    var duplicate = stringField(7, String(repeating: "c", count: 32))
+    duplicate.append(stringField(7, String(repeating: "d", count: 32)))
+    let duplicateInput = try capability(
+      bytes: chunkInfoMessage(duplicate),
+      kind: .chunkManifest,
+      id: "wire-field7-duplicate"
+    )
+    #expect(throws: ManifestProtobufWireScanningError.schemaDrift) {
+      try ManifestProtobufWireBudgetScanner.scan(duplicateInput)
+    }
+
+    let oversized = try capability(
+      bytes: chunkInfoMessage(stringField(7, String(repeating: "e", count: 33))),
+      kind: .chunkManifest,
+      id: "wire-field7-oversized"
+    )
+    #expect(throws: ManifestProtobufWireScanningError.resourceLimit) {
+      try ManifestProtobufWireBudgetScanner.scan(oversized)
+    }
+  }
+
+  @Test
   func rejectsRootAndNestedUnknownWrongWireAndDuplicateSingular() throws {
     var rootUnknown = messageField(1, Data())
     rootUnknown.append(varintField(99, 0))

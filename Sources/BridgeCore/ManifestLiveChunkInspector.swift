@@ -12,12 +12,6 @@ package enum ManifestLiveChunkInspectionError: Error, Equatable, Sendable {
   case zstdTrailingData
   case zstdDecoderRejected
   case wireSchemaDrift(messageKind: String, fieldNumber: UInt64, wireType: UInt8)
-  case wireChunkInfoField7(
-    occurrenceCount: UInt64,
-    minimumByteLength: UInt64,
-    maximumByteLength: UInt64,
-    valueClass: String
-  )
   case wireInvalid
   case wireResourceLimit
   case structuralRejected
@@ -52,7 +46,7 @@ package enum ManifestLiveChunkInspector {
     try Task.checkCancellation()
     guard release == GameRelease.genshinOfficialCN.rawValue,
       category == ResourceCategory.game.rawValue,
-      schemaBaseline == ManifestProtobufStructuralMapper.requiredSchemaBaseline,
+      schemaBaseline == ManifestProtobufStructuralMapper.observedCNChunkSchemaBaseline,
       profileRevision > 0,
       UInt64(exactly: compressedData.count) == compressedByteSize
     else {
@@ -134,28 +128,6 @@ package enum ManifestLiveChunkInspector {
         throw CancellationError()
       } catch {
         observation = nil
-      }
-      if observation?.messageKind == "chunkInfo",
-        observation?.fieldNumber == 7,
-        observation?.wireType == 2
-      {
-        do {
-          let field7 = try ManifestProtobufWireBudgetScanner.diagnoseChunkInfoField7(
-            decompressed
-          )
-          throw ManifestLiveChunkInspectionError.wireChunkInfoField7(
-            occurrenceCount: field7.occurrenceCount,
-            minimumByteLength: field7.minimumByteLength,
-            maximumByteLength: field7.maximumByteLength,
-            valueClass: field7.valueClass
-          )
-        } catch is CancellationError {
-          throw CancellationError()
-        } catch let error as ManifestLiveChunkInspectionError {
-          throw error
-        } catch {
-          // Fall through to the first-tag-only diagnostic below.
-        }
       }
       throw ManifestLiveChunkInspectionError.wireSchemaDrift(
         messageKind: observation?.messageKind ?? "unknown",
