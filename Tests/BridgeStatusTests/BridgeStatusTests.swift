@@ -85,10 +85,10 @@ struct BridgeStatusTests {
   func runtimeExperimentSnapshot() {
     let runtime = RuntimeExperimentSnapshot.genshinOfficialCN
 
-    #expect(runtime.wineVersion == "11.0")
+    #expect(runtime.wineVersion == "11.0 / 11.4 / 11.8")
     #expect(runtime.dxmtVersion == "0.80")
     #expect(runtime.windowsVersion == "10.0.19045")
-    #expect(runtime.launchAttemptCount == 3)
+    #expect(runtime.launchAttemptCount == 5)
     #expect(runtime.blockerCode == "WDFLDR.SYS missing")
     #expect(!runtime.gameFilesModified)
     #expect(!runtime.systemSettingsModified)
