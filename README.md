@@ -2,7 +2,7 @@
 
 MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运行平台。首期目标是让《原神》国服在 Apple Silicon、macOS 26/27 上具备可持续更新、诊断、回滚和性能对比能力。
 
-当前仓库已有一个可直接启动的原生 macOS 游戏库。2026-08-21，用户已实际确认原版国服《原神》7.0.0 可以通过 `CrossOver 11.0-1 + DXMT 0.80 + Steam 兼容入口` 打开并进入游戏。MacGameBridge 现在可从原生界面一键启动/停止游戏，并在启动前自动应用窗口分辨率、简体中文界面、语音语言、平衡图形档和独立 Wine prefix 参数；运行中界面会显示当前/峰值 RSS、CPU 与兼容层进程数，结束后自动汇总最近一轮性能报告。安装中心会低成本检查国服目标版本，并提供复用正确文件的更新、校验和修复入口。1% Low 与精确帧时间仍待图形后端采样验收。
+当前仓库已有一个可直接启动的原生 macOS 游戏库。2026-08-21，用户已实际确认原版国服《原神》7.0.0 可以通过 `CrossOver 11.0-1 + DXMT 0.80 + Steam 兼容入口` 打开并进入游戏。MacGameBridge 现在可从原生界面一键启动/停止游戏，并在启动前自动应用窗口分辨率、简体中文界面、语音语言、平衡图形档和独立 Wine prefix 参数；运行中界面会显示当前/峰值 RSS、CPU 与兼容层进程数，结束后自动汇总最近一轮性能报告。安装中心会低成本检查国服目标版本，提供复用正确文件的更新、校验和修复入口，并在更新前自动创建 APFS 写时复制回滚点。1% Low 与精确帧时间仍待图形后端采样验收。
 
 底层已包含签名兼容目录、严格 HTTPS 下载/续传、内容寻址缓存、安全归档/runtime 事务和受控 manifest 结构解析。固定 YAAGL `ca78abc` 后端已把国服 7.0.0 的 2,673 个清单文件完整下载并逐文件校验到用户管理目录；实际目录占用 119 GiB，清单声明安装体积 124,827,264,431 bytes。
 
@@ -12,7 +12,7 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - 原神一键启动/停止：自动使用已验证的 CrossOver/DXMT/Steam 路径，诊断输出写入本地忽略目录。
 - 运行环境自动准备：开发 `.app` 内置并校验 CrossOver 11.0-1、DXMT 0.80 与 32/64 位 Steam 兼容资产，首次使用可自动解包到用户应用支持目录并创建独立 Prefix。
 - 启动设置：窗口/全屏、四档分辨率、界面语言、语音语言与启动后隐藏；默认窗口 1600 × 900、简体中文和汉语语音。
-- 安装与更新中心：选择安装卷、计算保守空间预算，并启动/继续固定国服下载，显示进度、速度、预计时间，支持取消和查看日志。
+- 安装与更新中心：选择安装卷、计算保守空间预算，并启动/继续固定国服下载，显示进度、速度、预计时间，支持取消、查看日志、更新前 APFS 安全备份和一键原子回滚。
 - 检测 macOS、CPU 架构、硬件型号和内存。
 - 检测 Metal GPU 能力。
 - 检测 Rosetta、Xcode 和 GPTK/D3DMetal；能读取本地 GPTK 版本，未安装时提供 Apple GPTK 4 官方入口。
@@ -106,7 +106,7 @@ swift run bridge-catalog validate Catalogs/development-catalog.json
 Codex 桌面端的 `Run` 操作也已绑定同一脚本；脚本会构建并启动
 `dist/MacGameBridge.app`。当前已安装的国服客户端可从应用内启动；兼容运行时资产已随开发 `.app` 打包并可自动准备。游戏安装任务也已接入界面，并从 `.app` Resources 内调用固定 Python 3.11、YAAGL `ca78abc`、Protobuf/Zstandard/PycURL/psutil 组件，执行容量预检、续传和逐文件校验；离开源码目录后不再要求用户安装 Python 或 YAAGL。正式签名分发、这些运行时二进制的完整第三方许可审计和全新 Mac 实机验收尚未完成，因此开发构建仍不能直接当成公开发行成品。
 
-主游戏页会根据当前状态把同一个主按钮切换为“安装游戏”“继续安装”“准备并启动”或“启动游戏”。开始安装时会同时准备 CrossOver/DXMT Prefix；用户选择的游戏目录会持久保存并由启动器继续使用，不再要求安装完后手工重新定位。
+主游戏页会根据当前状态把同一个主按钮切换为“安装游戏”“继续安装”“准备并启动”或“启动游戏”。开始安装时会同时准备 CrossOver/DXMT Prefix；用户选择的游戏目录会持久保存并由启动器继续使用，不再要求安装完后手工重新定位。已安装游戏执行更新或校验前会先在同一 APFS 卷创建 clone-on-write 备份；界面可以把当前目录与备份原子交换，回滚后仍保留刚替换下来的版本。
 
 产品待办见 [docs/PRODUCT_TODO.md](docs/PRODUCT_TODO.md)，项目需求边界见 [docs/PRODUCT_BOUNDARIES.md](docs/PRODUCT_BOUNDARIES.md)，架构方向见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，当前进度见 [docs/STATUS.md](docs/STATUS.md)。网络下载边界见 [docs/NETWORK_DOWNLOADS.md](docs/NETWORK_DOWNLOADS.md)，安全解压策略见 [docs/SAFE_EXTRACTION.md](docs/SAFE_EXTRACTION.md)，staging 写入事务见 [docs/STAGING_EXTRACTION.md](docs/STAGING_EXTRACTION.md)，版本化 runtime store 见 [docs/RUNTIME_STORE.md](docs/RUNTIME_STORE.md)，激活身份见 [docs/RUNTIME_ACTIVATION.md](docs/RUNTIME_ACTIVATION.md)，归档后端决策见 [docs/ARCHIVE_BACKEND.md](docs/ARCHIVE_BACKEND.md)，国服只读资源协议契约见 [docs/MANIFEST_ADAPTER.md](docs/MANIFEST_ADAPTER.md)。
 

@@ -5,6 +5,7 @@ struct DownloadPlanView: View {
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
+  @State private var showRollbackConfirmation = false
 
   private let snapshot = ObservedManifestSnapshot.genshinOfficialCN
   private let plan = DownloadSpacePlan.genshinOfficialCNInitialInstall
@@ -41,6 +42,14 @@ struct DownloadPlanView: View {
       if case .installed = state {
         launcher.refreshReadiness()
       }
+    }
+    .alert("回滚游戏版本？", isPresented: $showRollbackConfirmation) {
+      Button("取消", role: .cancel) {}
+      Button("原子回滚", role: .destructive) {
+        installer.rollbackToBackup()
+      }
+    } message: {
+      Text("将当前游戏目录与 APFS 安全备份原子交换。当前版本会保留下来，因此仍可再次切换回来。")
     }
   }
 
@@ -113,6 +122,10 @@ struct DownloadPlanView: View {
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
+      }
+
+      if shouldShowBackupPanel {
+        backupPanel
       }
 
       HStack {
@@ -334,7 +347,7 @@ struct DownloadPlanView: View {
 
   private var safetyNote: some View {
     Label(
-      "点击开始后会同时准备游戏和兼容运行环境；再次点击会复用已校验内容并继续未完成部分。",
+      "已安装游戏在更新或校验前会先创建 APFS 写时复制安全备份；异常时可一键原子回滚，不需要重新下载整包。",
       systemImage: "lock.shield"
     )
     .font(.callout)
@@ -356,10 +369,12 @@ struct DownloadPlanView: View {
             startInstallation()
           }
           .buttonStyle(.borderedProminent)
+          .disabled(backupIsBusy || launcher.state == .running)
         case .current:
           Button("校验并修复") {
             startInstallation()
           }
+          .disabled(backupIsBusy || launcher.state == .running)
         case .checking:
           ProgressView("正在检查版本…")
             .controlSize(.small)
@@ -395,6 +410,91 @@ struct DownloadPlanView: View {
       Button("重新检测") {
         installer.refresh(selectedLocation: store.installLocation)
       }
+    }
+  }
+
+  private var shouldShowBackupPanel: Bool {
+    if case .installed = installer.state { return true }
+    if case .none = installer.backupState { return false }
+    return true
+  }
+
+  private var backupIsBusy: Bool {
+    switch installer.backupState {
+    case .creating, .restoring: true
+    case .none, .available, .failed: false
+    }
+  }
+
+  private var backupPanel: some View {
+    HStack(spacing: 12) {
+      Image(systemName: backupIcon)
+        .foregroundStyle(backupColor)
+        .frame(width: 22)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(backupTitle)
+          .font(.callout.weight(.semibold))
+        Text(backupDetail)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      Spacer()
+      switch installer.backupState {
+      case .none, .failed:
+        Button("创建安全备份") {
+          installer.createSafetyBackup()
+        }
+        .disabled(launcher.state == .running)
+      case .available(let snapshot):
+        Button(snapshot.version.map { "回滚到 \($0)" } ?? "回滚") {
+          showRollbackConfirmation = true
+        }
+        .disabled(launcher.state == .running)
+      case .creating, .restoring:
+        ProgressView()
+          .controlSize(.small)
+      }
+    }
+    .padding(12)
+    .background(backupColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  private var backupTitle: String {
+    switch installer.backupState {
+    case .none: "尚未创建回滚点"
+    case .creating: "正在创建 APFS 安全备份"
+    case .available(let snapshot): snapshot.version.map { "可回滚到 \($0)" } ?? "安全备份可用"
+    case .restoring: "正在原子回滚游戏目录"
+    case .failed: "安全备份暂不可用"
+    }
+  }
+
+  private var backupDetail: String {
+    switch installer.backupState {
+    case .none: "更新前会自动创建；也可以现在手动准备。"
+    case .creating: "使用 APFS 写时复制，通常不需要再复制一份完整游戏。"
+    case .available(let snapshot):
+      "创建于 \(snapshot.createdAt.formatted(date: .abbreviated, time: .shortened))；回滚后当前版本仍会保留。"
+    case .restoring: "游戏必须保持关闭；目录交换完成后会重新检测版本。"
+    case .failed(let message): message
+    }
+  }
+
+  private var backupIcon: String {
+    switch installer.backupState {
+    case .available: "clock.arrow.circlepath"
+    case .failed: "exclamationmark.triangle.fill"
+    case .creating, .restoring: "externaldrive.badge.timemachine"
+    case .none: "externaldrive"
+    }
+  }
+
+  private var backupColor: Color {
+    switch installer.backupState {
+    case .available: .green
+    case .failed: .orange
+    case .creating, .restoring: .blue
+    case .none: .secondary
     }
   }
 
@@ -445,7 +545,12 @@ struct DownloadPlanView: View {
     case .installed: "文件已存在，启动器会继续负责语言、窗口和运行参数。"
     case .notInstalled: "点击后自动容量预检、下载、续传并逐文件校验。"
     case .resumable: "保留已经验证的内容，只补齐剩余文件。"
-    case .installing: "可以离开本页，任务会继续运行。"
+    case .installing:
+      if case .creating = installer.backupState {
+        "正在创建更新前安全备份，完成后才会开始下载。"
+      } else {
+        "可以离开本页，任务会继续运行。"
+      }
     case .cancelling: "正在安全停止当前下载，已完成内容会保留。"
     case .unavailable(let message): message
     case .failed(let message): message

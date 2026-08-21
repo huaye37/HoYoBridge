@@ -54,6 +54,8 @@
 
 更新中心会在已安装状态下用独立临时目录只查询一次国服 main 目标版本，不触碰实际 `config.ini`/marker，也不下载 manifest 或游戏内容。发现新版本后，现有下载器会按目标清单逐文件 MD5 复用正确文件，只补齐变化内容；当前版本也可手动执行同一路径校验修复。2026-08-22 实测目标仍为 7.0.0，两个本地状态文件前后 SHA 不变。
 
+更新或校验已安装游戏前，`GameInstallationService` 现在必须先用 `/bin/cp -cR` 在游戏目录同一 APFS 卷创建 clone-on-write 安全备份；备份失败时下载器不会启动。界面可手动创建回滚点，也可用 `renamex_np(RENAME_SWAP)` 将当前目录和备份原子交换，刚替换下来的版本继续作为反向回滚点。小型真实 APFS 目录已经验证克隆隔离、连续双向回滚和回滚点替换；尚未对正在更新的 136 GiB 实际游戏目录执行备份或回滚。
+
 主游戏页现在把安装、续传、运行环境准备和启动收口到同一个主按钮。开始安装时会并行准备 CrossOver/DXMT/Steam Prefix；游戏已经存在但用户运行环境缺失时，会在环境发布后自动继续启动。自定义安装目标会写入用户偏好，后续 `GameRuntimePaths` 和启动器使用同一路径。
 
 当前开发 `.app` 已把可迁移 Python 3.11、`script/download_genshin_cn_full.py`、pinned YAAGL `ca78abc`、Protobuf/Zstandard/PycURL/psutil 与 hpatchz 打入 Resources。安装任务优先使用 bundle toolchain，日志写入用户 `Library/Logs/MacGameBridge`，离开源码目录也不要求用户安装 Python；项目内环境只作开发回退。构建已验证解释器 SHA、模块版本/import 和固定 YAAGL 文件哈希。正式发行仍需完成第三方二进制许可审计、签名和全新 Mac 真实下载验收。
@@ -64,7 +66,7 @@
 
 1. 本机尚无 GPTK/D3DMetal；应用已接入 GPTK 4 检测、版本识别、后端选项和官方获取入口。安装后还需完成原神 D3DMetal 注入实机验证，再做同场景 A/B。
 2. 通用游戏 profile r1 已能自动准备独立 Prefix 并直接启动 `.exe`；下一步是按游戏积累专用参数和可修订 profile。
-3. 为游戏更新加入 APFS clone 快照与一键回滚。
+3. 用下一次真实游戏更新验收 APFS 回滚点的创建耗时、增量空间和一键回滚，但不要在当前下载过程中强行切换目录。
 4. 在一台没有源码目录和开发 Python 的全新 Mac 上验收应用内下载、续传、运行环境准备与启动全链。
 
 具体优先级见 [PRODUCT_TODO.md](PRODUCT_TODO.md)。

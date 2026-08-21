@@ -1,6 +1,6 @@
 # 当前研发状态
 
-更新时间：2026-08-20
+更新时间：2026-08-22
 
 ## 已完成
 
@@ -68,6 +68,7 @@
 62. 性能诊断与自动平衡档：实机 registry 显示游戏虽然以 1600×900 窗口输出，但自定义配置仍使用最高内部渲染比例、高阴影/特效/环境质量、反射/雾和游戏 VSync；游戏日志同时持续出现 shader load。启动器现默认写入“平衡性能”档，将内部渲染比例调为 1.0、重型效果降至中档或关闭，并由 DXMT 统一 60 FPS pacing；用户也可选“保留游戏设置”。游戏运行期间每 2 秒自动采样该 Prefix 的 Wine/游戏进程 RSS、CPU 和进程数，在页面显示当前/峰值并写入 launcher 日志，下一次正常游玩即可形成可比较的实机数据。
 63. 运行报告与更新检查：首轮平衡档已自动记录 525 个采样点、约 17.5 分钟，峰值 RSS 5,900,636,160 bytes，仍有 shader load 与 2 次 DXMT stream-output 警告。原神页现自动汇总最近一轮运行时长、峰值/平均内存、CPU 和兼容事件。安装中心使用隔离临时目录查询国服 main 目标版本；实测仍为 7.0.0，实际 `config.ini` 与 managed marker 前后 SHA 均不变。发现更新或执行校验修复时，已有 MD5 正确文件继续复用，只下载变化内容。
 64. GPTK 4 与通用游戏 profile：应用现能检测 GPTK/D3DMetal 常见安装位置并读取 bundle 版本，图形后端选项会在未安装或原神注入未验证时明确停止，不会偷偷回退。新增 Windows `.exe` 使用 `generic-crossover11-dxmt-r1`，自动建立与原神隔离的 Prefix、直接启动并保留独立诊断日志。
+65. APFS 更新回滚点：已安装游戏执行更新或校验前会先在同卷用 `cp -cR` 创建 clone-on-write 安全备份，失败时不会启动更新。安装中心显示备份版本和时间，游戏关闭时可用 `RENAME_SWAP` 原子切换当前目录与备份，刚换下来的版本继续保留为反向回滚点。小型真实 APFS 测试覆盖克隆后写隔离、A→B→A 双向回滚和已有回滚点替换；尚未改动或回滚用户正在更新的真实游戏目录。
 
 ## 真实状态
 
@@ -107,7 +108,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridge`；后者已由项目脚本封装为 `.app` 并成功启动。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：47 个测试套件、363 项测试全部通过；新增主按钮安装→运行时准备→启动决策、持久安装路径解析、离开源码目录的 bundle downloader 优先解析、运行时小型 tar/Prefix 端到端装配、平衡图形档写入、Prefix 进程性能采样与完成会话报告解析，以及通用游戏独立 Prefix/profile 计划与旧资料迁移覆盖。测试本身不触网。
+- `env -u PROTOC_PATH swift test`：47 个测试套件、364 项测试全部通过；新增主按钮安装→运行时准备→启动决策、持久安装路径解析、离开源码目录的 bundle downloader 优先解析、运行时小型 tar/Prefix 端到端装配、平衡图形档写入、Prefix 进程性能采样与完成会话报告解析、通用游戏独立 Prefix/profile，以及 APFS clone 隔离、双向原子回滚和回滚点替换覆盖。测试本身不触网，也不触碰真实游戏目录。
 - `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge.app`；已实际检查游戏库、原神详情页、窗口/语言 pickers、自动化准备与产品待办。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。

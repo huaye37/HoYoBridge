@@ -20,6 +20,14 @@ enum GameUpdateState: Equatable {
   case failed(String)
 }
 
+enum GameBackupState: Equatable {
+  case none
+  case creating
+  case available(GameBackupSnapshot)
+  case restoring
+  case failed(String)
+}
+
 struct GameInstallationProgress: Equatable, Sendable {
   let fraction: Double
   let downloadedBytes: UInt64
@@ -78,11 +86,14 @@ enum GameInstallerOutputParser {
 final class GameInstallationService: ObservableObject {
   @Published private(set) var state: GameInstallationState = .checking
   @Published private(set) var updateState: GameUpdateState = .idle
+  @Published private(set) var backupState: GameBackupState = .none
   @Published private(set) var targetURL: URL
   @Published private(set) var latestLogURL: URL?
 
   private var installationTask: Task<Void, Never>?
   private var updateCheckTask: Task<Void, Never>?
+  private var backupOperationTask: Task<Void, Never>?
+  private var backupWorker: Task<GameBackupSnapshot, Error>?
   private var process: Process?
   private var checkedInstallationIdentity: String?
 
@@ -101,6 +112,11 @@ final class GameInstallationService: ObservableObject {
       GameInstallLocationPreference.save(targetURL)
       let version = Self.installedVersion(at: marker) ?? Self.configuredVersion(at: targetURL)
       state = .installed(version: version)
+      if backupOperationTask == nil, backupWorker == nil {
+        backupState =
+          GameAPFSBackupManager.loadBackup(for: targetURL)
+          .map(GameBackupState.available) ?? .none
+      }
       if let version {
         checkForUpdates(installedVersion: version)
       }
@@ -110,6 +126,7 @@ final class GameInstallationService: ObservableObject {
     updateCheckTask = nil
     checkedInstallationIdentity = nil
     updateState = .idle
+    backupState = .none
     if Self.markerState(at: marker) == "downloading" {
       state = .resumable
       return
@@ -123,7 +140,7 @@ final class GameInstallationService: ObservableObject {
   }
 
   func startOrResume(selectedLocation: InstallVolumeSelection?) {
-    guard installationTask == nil else { return }
+    guard installationTask == nil, backupOperationTask == nil else { return }
     updateCheckTask?.cancel()
     updateCheckTask = nil
     checkedInstallationIdentity = nil
@@ -145,6 +162,29 @@ final class GameInstallationService: ObservableObject {
     installationTask = Task { [weak self] in
       guard let self else { return }
       do {
+        if previouslyInstalledVersion != nil {
+          backupState = .creating
+          let gameURL = targetURL
+          let worker = Task.detached(priority: .utility) {
+            try GameAPFSBackupManager.createBackup(for: gameURL)
+          }
+          backupWorker = worker
+          do {
+            backupState = .available(try await worker.value)
+            backupWorker = nil
+          } catch is CancellationError {
+            backupWorker = nil
+            backupState =
+              GameAPFSBackupManager.loadBackup(for: gameURL)
+              .map(GameBackupState.available) ?? .none
+            throw CancellationError()
+          } catch {
+            backupWorker = nil
+            backupState = .failed("无法创建更新前安全备份")
+            throw GameInstallationServiceError.backupFailed
+          }
+        }
+
         let toolchain = try Self.resolveToolchain()
         let logURL = try Self.makeLogURL()
         latestLogURL = logURL
@@ -205,7 +245,11 @@ final class GameInstallationService: ObservableObject {
         process = nil
         if let previouslyInstalledVersion {
           state = .installed(version: previouslyInstalledVersion)
-          updateState = .failed("更新或校验没有完成，现有版本仍可启动")
+          if case .failed = backupState {
+            updateState = .failed("安全备份创建失败，更新尚未开始")
+          } else {
+            updateState = .failed("更新或校验没有完成，现有版本仍可启动")
+          }
         } else {
           state = .failed("安装没有完成，可以稍后继续")
         }
@@ -223,10 +267,74 @@ final class GameInstallationService: ObservableObject {
   }
 
   func cancel() {
-    guard installationTask != nil else { return }
-    state = .cancelling
+    guard installationTask != nil || backupOperationTask != nil || backupWorker != nil else {
+      return
+    }
+    if installationTask != nil {
+      state = .cancelling
+    }
     process?.interrupt()
+    backupWorker?.cancel()
+    backupOperationTask?.cancel()
     installationTask?.cancel()
+  }
+
+  func createSafetyBackup() {
+    guard installationTask == nil, backupOperationTask == nil,
+      case .installed = state
+    else { return }
+    let gameURL = targetURL
+    backupState = .creating
+    backupOperationTask = Task { [weak self] in
+      guard let self else { return }
+      let worker = Task.detached(priority: .utility) {
+        try GameAPFSBackupManager.createBackup(for: gameURL)
+      }
+      backupWorker = worker
+      do {
+        backupState = .available(try await worker.value)
+      } catch is CancellationError {
+        backupState =
+          GameAPFSBackupManager.loadBackup(for: gameURL)
+          .map(GameBackupState.available) ?? .none
+      } catch {
+        backupState = .failed("无法创建 APFS 安全备份")
+      }
+      backupWorker = nil
+      backupOperationTask = nil
+    }
+  }
+
+  func rollbackToBackup() {
+    guard installationTask == nil, backupOperationTask == nil,
+      case .installed = state,
+      case .available = backupState
+    else { return }
+    let gameURL = targetURL
+    backupState = .restoring
+    backupOperationTask = Task { [weak self] in
+      guard let self else { return }
+      let worker = Task.detached(priority: .userInitiated) {
+        try GameAPFSBackupManager.rollback(gameURL: gameURL)
+      }
+      backupWorker = worker
+      do {
+        let snapshot = try await worker.value
+        let version =
+          Self.installedVersion(at: gameURL.appending(path: ".mgb-managed-cn-download"))
+          ?? Self.configuredVersion(at: gameURL)
+        state = .installed(version: version)
+        updateState = .idle
+        checkedInstallationIdentity = nil
+        backupState = .available(snapshot)
+      } catch is CancellationError {
+        refresh()
+      } catch {
+        backupState = .failed("回滚没有完成，当前游戏目录未切换")
+      }
+      backupWorker = nil
+      backupOperationTask = nil
+    }
   }
 
   func revealGameFolder() {
@@ -450,4 +558,5 @@ enum GameInstallationServiceError: Error {
   case logUnavailable
   case installerFailed
   case updateCheckFailed
+  case backupFailed
 }

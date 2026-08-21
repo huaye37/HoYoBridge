@@ -61,6 +61,54 @@ struct BridgeStatusTests {
       ) != .unknown)
   }
 
+  @Test("APFS safety backup remains independent and rollback swaps both versions")
+  func apfsBackupAndRollback() throws {
+    let root = FileManager.default.temporaryDirectory.appending(
+      path: "MacGameBridge-BackupTests-\(UUID().uuidString)",
+      directoryHint: .isDirectory
+    )
+    let game = root.appending(path: "Genshin Impact", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: game, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try Data("launcher".utf8).write(to: game.appending(path: "YuanShen.exe"))
+    let payload = game.appending(path: "GenshinImpact_Data.bin")
+    try Data("old-version".utf8).write(to: payload)
+    try Data("game_version=1.0.0\n".utf8).write(to: game.appending(path: "config.ini"))
+
+    let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+    let backup = try GameAPFSBackupManager.createBackup(for: game, now: createdAt)
+    #expect(backup.version == "1.0.0")
+    #expect(backup.createdAt == createdAt)
+    #expect(
+      try Data(contentsOf: backup.gameURL.appending(path: payload.lastPathComponent))
+        == Data("old-version".utf8))
+
+    try Data("new-version".utf8).write(to: payload)
+    try Data("game_version=2.0.0\n".utf8).write(to: game.appending(path: "config.ini"))
+    #expect(
+      try Data(contentsOf: backup.gameURL.appending(path: payload.lastPathComponent))
+        == Data("old-version".utf8))
+
+    let newerBackup = try GameAPFSBackupManager.rollback(gameURL: game)
+    #expect(try Data(contentsOf: payload) == Data("old-version".utf8))
+    #expect(
+      try String(contentsOf: game.appending(path: "config.ini"), encoding: .utf8).contains("1.0.0"))
+    #expect(newerBackup.version == "2.0.0")
+    #expect(
+      try Data(contentsOf: newerBackup.gameURL.appending(path: payload.lastPathComponent))
+        == Data("new-version".utf8))
+
+    _ = try GameAPFSBackupManager.rollback(gameURL: game)
+    #expect(try Data(contentsOf: payload) == Data("new-version".utf8))
+
+    let replacedBackup = try GameAPFSBackupManager.createBackup(for: game)
+    #expect(replacedBackup.version == "2.0.0")
+    #expect(
+      try Data(contentsOf: replacedBackup.gameURL.appending(path: payload.lastPathComponent))
+        == Data("new-version".utf8))
+  }
+
   @Test("install volume probe rejects non-file locations")
   func rejectsRemoteInstallLocation() {
     #expect(throws: InstallVolumeProbeError.invalidLocation) {
