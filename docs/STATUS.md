@@ -50,7 +50,7 @@
 44. manifest response metadata discovery：独立 plan/gate 把 observed origin/path pin、manifest ID single-component 规则、request template 和 response-header-only 停止绑定到 policy `32809f02…ff8b`。第三个 GET 只接收 exact final URL/200 和 Content-Type/Encoding/Length metadata，在 body 交付前取消；unknown header 只输出 SHA classification，receipt 不含 manifest ID/path/header value/body。5 项 mock 通过后，一次受控 live 观测到 `application/octet-stream`、encoding absent、length `8,521,303`、request path SHA `ce154736…fea8`且 `responseBodyAccepted=false`。
 45. bounded manifest body discovery：独立 plan/gate 再绑定 fresh build compressed_size、request path SHA、exact octet-stream/encoding/Content-Length；body 只在内存中逐 chunk 计数并计算 SHA-256，short/extra/header mismatch 均拒绝。receipt 只含 SHA/size/magic kind，不落盘、不解压、不请求 payload。policy `e253f675…7dc3`；5 项 mock 后的一次受控 live 返回 exact `8,521,303` bytes、SHA `ca70fab4…04c82` 和 `zstdStandardFrame`，随后丢弃 Data。
 46. live manifest structural bridge：独立 plan/gate 绑定 compressed SHA/size、profile revision、release/category 和 fixed schema baseline；`ManifestSamplingCore` 仍不依赖 `BridgeCore`，由 CLI executable 注入 package inspector。façade 再 hash 后执行已有 bounded zstd→wire scanner→generated decode/unknown reject→structural mapper/validator，只返回聚合 SHA/count/bytes，不产生 Registry/payload。v8/v9 确认 `chunkInfo f7 w2`共107,480次、全32-byte lowerHex。v10 升为 profile revision2/observed CN structural v2，一次受控 live 完整通过：2,673 files、107,480 refs、107,325 unique objects，decompressed `15,913,977` bytes / SHA `e5b3a018…96fea`，未进 Registry/payload。
-47. 可见 macOS 状态 Demo：`MacGameBridgeStatus` SwiftUI executable 以原生侧边栏展示本机只读 `SystemProbe`、离线国服快照、完整客户端下载结果和交付路线。`script/build_and_run.sh` 会构建真实 `.app` 并启动，Codex `Run` 操作与之共用；界面明确区分“已下载”和“未安装兼容 runtime、未启动、未登录”。
+47. 原生 macOS 启动器：`MacGameBridge` SwiftUI executable 以游戏库为主导航，内置原神国服、添加其他 `.exe`、一键启动/停止、日志入口、窗口/分辨率/界面语言/语音设置，同时保留 `SystemProbe`、下载预算和路线图工具。`script/build_and_run.sh` 会构建真实 `.app` 并启动，Codex `Run` 操作与之共用。
 48. 下载计划与空间预检页：将 observed CN v2 的 `121,185,381,917` unique compressed bytes、`124,827,264,431` target installed bytes 与 20 GB 本地安全余量 checked 求和为保守峰值 `266,012,646,348` bytes。页面对照实时 `SystemProbe.freeDiskBytes` 输出空间充足/不足/未知，不触网、不创建文件，也不替代下载时的真实分卷容量门。
 49. 安装位置只读选择：下载计划页通过窄 `NSOpenPanel` 边界选取一个已存在目录，禁止面板创建目录、禁止文件/多选/别名解析。`InstallVolumeProbe` 只接受绝对 file URL，用 `O_DIRECTORY|O_NOFOLLOW` + `fstatfs` 读取所在卷可用容量；所选 URL 只存活于当前进程，不创建/修改文件，也不是安装授权。已在真实 UI 中选择 `/Users/Shared` 并看到该卷容量结论更新。
 50. chunk origin 与单 payload 门：`plan-chunk-origin-cn` 以 2 GET 观测到 `https://autopatchcn.yuanshen.com`、5 个 path components 与 path SHA `50e6250f…d2eb`。`plan-one-chunk-payload-cn` 只选最小 unique object，限制 16 MiB compressed/64 MiB uncompressed，并以四 GET 后硬停止。
@@ -60,12 +60,14 @@
 54. 已确认的离线时序实验：同时禁用 USB LAN/Wi-Fi Network Service，在离线状态用同一普通用户 Wine prefix 启动，10 秒后自动恢复网络并再观察 20 秒。游戏仍以 code 5 退出，日志与前两次完全一致为 `WDFLDR.SYS`/HoYoKProtect `c0000142`；两个网络服务和默认路由已复验恢复，未修改游戏文件、hosts、DNS、代理或系统安全设置。该结果否定了在本机重复网络时序 workaround 的价值。
 55. Wine 版本对照：另从 GitHub Release 固定 YAAGL Wine 11.8 `42430b7e…7a9c` 和 Dawn Wine 11.4 `b0ff5bb6…13aa`，分别完成归档安全检查、独立 DXMT 激活副本、全新 win64 prefix、Windows 10.0.19045/M5 Pro 烟测及正常联网启动。两者均与 Wine 11.0 一样在窗口前以 `WDFLDR.SYS`/HoYoKProtect `c0000142` 退出。三个独立候选的一致结果将下一步收窄为 Windows Driver Framework/Wine 驱动兼容研究，而非图形 backend、网络时序或游戏下载问题。
 56. 完整 YAAGL 默认链对照：从 pinned `secret.b64` 解析并确认 Dawn Winery Root CA 指纹，在全新 Wine 11.0 prefix 中通过 `wine.inf` 导入；复制 YAAGL 自带 32/64 位 Steam/lsteamclient stub；临时追加三条 YAAGL hosts，并临时移走 upload_crash/crashreport/vulkan-1。启动退出后 `/etc/hosts` 与三个游戏文件均按整文件 SHA 恢复。结果仍为 `WDFLDR.SYS`/HoYoKProtect `c0000142`，证明当前差异不是漏装 Docker、DWCA、Steam stub 或 YAAGL 文件/hosts 步骤。
+57. 成功启动主路径：CrossOver 11.0-1 + DXMT 0.80 + Steam compatibility stub 已成功打开原版国服 7.0.0，用户确认“打开游戏没啥问题”。此前 Wine/WDF 路线保留为实验研究，不再是产品主路径；登录、持续运行与性能另行验收。
+58. 原生一键启动：应用定位固定 runtime/prefix/game，使用 `Foundation.Process` 启动 Wine/Steam，不经 shell。启动前自动停止 prefix、写入窗口/分辨率、`zh-CN` Windows 区域、SDK 语言与游戏文本/语音配置；停止按钮通过该 prefix 的 `wineserver` 退出。
 
 ## 真实状态
 
 - 开发目录有 1 个 GPTK 4 `detectOnly` 候选定义，但没有任何游戏版本 profile。
 - 本机没有检测到 GPTK/D3DMetal。
-- 当前程序不会宣称《原神》任何版本已经适配。
+- 当前程序只把本机已经验证成功的国服 7.0.0/CrossOver 11 路径标为可启动；其他游戏和其他版本不继承该结论。
 - 通用 runtime downloader 仍只有离线 `URLProtocol` 覆盖；国服完整客户端本次由固定 YAAGL 后端的独立 wrapper 下载，不等于该通用 downloader 已接入游戏资源。
 - 归档层可以把测试用受控 source 写入安全 staging tree，但尚无真实 ZIP/tar/7z parser 或固定版本 libarchive backend，因此还不能处理真实归档端到端链路。
 - sealed tree 现在可在 store 持锁的同一调用链中发布为 fresh version；它仍不构成持久启动授权。
@@ -97,19 +99,20 @@
 ## 本轮验证
 
 - `swift format lint --recursive --strict Sources Tests`：通过。
-- `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridgeStatus`；后者已由项目脚本封装为 `.app` 并成功启动。
+- `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridge`；后者已由项目脚本封装为 `.app` 并成功启动。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：47 个测试套件、349 项测试全部通过；新增运行时烟测与真实启动阻塞状态覆盖。测试本身不触网。
-- `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge Status.app`；已实际检查概览、下载计划、本机环境和路线图四页，当前本机在预览时显示保守预算后约剩 177.28 GB。
+- `env -u PROTOC_PATH swift test`：47 个测试套件、352 项测试全部通过；新增游戏库、推荐窗口/中文设置和保留未知字段的语言 JSON 更新覆盖。测试本身不触网。
+- `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge.app`；已实际检查游戏库、原神详情页、窗口/语言 pickers、自动化准备与产品待办。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。
 
-以上包含游戏下载联网与文件落盘，但不代表已完成兼容 runtime 安装、游戏启动、登录、持续运行或性能验收。
+以上已经包含完整游戏下载和一次用户确认的游戏窗口启动；不代表已完成登录、持续运行或性能验收，也不代表全新机器的自动安装已经接线。
 
 ## 下一阶段
 
 1. 为网络字节源加入限速和真实 HTTPS 集成测试。
 2. 固定并纳入构建的 libarchive 窄包装，实现真实归档的只读 entry 枚举和内容 source，并接入现有目录 FD 驱动的 staging writer；继续拒绝链接、设备和特殊元数据。
-3. 在启动调用链中紧邻复验 resolved runtime，并补更多 rollback 流程与 GC；resolve snapshot 不能长期缓存为授权。
+3. 把本机已经验证的 CrossOver/DXMT/Steam 启动链接入受版本控制的 runtime 安装与激活记录，形成全新 Mac 可自动恢复的流程。
 4. 将已审核的 branch/build/origin/body/structural/payload pins 收敛为一个 internal `ObservedEndpointProfile` candidate，补 profile expiry/revision 与 branch→build request binding；然后实现经用户确认、可取消/续传的小批量下载，不直接扩展到全量 121 GB。
-5. 上述链路通过后，再进入 Wine/DXMT/GPTK 4 的实际安装和启动验证。
+5. 将 GPTK 4 作为可选图形后端，与 DXMT 做同场景帧时间、1% Low、内存和画面正确性 A/B。
+6. 为其他游戏建立独立 compatibility profile，并接入游戏库的安装、更新和启动状态。

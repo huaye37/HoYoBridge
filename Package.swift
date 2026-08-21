@@ -12,7 +12,7 @@ let package = Package(
     .executable(name: "bridge-probe", targets: ["BridgeProbe"]),
     .executable(name: "bridge-catalog", targets: ["BridgeCatalog"]),
     .executable(name: "bridge-manifest-sample", targets: ["BridgeManifestSample"]),
-    .executable(name: "MacGameBridgeStatus", targets: ["BridgeStatus"]),
+    .executable(name: "MacGameBridge", targets: ["BridgeStatus"]),
   ],
   dependencies: [
     .package(

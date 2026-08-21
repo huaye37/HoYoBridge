@@ -2,10 +2,10 @@
 set -euo pipefail
 
 MODE="${1:-run}"
-APP_NAME="MacGameBridge Status"
-PROCESS_NAME="MacGameBridgeStatus"
-PRODUCT_NAME="MacGameBridgeStatus"
-BUNDLE_ID="cn.yeutech.MacGameBridgeStatus"
+APP_NAME="MacGameBridge"
+PROCESS_NAME="MacGameBridge"
+PRODUCT_NAME="MacGameBridge"
+BUNDLE_ID="cn.yeutech.MacGameBridge"
 MIN_SYSTEM_VERSION="15.0"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

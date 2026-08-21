@@ -1,0 +1,63 @@
+import AppKit
+import Foundation
+
+@MainActor
+final class GameLibraryStore: ObservableObject {
+  @Published private(set) var games: [GameLibraryItem]
+
+  private let defaults: UserDefaults
+  private let storageKey = "launcher.customGames"
+
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+    let customGames: [GameLibraryItem]
+    if let data = defaults.data(forKey: storageKey),
+      let decoded = try? JSONDecoder().decode([GameLibraryItem].self, from: data)
+    {
+      customGames = decoded.filter { $0.profile == .unconfigured }
+    } else {
+      customGames = []
+    }
+    games = [.genshinCN] + customGames
+  }
+
+  func addGame() {
+    let panel = NSOpenPanel()
+    panel.title = "添加 Windows 游戏"
+    panel.message = "选择游戏的 .exe 文件。添加后可以为它建立独立兼容配置。"
+    panel.prompt = "添加到游戏库"
+    panel.allowedContentTypes = [.exe]
+    panel.allowsMultipleSelection = false
+    panel.canChooseDirectories = false
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+
+    let path = url.standardizedFileURL.path
+    if let existing = games.first(where: { $0.executablePath == path }) {
+      games.removeAll { $0.id == existing.id }
+      games.append(existing)
+      return
+    }
+    let item = GameLibraryItem(
+      id: UUID().uuidString,
+      title: url.deletingPathExtension().lastPathComponent,
+      subtitle: "尚未配置兼容方案",
+      executablePath: path,
+      profile: .unconfigured
+    )
+    games.append(item)
+    persist()
+  }
+
+  func remove(_ game: GameLibraryItem) {
+    guard game.profile == .unconfigured else { return }
+    games.removeAll { $0.id == game.id }
+    persist()
+  }
+
+  private func persist() {
+    let customGames = games.filter { $0.profile == .unconfigured }
+    if let data = try? JSONEncoder().encode(customGames) {
+      defaults.set(data, forKey: storageKey)
+    }
+  }
+}

@@ -107,11 +107,11 @@ struct RuntimeExperimentSnapshot: Equatable, Sendable {
   let systemSettingsModified: Bool
 
   static let genshinOfficialCN = Self(
-    wineVersion: "11.0 / 11.4 / 11.8",
+    wineVersion: "11.0-1 CrossOver",
     dxmtVersion: "0.80",
     windowsVersion: "10.0.19045",
-    launchAttemptCount: 6,
-    blockerCode: "WDFLDR.SYS missing",
+    launchAttemptCount: 1,
+    blockerCode: "游戏窗口已成功打开",
     gameFilesModified: false,
     systemSettingsModified: false
   )
@@ -159,9 +159,9 @@ enum StatusDemoData {
     ),
     DeliveryMilestone(
       id: "runtime",
-      title: "安全下载与运行时管理",
-      detail: "Wine 11.0 / 11.4 / 11.8 + DXMT 0.80 的独立 win64 prefix 与命令烟测均通过。",
-      state: .foundation
+      title: "CrossOver 兼容运行时",
+      detail: "Wine 11.0-1 CrossOver + DXMT 0.80 + Steam 兼容入口已经形成可重复启动链。",
+      state: .verified
     ),
     DeliveryMilestone(
       id: "download",
@@ -171,9 +171,15 @@ enum StatusDemoData {
     ),
     DeliveryMilestone(
       id: "launch",
-      title: "真实启动、登录与可玩性",
-      detail: "已在 3 套 Wine 上启动 6 次（含完整 YAAGL 默认链），均被 WDFLDR.SYS 阻断。",
-      state: .blocked
+      title: "真实游戏启动",
+      detail: "原版国服客户端已经通过 CrossOver + Steam 兼容入口成功打开游戏窗口。",
+      state: .verified
+    ),
+    DeliveryMilestone(
+      id: "acceptance",
+      title: "登录、持续运行与性能验收",
+      detail: "等待完成登录、长时间运行、画面正确性、帧率和 1% Low 验收。",
+      state: .notStarted
     ),
   ]
 }

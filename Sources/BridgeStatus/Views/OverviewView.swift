@@ -30,7 +30,7 @@ struct OverviewView: View {
           .foregroundStyle(.blue)
         Text("MacGameBridge")
           .font(.largeTitle.bold())
-        Text("研发验证阶段")
+        Text("可启动 · 产品化阶段")
           .font(.caption.weight(.semibold))
           .padding(.horizontal, 9)
           .padding(.vertical, 5)
@@ -48,21 +48,21 @@ struct OverviewView: View {
     HStack(alignment: .top, spacing: 14) {
       Image(systemName: "info.circle.fill")
         .font(.title2)
-        .foregroundStyle(.orange)
+        .foregroundStyle(.green)
 
       VStack(alignment: .leading, spacing: 5) {
-        Text("现在还不能玩")
+        Text("原版国服客户端已经成功打开")
           .font(.headline)
-        Text("国服 7.0.0 完整客户端与三套实验 Wine 已安装；六次真实启动（含完整 YAAGL 默认链）均被同一保护驱动依赖阻断。")
+        Text("当前主路径为 CrossOver 11 + DXMT + Steam 兼容入口。接下来把终端步骤收进原生启动器，并继续做登录与性能验收。")
           .foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
     }
     .padding(16)
-    .background(.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+    .background(.green.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
     .overlay {
       RoundedRectangle(cornerRadius: 14)
-        .stroke(.orange.opacity(0.22), lineWidth: 1)
+        .stroke(.green.opacity(0.22), lineWidth: 1)
     }
   }
 

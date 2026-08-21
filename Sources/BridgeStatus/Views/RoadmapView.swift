@@ -16,15 +16,20 @@ struct RoadmapView: View {
     ),
     RoadmapPhase(
       number: "03",
-      title: "当前：保护驱动兼容阻塞",
-      detail:
-        "Wine 11.0 / 11.4 / 11.8 + DXMT 0.80 已分别实装并启动六次；完整 YAAGL 默认链仍因 WDFLDR.SYS 退出。",
-      color: .orange
+      title: "已完成：原版客户端成功启动",
+      detail: "CrossOver 11 + DXMT + Steam 兼容入口已成功打开国服客户端，WDF 路线不再是当前主路径。",
+      color: .green
     ),
     RoadmapPhase(
       number: "04",
-      title: "之后：登录、持续运行与性能验收",
-      detail: "完成登录、持续运行与帧时间、平均帧率、1% Low、内存和画面正确性验收。",
+      title: "当前：一键启动器与用户体验",
+      detail: "自动应用中文、窗口、运行时和 Steam 参数，加入其他游戏入口，并完成登录与性能验收。",
+      color: .blue
+    ),
+    RoadmapPhase(
+      number: "05",
+      title: "之后：全新机器自动安装与游戏更新",
+      detail: "自动下载、校验和回滚运行时与游戏更新，并加入 GPTK 4 / DXMT 后端 A/B 测试。",
       color: .secondary
     ),
   ]
@@ -33,9 +38,9 @@ struct RoadmapView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         VStack(alignment: .leading, spacing: 6) {
-          Text("距离“能玩”还有多远")
+          Text("从“能启动”到“一键可用”")
             .font(.largeTitle.bold())
-          Text("当前的价值是把风险最高的底层路径先做实，不是提前宣称兼容。")
+          Text("启动路径已经验证，当前重点是把所有隐含步骤变成普通用户能理解的一键流程。")
             .foregroundStyle(.secondary)
         }
 
@@ -44,8 +49,8 @@ struct RoadmapView: View {
         }
 
         Label(
-          "完整游戏文件和三套实验 Wine 已准备好。下一步必须研究 WDFLDR/Windows Driver Framework 兼容层，不能继续盲测同系列运行时。",
-          systemImage: "scope"
+          "产品不会要求用户打开终端。游戏语言、窗口大小、Wine 前缀和兼容参数都由 MacGameBridge 在启动前自动处理。",
+          systemImage: "wand.and.stars"
         )
         .font(.callout.weight(.medium))
         .padding(16)

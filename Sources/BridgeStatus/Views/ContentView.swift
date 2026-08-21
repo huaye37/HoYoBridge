@@ -2,37 +2,72 @@ import SwiftUI
 
 struct ContentView: View {
   @ObservedObject var store: StatusStore
-  @SceneStorage("selectedStatusSection") private var selection = StatusSection.overview.rawValue
-
-  private var selectedSection: Binding<StatusSection?> {
-    Binding(
-      get: { StatusSection(rawValue: selection) ?? .overview },
-      set: { selection = ($0 ?? .overview).rawValue }
-    )
-  }
+  @ObservedObject var library: GameLibraryStore
+  @ObservedObject var launcher: GameLaunchService
+  @State private var selection = SidebarDestination.game(GameLibraryItem.genshinCN.id)
 
   var body: some View {
     NavigationSplitView {
-      List(StatusSection.allCases, selection: selectedSection) { section in
-        HStack(spacing: 10) {
-          Image(systemName: section.systemImage)
-            .foregroundStyle(.secondary)
-            .frame(width: 18)
+      List(selection: $selection) {
+        Section("游戏库") {
+          ForEach(library.games) { game in
+            GameSidebarRow(game: game)
+              .tag(SidebarDestination.game(game.id))
+              .contextMenu {
+                if game.profile == .unconfigured {
+                  Button("从游戏库移除", role: .destructive) {
+                    library.remove(game)
+                    selection = .game(GameLibraryItem.genshinCN.id)
+                  }
+                }
+              }
+          }
 
-          VStack(alignment: .leading, spacing: 2) {
-            Text(section.title)
-            Text(section.subtitle)
-              .font(.caption)
-              .foregroundStyle(.secondary)
+          Button {
+            library.addGame()
+          } label: {
+            Label("添加游戏…", systemImage: "plus")
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(.secondary)
+        }
+
+        Section("工具") {
+          ForEach(StatusSection.allCases) { section in
+            Label(section.title, systemImage: section.systemImage)
+              .tag(SidebarDestination.tool(section))
           }
         }
-        .tag(section)
       }
       .listStyle(.sidebar)
       .navigationTitle("MacGameBridge")
-      .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 270)
+      .navigationSplitViewColumnWidth(min: 220, ideal: 245, max: 290)
     } detail: {
-      switch StatusSection(rawValue: selection) ?? .overview {
+      detail
+    }
+    .task {
+      if store.report == nil {
+        await store.refresh()
+      }
+      launcher.refreshReadiness()
+    }
+  }
+
+  @ViewBuilder
+  private var detail: some View {
+    switch selection {
+    case .game(let id):
+      if let game = library.games.first(where: { $0.id == id }) {
+        if game.profile == .genshinCN {
+          GameDetailView(game: game, launcher: launcher)
+        } else {
+          CustomGameDetailView(game: game)
+        }
+      } else {
+        ContentUnavailableView("未找到游戏", systemImage: "gamecontroller")
+      }
+    case .tool(let section):
+      switch section {
       case .overview:
         OverviewView()
       case .downloadPlan:
@@ -43,10 +78,31 @@ struct ContentView: View {
         RoadmapView()
       }
     }
-    .task {
-      if store.report == nil {
-        await store.refresh()
+  }
+}
+
+private struct GameSidebarRow: View {
+  let game: GameLibraryItem
+
+  var body: some View {
+    HStack(spacing: 10) {
+      RoundedRectangle(cornerRadius: 7)
+        .fill(game.isConfigured ? Color.blue.gradient : Color.gray.gradient)
+        .frame(width: 32, height: 32)
+        .overlay {
+          Image(systemName: game.isConfigured ? "sparkles" : "gamecontroller")
+            .foregroundStyle(.white)
+        }
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text(game.title)
+          .lineLimit(1)
+        Text(game.subtitle)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
       }
     }
+    .padding(.vertical, 2)
   }
 }

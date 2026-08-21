@@ -6,44 +6,44 @@ struct RuntimeExperimentCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .top, spacing: 12) {
-        Image(systemName: "exclamationmark.triangle.fill")
+        Image(systemName: "checkmark.circle.fill")
           .font(.title2)
-          .foregroundStyle(.orange)
+          .foregroundStyle(.green)
 
         VStack(alignment: .leading, spacing: 4) {
-          Text("兼容运行时已安装，首次启动被阻断")
+          Text("兼容启动链已经跑通")
             .font(.headline)
           Text(
-            "Wine \(runtime.wineVersion) + DXMT \(runtime.dxmtVersion) 已创建独立 win64 prefix；六次真实启动均在窗口出现前退出。"
+            "Wine \(runtime.wineVersion) + DXMT \(runtime.dxmtVersion) + Steam 兼容入口已经成功打开原版国服客户端。"
           )
           .foregroundStyle(.secondary)
         }
 
         Spacer()
 
-        Text("需要实验决策")
+        Text("已验证启动")
           .font(.caption.weight(.semibold))
-          .foregroundStyle(.orange)
+          .foregroundStyle(.green)
           .padding(.horizontal, 9)
           .padding(.vertical, 5)
-          .background(.orange.opacity(0.12), in: Capsule())
+          .background(.green.opacity(0.12), in: Capsule())
       }
 
       HStack(spacing: 16) {
         RuntimeCheck(title: "Windows \(runtime.windowsVersion)", passed: true)
         RuntimeCheck(title: "M5 Pro / Metal", passed: true)
-        RuntimeCheck(title: runtime.blockerCode, passed: false)
+        RuntimeCheck(title: runtime.blockerCode, passed: true)
       }
 
-      Text("游戏文件未修改 · hosts / 代理 / Gatekeeper 未修改")
+      Text("原版游戏文件 · 独立 prefix · 可安全停止和重启")
         .font(.caption)
         .foregroundStyle(.secondary)
     }
     .padding(16)
-    .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+    .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
     .overlay {
       RoundedRectangle(cornerRadius: 16)
-        .stroke(.orange.opacity(0.2), lineWidth: 1)
+        .stroke(.green.opacity(0.2), lineWidth: 1)
     }
   }
 }

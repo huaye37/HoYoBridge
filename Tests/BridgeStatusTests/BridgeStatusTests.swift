@@ -70,26 +70,27 @@ struct BridgeStatusTests {
     }
   }
 
-  @Test("demo states distinguish download completion from launch completion")
+  @Test("demo states record the verified launch and remaining acceptance")
   func honestDeliveryStates() {
     let states = Dictionary(
       uniqueKeysWithValues: StatusDemoData.milestones.map { ($0.id, $0.state) })
 
     #expect(states["manifest"] == .verified)
-    #expect(states["runtime"] == .foundation)
+    #expect(states["runtime"] == .verified)
     #expect(states["download"] == .verified)
-    #expect(states["launch"] == .blocked)
+    #expect(states["launch"] == .verified)
+    #expect(states["acceptance"] == .notStarted)
   }
 
   @Test("runtime snapshot records the safe launch boundary")
   func runtimeExperimentSnapshot() {
     let runtime = RuntimeExperimentSnapshot.genshinOfficialCN
 
-    #expect(runtime.wineVersion == "11.0 / 11.4 / 11.8")
+    #expect(runtime.wineVersion == "11.0-1 CrossOver")
     #expect(runtime.dxmtVersion == "0.80")
     #expect(runtime.windowsVersion == "10.0.19045")
-    #expect(runtime.launchAttemptCount == 6)
-    #expect(runtime.blockerCode == "WDFLDR.SYS missing")
+    #expect(runtime.launchAttemptCount == 1)
+    #expect(runtime.blockerCode == "游戏窗口已成功打开")
     #expect(!runtime.gameFilesModified)
     #expect(!runtime.systemSettingsModified)
   }
@@ -117,5 +118,65 @@ struct BridgeStatusTests {
     #expect(probe.compressedMD5Verified)
     #expect(probe.uncompressedMD5Verified)
     #expect(!probe.cacheRelativePath.contains("chunk_id"))
+  }
+
+  @Test("recommended launch preferences are windowed and Chinese")
+  func recommendedLaunchPreferences() {
+    let preferences = GameLaunchPreferences.recommended
+
+    #expect(preferences.windowMode == .windowed)
+    #expect(preferences.resolution == .balanced)
+    #expect(preferences.resolution.width == 1600)
+    #expect(preferences.resolution.height == 900)
+    #expect(preferences.textLanguage == .simplifiedChinese)
+    #expect(preferences.textLanguage.gameValue == 2)
+    #expect(preferences.voiceLanguage == .simplifiedChinese)
+    #expect(preferences.voiceLanguage.gameValue == 0)
+  }
+
+  @Test("general data editor preserves fields while changing text and voice")
+  func generalDataEditor() throws {
+    let source: [String: Any] = [
+      "deviceLanguageType": 1,
+      "deviceVoiceLanguageType": 1,
+      "preserved": "value",
+    ]
+    var data = try JSONSerialization.data(withJSONObject: source, options: [.sortedKeys])
+    data.append(0)
+    let registryBytes = data.map { String(format: "%02x", $0) }.joined(separator: ",")
+    let registry = "\"GENERAL_DATA_h2389025596\"=hex:\(registryBytes)\n\"next\"=dword:00000001"
+
+    let updatedHex = try #require(
+      try GenshinGeneralDataEditor.updatedBinaryHex(
+        userRegistryText: registry,
+        textLanguage: .simplifiedChinese,
+        voiceLanguage: .simplifiedChinese
+      ))
+    var updatedData = Data(
+      stride(from: 0, to: updatedHex.count, by: 2).compactMap { offset -> UInt8? in
+        let start = updatedHex.index(updatedHex.startIndex, offsetBy: offset)
+        let end = updatedHex.index(start, offsetBy: 2)
+        return UInt8(updatedHex[start..<end], radix: 16)
+      })
+    #expect(updatedData.removeLast() == 0)
+    let updated = try #require(
+      JSONSerialization.jsonObject(with: updatedData) as? [String: Any])
+
+    #expect(updated["deviceLanguageType"] as? Int == 2)
+    #expect(updated["deviceVoiceLanguageType"] as? Int == 0)
+    #expect(updated["preserved"] as? String == "value")
+  }
+
+  @Test("game library starts with the configured CN game")
+  @MainActor
+  func gameLibraryStartsWithGenshin() throws {
+    let suite = "BridgeStatusTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let library = GameLibraryStore(defaults: defaults)
+
+    #expect(library.games == [.genshinCN])
+    #expect(library.games[0].isConfigured)
   }
 }
