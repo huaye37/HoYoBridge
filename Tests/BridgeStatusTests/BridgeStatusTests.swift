@@ -209,6 +209,49 @@ struct BridgeStatusTests {
     #expect(GameInstallerOutputParser.completedVersion(from: "FAILED version=7.0.0") == nil)
   }
 
+  @Test("installer prefers a self-contained downloader outside the source checkout")
+  @MainActor
+  func bundledInstallerToolchain() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appending(
+      path: "mgb-bundled-downloader-\(UUID().uuidString)",
+      directoryHint: .isDirectory
+    )
+    defer { try? manager.removeItem(at: root) }
+    let resources = root.appending(path: "Resources", directoryHint: .isDirectory)
+    let downloader = resources.appending(path: "GameDownloader", directoryHint: .isDirectory)
+    let python = downloader.appending(path: "python/bin/python3.11")
+    let packages = downloader.appending(path: "python-packages", directoryHint: .isDirectory)
+    let upstream = downloader.appending(path: "upstream", directoryHint: .isDirectory)
+    let script = downloader.appending(path: "download_genshin_cn_full.py")
+    try manager.createDirectory(
+      at: python.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    try manager.createDirectory(at: packages, withIntermediateDirectories: true)
+    try manager.createDirectory(at: upstream, withIntermediateDirectories: true)
+    try "#!/bin/sh\nexit 0\n".write(to: python, atomically: true, encoding: .utf8)
+    try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
+    try "pass\n".write(to: script, atomically: true, encoding: .utf8)
+    try "revision=ca78abc29c2fc236261d088c6907d28cab6e9476\n".write(
+      to: upstream.appending(path: ".mgb-pinned-upstream"),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    let toolchain = try GameInstallationService.resolveToolchain(
+      bundleResourceURL: resources,
+      environment: [:],
+      currentDirectoryURL: root.appending(path: "unrelated", directoryHint: .isDirectory)
+    )
+
+    #expect(toolchain.isBundled)
+    #expect(toolchain.python == python)
+    #expect(toolchain.pythonPackages == packages)
+    #expect(toolchain.script == script)
+    #expect(toolchain.upstream == upstream)
+  }
+
   @Test("runtime installer assembles Wine, DXMT, prefix and Steam stubs")
   func runtimeAssetInstaller() throws {
     let manager = FileManager.default

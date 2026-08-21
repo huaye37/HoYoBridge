@@ -65,6 +65,54 @@ copy_verified_asset "$STEAM_ASSET_ROOT/lsteamclient64.dll" "lsteamclient64.dll" 
 copy_verified_asset "$STEAM_ASSET_ROOT/lsteamclient32.dll" "lsteamclient32.dll" "4412824" \
   "608eece6672369db539211fd04eb95b9fb5ddd077e76aa87c28c04c25c1e2fe2"
 
+DOWNLOADER_ROOT="$APP_RESOURCES/GameDownloader"
+DOWNLOADER_UPSTREAM_SOURCE="$ROOT_DIR/LocalRuntimes/Tools/YAAGL-ca78abc"
+DOWNLOADER_SITE_PACKAGES="$DOWNLOADER_UPSTREAM_SOURCE/.venv/lib/python3.11/site-packages"
+VENV_PYTHON_TARGET="$(readlink "$DOWNLOADER_UPSTREAM_SOURCE/.venv/bin/python")"
+PYTHON_SOURCE_ROOT="$(cd "$(dirname "$VENV_PYTHON_TARGET")/.." && pwd -P)"
+
+test "$(shasum -a 256 "$PYTHON_SOURCE_ROOT/bin/python3.11" | awk '{print $1}')" = \
+  "68100c5188b837802c7ae52398389d121b1c063ed244dec11649775b539c3a30"
+mkdir -p \
+  "$DOWNLOADER_ROOT/python-packages" \
+  "$DOWNLOADER_ROOT/upstream/sophon_server" \
+  "$DOWNLOADER_ROOT/upstream/hpatchz"
+cp -R "$PYTHON_SOURCE_ROOT" "$DOWNLOADER_ROOT/python"
+for package in \
+  google \
+  protobuf-6.31.1.dist-info \
+  psutil \
+  psutil-7.0.0.dist-info \
+  zstandard \
+  zstandard-0.23.0.dist-info \
+  pycurl.cpython-311-darwin.so \
+  pycurl-7.45.6.dist-info \
+  curl
+do
+  cp -R "$DOWNLOADER_SITE_PACKAGES/$package" "$DOWNLOADER_ROOT/python-packages/"
+done
+cp "$ROOT_DIR/script/download_genshin_cn_full.py" "$DOWNLOADER_ROOT/"
+cp \
+  "$DOWNLOADER_UPSTREAM_SOURCE/sophon_server/sophon_api.py" \
+  "$DOWNLOADER_UPSTREAM_SOURCE/sophon_server/manifest_pb2.py" \
+  "$DOWNLOADER_UPSTREAM_SOURCE/sophon_server/manifest_ldiff_pb2.py" \
+  "$DOWNLOADER_ROOT/upstream/sophon_server/"
+cp "$DOWNLOADER_UPSTREAM_SOURCE/hpatchz/hpatchz" "$DOWNLOADER_ROOT/upstream/hpatchz/"
+chmod +x \
+  "$DOWNLOADER_ROOT/python/bin/python3.11" \
+  "$DOWNLOADER_ROOT/download_genshin_cn_full.py" \
+  "$DOWNLOADER_ROOT/upstream/hpatchz/hpatchz"
+printf 'revision=ca78abc29c2fc236261d088c6907d28cab6e9476\n' \
+  >"$DOWNLOADER_ROOT/upstream/.mgb-pinned-upstream"
+
+test "$(shasum -a 256 "$DOWNLOADER_ROOT/python/bin/python3.11" | awk '{print $1}')" = \
+  "68100c5188b837802c7ae52398389d121b1c063ed244dec11649775b539c3a30"
+MGB_YAAGL_ROOT="$DOWNLOADER_ROOT/upstream" \
+PYTHONNOUSERSITE=1 \
+PYTHONPATH="$DOWNLOADER_ROOT/python-packages" \
+  "$DOWNLOADER_ROOT/python/bin/python3.11" -c \
+  'import google.protobuf, psutil, pycurl, sys, zstandard; sys.path.insert(0, __import__("os").environ["MGB_YAAGL_ROOT"] + "/sophon_server"); import sophon_api; assert google.protobuf.__version__ == "6.31.1"; assert psutil.__version__ == "7.0.0"; assert zstandard.__version__ == "0.23.0"; assert sophon_api.HPATCHZ_APP.is_file()'
+
 cat >"$INFO_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

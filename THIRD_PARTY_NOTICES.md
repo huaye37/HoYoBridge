@@ -1,7 +1,20 @@
 # Third-Party Notices
 
 This file records third-party code and schemas used by MacGameBridge. Complete offline copies of
-the applicable license texts are stored under `LICENSES/`.
+the license texts for components approved for distribution are stored under `LICENSES/`.
+
+## Development game-downloader bundle
+
+The local development `.app` currently carries a relocatable CPython 3.11.15 runtime, YAAGL at
+`ca78abc29c2fc236261d088c6907d28cab6e9476`, Python Protobuf 6.31.1, python-zstandard 0.23.0,
+psutil 7.0.0 and PycURL 7.45.6 with its bundled transport libraries. Package metadata and the
+license files shipped by those Python distributions are retained inside `GameDownloader`.
+
+This development bundle is not yet approved for public redistribution. Before a signed public
+build, every embedded runtime binary and transitive transport library must be inventoried, its
+license text copied into the top-level offline notice set, and the resulting fresh-Mac application
+must pass signing/notarization and downloader acceptance. This section records the current build
+contents; it is not a claim that the public-distribution audit is complete.
 
 ## SwiftProtobuf 1.38.1
 

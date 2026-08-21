@@ -113,7 +113,7 @@ final class GameInstallationService: ObservableObject {
       guard let self else { return }
       do {
         let toolchain = try Self.resolveToolchain()
-        let logURL = try Self.makeLogURL(projectRoot: toolchain.projectRoot)
+        let logURL = try Self.makeLogURL()
         latestLogURL = logURL
         let logHandle = try FileHandle(forWritingTo: logURL)
         defer { try? logHandle.close() }
@@ -129,6 +129,10 @@ final class GameInstallationService: ObservableObject {
         var environment = ProcessInfo.processInfo.environment
         environment["MGB_YAAGL_ROOT"] = toolchain.upstream.path
         environment["PYTHONUNBUFFERED"] = "1"
+        if let pythonPackages = toolchain.pythonPackages {
+          environment["PYTHONPATH"] = pythonPackages.path
+          environment["PYTHONNOUSERSITE"] = "1"
+        }
         child.environment = environment
         child.standardOutput = pipe
         child.standardError = pipe
@@ -208,14 +212,45 @@ final class GameInstallationService: ObservableObject {
       .map { String($0.dropFirst("version=".count)) }
   }
 
-  private static func resolveToolchain() throws -> GameInstallerToolchain {
-    let environment = ProcessInfo.processInfo.environment
+  static func resolveToolchain(
+    bundleResourceURL: URL? = Bundle.main.resourceURL,
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    currentDirectoryURL: URL = URL(
+      fileURLWithPath: FileManager.default.currentDirectoryPath,
+      isDirectory: true
+    )
+  ) throws -> GameInstallerToolchain {
+    if let bundleResourceURL {
+      let root = bundleResourceURL.appending(
+        path: "GameDownloader",
+        directoryHint: .isDirectory
+      )
+      let python = root.appending(path: "python/bin/python3.11")
+      let script = root.appending(path: "download_genshin_cn_full.py")
+      let upstream = root.appending(path: "upstream", directoryHint: .isDirectory)
+      let pythonPackages = root.appending(path: "python-packages", directoryHint: .isDirectory)
+      let marker = upstream.appending(path: ".mgb-pinned-upstream")
+      if FileManager.default.isExecutableFile(atPath: python.path),
+        FileManager.default.fileExists(atPath: script.path),
+        FileManager.default.fileExists(atPath: pythonPackages.path),
+        (try? String(contentsOf: marker, encoding: .utf8))
+          == "revision=ca78abc29c2fc236261d088c6907d28cab6e9476\n"
+      {
+        return GameInstallerToolchain(
+          python: python,
+          pythonPackages: pythonPackages,
+          script: script,
+          upstream: upstream,
+          isBundled: true
+        )
+      }
+    }
+
     var candidates: [URL] = []
     if let override = environment["MGB_PROJECT_ROOT"], !override.isEmpty {
       candidates.append(URL(fileURLWithPath: override, isDirectory: true))
     }
-    candidates.append(Bundle.main.bundleURL)
-    candidates.append(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+    candidates.append(currentDirectoryURL)
 
     for candidate in candidates {
       var cursor = candidate.hasDirectoryPath ? candidate : candidate.deletingLastPathComponent()
@@ -231,10 +266,11 @@ final class GameInstallationService: ObservableObject {
           FileManager.default.fileExists(atPath: upstream.appending(path: ".git").path)
         {
           return GameInstallerToolchain(
-            projectRoot: cursor,
             python: python,
+            pythonPackages: nil,
             script: script,
-            upstream: upstream
+            upstream: upstream,
+            isBundled: false
           )
         }
         let parent = cursor.deletingLastPathComponent()
@@ -245,9 +281,9 @@ final class GameInstallationService: ObservableObject {
     throw GameInstallationServiceError.toolchainUnavailable
   }
 
-  private static func makeLogURL(projectRoot: URL) throws -> URL {
-    let directory = projectRoot.appending(
-      path: "LocalRuntimes/Diagnostics",
+  private static func makeLogURL() throws -> URL {
+    let directory = FileManager.default.homeDirectoryForCurrentUser.appending(
+      path: "Library/Logs/MacGameBridge",
       directoryHint: .isDirectory
     )
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -263,14 +299,15 @@ final class GameInstallationService: ObservableObject {
   }
 }
 
-private struct GameInstallerToolchain {
-  let projectRoot: URL
+struct GameInstallerToolchain {
   let python: URL
+  let pythonPackages: URL?
   let script: URL
   let upstream: URL
+  let isBundled: Bool
 }
 
-private enum GameInstallationServiceError: Error {
+enum GameInstallationServiceError: Error {
   case toolchainUnavailable
   case logUnavailable
   case installerFailed

@@ -29,6 +29,24 @@ EXPECTED_CDN_HOST = "autopatchcn.yuanshen.com"
 DEFAULT_TARGET = Path.home() / "Games" / "MacGameBridge" / "Genshin Impact"
 MINIMUM_FREE_BYTES = 20_000_000_000
 MARKER_NAME = ".mgb-managed-cn-download"
+EXPECTED_BUNDLED_UPSTREAM_FILES = {
+    "sophon_server/sophon_api.py": (
+        48_809,
+        "ff341725bee502008dbc9d12d9c3f69c61f9291331f5a349361a91951b075f42",
+    ),
+    "sophon_server/manifest_pb2.py": (
+        1_934,
+        "06e5dc449d5fa6bbef1159533e1321e3e6fdccd9716c1cd9cc7a28d6d137c7b5",
+    ),
+    "sophon_server/manifest_ldiff_pb2.py": (
+        2_977,
+        "29a23dc5b84ac4f0114217c4255bede52edcfe098bd08d9f0dc10c3c34c56a9c",
+    ),
+    "hpatchz/hpatchz": (
+        501_680,
+        "b7caf045b1fd02c2333d1206215b2331c23961df2236cea33c06a4c811344bea",
+    ),
+}
 
 
 def sha256_bytes(value: bytes) -> str:
@@ -37,6 +55,14 @@ def sha256_bytes(value: bytes) -> str:
 
 def md5_file(path: Path) -> str:
     digest = hashlib.md5(usedforsecurity=False)
+    with path.open("rb") as handle:
+        while block := handle.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
     with path.open("rb") as handle:
         while block := handle.read(1024 * 1024):
             digest.update(block)
@@ -80,6 +106,22 @@ def ensure_private_directory(path: Path) -> None:
 
 
 def verify_upstream(root: Path) -> None:
+    bundle_marker = root / ".mgb-pinned-upstream"
+    if bundle_marker.is_file():
+        if bundle_marker.read_text(encoding="utf-8") != f"revision={EXPECTED_COMMIT}\n":
+            raise RuntimeError("upstream-marker-mismatch")
+        for relative_path, (expected_size, expected_sha256) in (
+            EXPECTED_BUNDLED_UPSTREAM_FILES.items()
+        ):
+            path = root / relative_path
+            if (
+                not path.is_file()
+                or path.stat().st_size != expected_size
+                or sha256_file(path) != expected_sha256
+            ):
+                raise RuntimeError("bundled-upstream-mismatch")
+        return
+
     result = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "HEAD"],
         check=True,

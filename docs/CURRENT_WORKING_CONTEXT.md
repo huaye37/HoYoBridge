@@ -41,14 +41,14 @@
 
 “安装与更新”页已从只读空间预览升级为原生任务入口：能识别已安装和未完成任务，选择安装卷后启动/继续固定国服下载，显示进度、速度、预计时间，并支持取消和查看日志。
 
-当前安装任务复用已验证的 `script/download_genshin_cn_full.py` 与 pinned YAAGL `ca78abc` Python 环境；开发构建无需终端，但独立发行包还没有把该 helper 自包含打包，因此不能把这一阶段称为全新 Mac 完整自动安装。
+当前开发 `.app` 已把可迁移 Python 3.11、`script/download_genshin_cn_full.py`、pinned YAAGL `ca78abc`、Protobuf/Zstandard/PycURL/psutil 与 hpatchz 打入 Resources。安装任务优先使用 bundle toolchain，日志写入用户 `Library/Logs/MacGameBridge`，离开源码目录也不要求用户安装 Python；项目内环境只作开发回退。构建已验证解释器 SHA、模块版本/import 和固定 YAAGL 文件哈希。正式发行仍需完成第三方二进制许可审计、签名和全新 Mac 真实下载验收。
 
 开发 `.app` 现已内置六个固定运行时资产：CrossOver 11.0-1、DXMT 0.80 以及 32/64 位 Steam/lsteamclient。安装中心可校验大小和 SHA-256，在 staging 中解包并覆盖 DXMT，调用 `wineboot` 创建独立 Prefix，再发布到 `~/Library/Application Support/MacGameBridge`。启动路径优先使用这一用户安装，项目内 `LocalRuntimes` 只作为开发兼容回退。
 
 ## 下一步
 
 1. 用户在更新完成后，用 MacGameBridge 按钮启动，实际确认窗口大小、界面语言、语音、登录和连续运行。
-2. 将 pinned 游戏下载 helper 与其 Python/YAAGL 依赖做成应用自包含组件，移除游戏下载对开发目录的最后一项依赖。
+2. 在一台没有源码目录和开发 Python 的全新 Mac 上验收应用内下载、续传、运行环境准备与启动全链。
 3. 将 GPTK 4 作为与 DXMT 并列的可选图形后端，做同场景帧时间、平均帧率、1% Low、内存和画面正确性 A/B。
 4. 为新加入游戏库的 `.exe` 建立可版本化的独立兼容 profile，而不是共用原神参数。
 
