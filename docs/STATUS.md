@@ -66,6 +66,7 @@
 60. 自包含运行环境准备：构建脚本逐项校验并把 456,021,524-byte CrossOver 11.0-1、18,681,669-byte DXMT 0.80 和四个固定 Steam 兼容文件写入 `.app` Resources。安装中心可在用户 Application Support 的 staging 中解包 Wine、覆盖九个 DXMT 文件、运行 `wineboot` 创建 Prefix、安装 32/64 位 Steam stub 并发布带 marker 的 runtime/prefix；启动器优先使用该用户安装，仍兼容已有开发运行时。小型真实 tar/prefix 端到端测试已覆盖该装配链；公开分发前仍需第三方许可清单、签名与全新 Mac 实机验收。
 61. 一键首次准备：主游戏页按实际状态显示安装、续传、准备并启动或直接启动；开始安装会同时触发固定运行环境准备，运行时先完成时继续等待游戏下载。游戏已存在但用户运行时缺失时，主按钮在准备完成后自动继续启动。所选游戏根目录以绝对 file path 持久保存，`GameRuntimePaths` 在环境变量之后、默认路径之前读取，确保非默认磁盘安装完成后仍能被启动器定位。
 62. 性能诊断与自动平衡档：实机 registry 显示游戏虽然以 1600×900 窗口输出，但自定义配置仍使用最高内部渲染比例、高阴影/特效/环境质量、反射/雾和游戏 VSync；游戏日志同时持续出现 shader load。启动器现默认写入“平衡性能”档，将内部渲染比例调为 1.0、重型效果降至中档或关闭，并由 DXMT 统一 60 FPS pacing；用户也可选“保留游戏设置”。游戏运行期间每 2 秒自动采样该 Prefix 的 Wine/游戏进程 RSS、CPU 和进程数，在页面显示当前/峰值并写入 launcher 日志，下一次正常游玩即可形成可比较的实机数据。
+63. 运行报告与更新检查：首轮平衡档已自动记录 525 个采样点、约 17.5 分钟，峰值 RSS 5,900,636,160 bytes，仍有 shader load 与 2 次 DXMT stream-output 警告。原神页现自动汇总最近一轮运行时长、峰值/平均内存、CPU 和兼容事件。安装中心使用隔离临时目录查询国服 main 目标版本；实测仍为 7.0.0，实际 `config.ini` 与 managed marker 前后 SHA 均不变。发现更新或执行校验修复时，已有 MD5 正确文件继续复用，只下载变化内容。
 
 ## 真实状态
 
@@ -105,7 +106,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridge`；后者已由项目脚本封装为 `.app` 并成功启动。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：47 个测试套件、360 项测试全部通过；新增主按钮安装→运行时准备→启动决策、持久安装路径解析、离开源码目录的 bundle downloader 优先解析、运行时小型 tar/Prefix 端到端装配、平衡图形档写入与 Prefix 进程性能采样等覆盖。测试本身不触网。
+- `env -u PROTOC_PATH swift test`：47 个测试套件、361 项测试全部通过；新增主按钮安装→运行时准备→启动决策、持久安装路径解析、离开源码目录的 bundle downloader 优先解析、运行时小型 tar/Prefix 端到端装配、平衡图形档写入、Prefix 进程性能采样与完成会话报告解析等覆盖。测试本身不触网。
 - `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge.app`；已实际检查游戏库、原神详情页、窗口/语言 pickers、自动化准备与产品待办。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。

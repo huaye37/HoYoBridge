@@ -69,6 +69,9 @@ struct GameDetailView: View {
       VStack(alignment: .leading, spacing: 20) {
         hero
         launchSettings
+        if let report = launcher.latestPerformanceReport {
+          performanceReportCard(report)
+        }
         readiness
         automationRoadmap
       }
@@ -257,6 +260,47 @@ struct GameDetailView: View {
     }
   }
 
+  private func performanceReportCard(_ report: GamePerformanceReport) -> some View {
+    VStack(alignment: .leading, spacing: 15) {
+      HStack(alignment: .top) {
+        VStack(alignment: .leading, spacing: 4) {
+          Label("最近一次运行报告", systemImage: "gauge.with.dots.needle.50percent")
+            .font(.title2.bold())
+          Text("\(report.graphicsProfile) · \(report.resolution) · \(report.durationText)")
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Text(report.assessmentTitle)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.orange)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(.orange.opacity(0.11), in: Capsule())
+      }
+
+      LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+        PerformanceMetric(
+          title: "峰值内存", value: report.peakMemoryText,
+          detail: "整套 Wine/游戏进程 RSS")
+        PerformanceMetric(
+          title: "平均内存", value: report.averageMemoryText,
+          detail: "\(report.sampleCount) 个自动采样点")
+        PerformanceMetric(
+          title: "CPU", value: String(format: "平均 %.0f%%", report.averageCPUPercent),
+          detail: String(format: "瞬时最高 %.0f%%", report.maximumCPUPercent))
+        PerformanceMetric(
+          title: "图形兼容事件", value: "\(report.shaderLoadCount + report.streamOutputWarningCount)",
+          detail: "shader load 与 stream-output 警告")
+      }
+
+      Text(report.assessmentDetail)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+    }
+    .padding(20)
+    .background(.orange.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+  }
+
   private var automationRoadmap: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
@@ -418,6 +462,28 @@ private struct ReadinessItem: View {
         Text(title).font(.headline)
         Text(detail).font(.caption).foregroundStyle(.secondary)
       }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(13)
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
+  }
+}
+
+private struct PerformanceMetric: View {
+  let title: String
+  let value: String
+  let detail: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(title)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      Text(value)
+        .font(.title3.bold().monospacedDigit())
+      Text(detail)
+        .font(.caption)
+        .foregroundStyle(.tertiary)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(13)

@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
@@ -213,6 +214,25 @@ def run(args: argparse.Namespace) -> None:
     sophon_api.WORKER_CNT = args.workers
     sophon_api.debuglog = lambda *args, **kwargs: None
 
+    if args.check_version_only:
+        with tempfile.TemporaryDirectory(prefix="mgb-version-check-") as temporary:
+            temporary_root = Path(temporary)
+            check_options = sophon_api.Options()
+            check_options.gamedir = temporary_root / "game"
+            check_options.tempdir = temporary_root / "cache"
+            check_options.do_install = True
+            check_options.install_reltype = "cn"
+            check_options.game_type = "hk4e"
+            check_options.ignore_conditions = False
+            check_options.predownload = False
+            check_options.dry_run = False
+            check_options.disallow_download = False
+            check_client = sophon_api.SophonClient()
+            check_client.initialize(check_options)
+            check_client.retrieve_API_keys()
+            print(f"AVAILABLE version={check_client.branches_json['tag']}", flush=True)
+        return
+
     target = args.target.expanduser().resolve()
     cache = target.parent / ".MacGameBridge-Genshin-CN-download-cache"
     ensure_private_directory(target.parent)
@@ -252,10 +272,10 @@ def run(args: argparse.Namespace) -> None:
 
     client = sophon_api.SophonClient()
     client.initialize(options)
-    marker.write_text("schema=1\nstate=downloading\n", encoding="utf-8")
-    os.chmod(marker, 0o600)
     try:
         client.retrieve_API_keys()
+        available_version = client.branches_json["tag"]
+        print(f"AVAILABLE version={available_version}", flush=True)
         client.di_chunks.getBuild_json = client.get_getBuild_json(True)
         manifests = client.di_chunks.getBuild_json["data"]["manifests"]
         selected = [item for item in manifests if item.get("matching_field") == "game"]
@@ -273,6 +293,9 @@ def run(args: argparse.Namespace) -> None:
         client._select_category(client.di_chunks, "game")
     finally:
         scrub_api_cache(cache)
+
+    marker.write_text("schema=1\nstate=downloading\n", encoding="utf-8")
+    os.chmod(marker, 0o600)
 
     files = list(client.di_chunks.manifest.files)
     for file_info in files:
@@ -361,6 +384,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--target", type=Path, default=DEFAULT_TARGET)
     parser.add_argument("--workers", type=int, default=4, choices=range(1, 9))
     parser.add_argument("--preflight-only", action="store_true")
+    parser.add_argument("--check-version-only", action="store_true")
     return parser.parse_args()
 
 

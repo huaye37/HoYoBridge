@@ -285,6 +285,38 @@ struct BridgeStatusTests {
       GameInstallerOutputParser.completedVersion(
         from: "COMPLETE target=/redacted version=7.0.0") == "7.0.0")
     #expect(GameInstallerOutputParser.completedVersion(from: "FAILED version=7.0.0") == nil)
+    #expect(GameInstallerOutputParser.availableVersion(from: "AVAILABLE version=7.1.0") == "7.1.0")
+    #expect(GameInstallerOutputParser.availableVersion(from: "COMPLETE version=7.1.0") == nil)
+  }
+
+  @Test("performance report summarizes a completed balanced session")
+  func performanceReport() throws {
+    let launcherLog = """
+      MGB_CONFIG graphics=balanced resolution=1600x900 window=windowed
+      MGB_PERF rss_bytes=1073741824 peak_rss_bytes=1073741824 cpu_percent=30.0 processes=2
+      warn: Emulate stream output
+      MGB_PERF elapsed_seconds=4 rss_bytes=3221225472 peak_rss_bytes=3221225472 cpu_percent=70.0 processes=3
+      """
+    let gameLog = """
+      submit shader load 2
+      ignored
+      submit shader load 4
+      """
+
+    let report = try #require(
+      GamePerformanceReportParser.parse(launcherLog: launcherLog, gameLog: gameLog)
+    )
+    #expect(report.graphicsProfile == "balanced")
+    #expect(report.resolution == "1600x900")
+    #expect(report.durationSeconds == 4)
+    #expect(report.sampleCount == 2)
+    #expect(report.peakMemoryBytes == 3_221_225_472)
+    #expect(report.averageMemoryBytes == 2_147_483_648)
+    #expect(report.averageCPUPercent == 50)
+    #expect(report.maximumCPUPercent == 70)
+    #expect(report.maximumProcessCount == 3)
+    #expect(report.shaderLoadCount == 2)
+    #expect(report.streamOutputWarningCount == 1)
   }
 
   @Test("installer prefers a self-contained downloader outside the source checkout")

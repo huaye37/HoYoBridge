@@ -89,6 +89,11 @@ struct DownloadPlanView: View {
             .font(.title2.bold())
           Text(installationDetail)
             .foregroundStyle(.secondary)
+          if case .installed = installer.state {
+            Label(updateDetail, systemImage: updateIcon)
+              .font(.callout)
+              .foregroundStyle(updateColor)
+          }
         }
         Spacer()
         Image(systemName: installationIcon)
@@ -344,8 +349,29 @@ struct DownloadPlanView: View {
       ProgressView()
         .controlSize(.small)
     case .installed:
-      Button("在 Finder 中显示") {
-        installer.revealGameFolder()
+      HStack {
+        switch installer.updateState {
+        case .available(_, let target):
+          Button("更新到 \(target)") {
+            startInstallation()
+          }
+          .buttonStyle(.borderedProminent)
+        case .current:
+          Button("校验并修复") {
+            startInstallation()
+          }
+        case .checking:
+          ProgressView("正在检查版本…")
+            .controlSize(.small)
+        case .idle, .failed:
+          Button("检查更新") {
+            installer.checkForUpdates()
+          }
+        }
+        Button("在 Finder 中显示") {
+          installer.revealGameFolder()
+        }
+        .buttonStyle(.link)
       }
     case .notInstalled:
       Button("开始自动安装") {
@@ -382,6 +408,34 @@ struct DownloadPlanView: View {
     case .cancelling: "正在暂停安装"
     case .unavailable: "自动下载组件尚未就绪"
     case .failed: "安装暂未完成"
+    }
+  }
+
+  private var updateDetail: String {
+    switch installer.updateState {
+    case .idle: "尚未检查远端版本"
+    case .checking: "正在查询国服主分支版本，不下载游戏内容"
+    case .current(let version): "当前 \(version) 已是最新；可按需校验并修复文件"
+    case .available(let installed, let target): "发现更新：\(installed) → \(target)，已有正确文件会复用"
+    case .failed(let message): message
+    }
+  }
+
+  private var updateIcon: String {
+    switch installer.updateState {
+    case .current: "checkmark.circle.fill"
+    case .available: "arrow.down.circle.fill"
+    case .failed: "exclamationmark.triangle.fill"
+    case .idle, .checking: "arrow.triangle.2.circlepath"
+    }
+  }
+
+  private var updateColor: Color {
+    switch installer.updateState {
+    case .current: .green
+    case .available: .blue
+    case .failed: .orange
+    case .idle, .checking: .secondary
     }
   }
 

@@ -24,12 +24,14 @@ final class GameLaunchService: ObservableObject {
   @Published private(set) var paths: GameRuntimePaths?
   @Published private(set) var latestLogURL: URL?
   @Published private(set) var performance: GamePerformanceSnapshot?
+  @Published private(set) var latestPerformanceReport: GamePerformanceReport?
 
   private var gameProcess: Process?
   private var logHandle: FileHandle?
   private var launchTask: Task<Void, Never>?
   private var monitorTask: Task<Void, Never>?
   private var peakMemoryBytes: UInt64 = 0
+  private var runStartedAt: Date?
 
   init() {
     refreshReadiness()
@@ -43,6 +45,7 @@ final class GameLaunchService: ObservableObject {
     do {
       let resolved = try GameRuntimePaths.resolve()
       paths = resolved
+      latestPerformanceReport = GamePerformanceReportLoader.latest(paths: resolved)
       state = .ready
     } catch GameRuntimePathError.gameNotFound {
       paths = nil
@@ -144,6 +147,7 @@ final class GameLaunchService: ObservableObject {
     latestLogURL = logURL
     peakMemoryBytes = 0
     performance = nil
+    runStartedAt = Date()
     state = .running
 
     monitorTask?.cancel()
@@ -176,7 +180,9 @@ final class GameLaunchService: ObservableObject {
       processCount: sample.processCount
     )
     let record = String(
-      format: "MGB_PERF rss_bytes=%llu peak_rss_bytes=%llu cpu_percent=%.1f processes=%d\n",
+      format:
+        "MGB_PERF elapsed_seconds=%d rss_bytes=%llu peak_rss_bytes=%llu cpu_percent=%.1f processes=%d\n",
+      Int(Date().timeIntervalSince(runStartedAt ?? Date())),
       sample.memoryBytes,
       peakMemoryBytes,
       sample.cpuPercent,
@@ -219,6 +225,10 @@ final class GameLaunchService: ObservableObject {
     gameProcess = nil
     try? logHandle?.close()
     logHandle = nil
+    if let paths {
+      latestPerformanceReport = GamePerformanceReportLoader.latest(paths: paths)
+    }
+    runStartedAt = nil
     state = paths == nil ? .checking : .ready
   }
 }

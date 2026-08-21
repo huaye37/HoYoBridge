@@ -12,6 +12,14 @@ enum GameInstallationState: Equatable {
   case failed(String)
 }
 
+enum GameUpdateState: Equatable {
+  case idle
+  case checking
+  case current(version: String)
+  case available(installed: String, target: String)
+  case failed(String)
+}
+
 struct GameInstallationProgress: Equatable, Sendable {
   let fraction: Double
   let downloadedBytes: UInt64
@@ -48,6 +56,11 @@ enum GameInstallerOutputParser {
     return keyValues(in: line)["version"]
   }
 
+  static func availableVersion(from line: String) -> String? {
+    guard line.hasPrefix("AVAILABLE ") else { return nil }
+    return keyValues(in: line)["version"]
+  }
+
   private static func keyValues(in line: String) -> [String: String] {
     var result: [String: String] = [:]
     for component in line.split(separator: " ").dropFirst() {
@@ -64,11 +77,14 @@ enum GameInstallerOutputParser {
 @MainActor
 final class GameInstallationService: ObservableObject {
   @Published private(set) var state: GameInstallationState = .checking
+  @Published private(set) var updateState: GameUpdateState = .idle
   @Published private(set) var targetURL: URL
   @Published private(set) var latestLogURL: URL?
 
   private var installationTask: Task<Void, Never>?
+  private var updateCheckTask: Task<Void, Never>?
   private var process: Process?
+  private var checkedInstallationIdentity: String?
 
   init() {
     targetURL = GameInstallLocationPreference.load() ?? Self.defaultTargetURL
@@ -83,9 +99,17 @@ final class GameInstallationService: ObservableObject {
 
     if FileManager.default.fileExists(atPath: executable.path) {
       GameInstallLocationPreference.save(targetURL)
-      state = .installed(version: Self.installedVersion(at: marker))
+      let version = Self.installedVersion(at: marker) ?? Self.configuredVersion(at: targetURL)
+      state = .installed(version: version)
+      if let version {
+        checkForUpdates(installedVersion: version)
+      }
       return
     }
+    updateCheckTask?.cancel()
+    updateCheckTask = nil
+    checkedInstallationIdentity = nil
+    updateState = .idle
     if Self.markerState(at: marker) == "downloading" {
       state = .resumable
       return
@@ -100,7 +124,14 @@ final class GameInstallationService: ObservableObject {
 
   func startOrResume(selectedLocation: InstallVolumeSelection?) {
     guard installationTask == nil else { return }
+    updateCheckTask?.cancel()
+    updateCheckTask = nil
+    checkedInstallationIdentity = nil
     targetURL = Self.targetURL(for: selectedLocation)
+    let previouslyInstalledVersion =
+      Self.installedVersion(
+        at: targetURL.appending(path: ".mgb-managed-cn-download")
+      ) ?? Self.configuredVersion(at: targetURL)
     GameInstallLocationPreference.save(targetURL)
     state = .installing(
       GameInstallationProgress(
@@ -128,14 +159,7 @@ final class GameInstallationService: ObservableObject {
           "--target", targetURL.path,
           "--workers", "4",
         ]
-        var environment = ProcessInfo.processInfo.environment
-        environment["MGB_YAAGL_ROOT"] = toolchain.upstream.path
-        environment["PYTHONUNBUFFERED"] = "1"
-        if let pythonPackages = toolchain.pythonPackages {
-          environment["PYTHONPATH"] = pythonPackages.path
-          environment["PYTHONNOUSERSITE"] = "1"
-        }
-        child.environment = environment
+        child.environment = Self.toolchainEnvironment(toolchain)
         child.standardOutput = pipe
         child.standardError = pipe
         try child.run()
@@ -165,17 +189,37 @@ final class GameInstallationService: ObservableObject {
           throw GameInstallationServiceError.installerFailed
         }
         state = .installed(version: completedVersion)
+        if let completedVersion {
+          updateState = .current(version: completedVersion)
+          checkedInstallationIdentity = Self.installationIdentity(
+            targetURL: targetURL,
+            version: completedVersion
+          )
+        }
       } catch is CancellationError {
         process?.interrupt()
         process = nil
-        state = .resumable
+        state = previouslyInstalledVersion.map { .installed(version: $0) } ?? .resumable
       } catch {
         process?.interrupt()
         process = nil
-        state = .failed("安装没有完成，可以稍后继续")
+        if let previouslyInstalledVersion {
+          state = .installed(version: previouslyInstalledVersion)
+          updateState = .failed("更新或校验没有完成，现有版本仍可启动")
+        } else {
+          state = .failed("安装没有完成，可以稍后继续")
+        }
       }
       installationTask = nil
     }
+  }
+
+  func checkForUpdates(force: Bool = true) {
+    guard case .installed(let version) = state, let version else { return }
+    if force {
+      checkedInstallationIdentity = nil
+    }
+    checkForUpdates(installedVersion: version)
   }
 
   func cancel() {
@@ -215,6 +259,95 @@ final class GameInstallationService: ObservableObject {
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
     return text.split(separator: "\n").first(where: { $0.hasPrefix("version=") })
       .map { String($0.dropFirst("version=".count)) }
+  }
+
+  private static func configuredVersion(at targetURL: URL) -> String? {
+    let config = targetURL.appending(path: "config.ini")
+    guard let text = try? String(contentsOf: config, encoding: .utf8) else { return nil }
+    return text.split(separator: "\n")
+      .first(where: { $0.hasPrefix("game_version=") })
+      .map { String($0.dropFirst("game_version=".count)) }
+  }
+
+  private func checkForUpdates(installedVersion: String) {
+    let identity = Self.installationIdentity(targetURL: targetURL, version: installedVersion)
+    guard updateCheckTask == nil, checkedInstallationIdentity != identity else { return }
+    checkedInstallationIdentity = identity
+    updateState = .checking
+    let checkedTarget = targetURL
+    updateCheckTask = Task { [weak self] in
+      guard let self else { return }
+      defer { updateCheckTask = nil }
+      do {
+        let toolchain = try Self.resolveToolchain()
+        let availableVersion = try await Task.detached(priority: .utility) {
+          try Self.fetchAvailableVersion(toolchain: toolchain, targetURL: checkedTarget)
+        }.value
+        try Task.checkCancellation()
+        guard targetURL == checkedTarget else { return }
+        if availableVersion == installedVersion {
+          updateState = .current(version: installedVersion)
+        } else {
+          updateState = .available(installed: installedVersion, target: availableVersion)
+        }
+      } catch is CancellationError {
+        if targetURL == checkedTarget {
+          updateState = .idle
+        }
+      } catch {
+        if targetURL == checkedTarget {
+          updateState = .failed("暂时无法检查新版本，现有游戏不受影响")
+        }
+      }
+    }
+  }
+
+  private nonisolated static func fetchAvailableVersion(
+    toolchain: GameInstallerToolchain,
+    targetURL: URL
+  ) throws -> String {
+    try Task.checkCancellation()
+    let output = Pipe()
+    let child = Process()
+    child.executableURL = toolchain.python
+    child.arguments = [
+      toolchain.script.path,
+      "--target", targetURL.path,
+      "--check-version-only",
+    ]
+    child.environment = toolchainEnvironment(toolchain)
+    child.standardOutput = output
+    child.standardError = FileHandle.nullDevice
+    try child.run()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    child.waitUntilExit()
+    try Task.checkCancellation()
+    guard child.terminationStatus == 0,
+      let text = String(data: data, encoding: .utf8),
+      let version = text.split(separator: "\n")
+        .compactMap({ GameInstallerOutputParser.availableVersion(from: String($0)) })
+        .last
+    else {
+      throw GameInstallationServiceError.updateCheckFailed
+    }
+    return version
+  }
+
+  private nonisolated static func toolchainEnvironment(
+    _ toolchain: GameInstallerToolchain
+  ) -> [String: String] {
+    var environment = ProcessInfo.processInfo.environment
+    environment["MGB_YAAGL_ROOT"] = toolchain.upstream.path
+    environment["PYTHONUNBUFFERED"] = "1"
+    if let pythonPackages = toolchain.pythonPackages {
+      environment["PYTHONPATH"] = pythonPackages.path
+      environment["PYTHONNOUSERSITE"] = "1"
+    }
+    return environment
+  }
+
+  private static func installationIdentity(targetURL: URL, version: String) -> String {
+    "\(targetURL.standardizedFileURL.path)|\(version)"
   }
 
   static func resolveToolchain(
@@ -304,7 +437,7 @@ final class GameInstallationService: ObservableObject {
   }
 }
 
-struct GameInstallerToolchain {
+struct GameInstallerToolchain: Sendable {
   let python: URL
   let pythonPackages: URL?
   let script: URL
@@ -316,4 +449,5 @@ enum GameInstallationServiceError: Error {
   case toolchainUnavailable
   case logUnavailable
   case installerFailed
+  case updateCheckFailed
 }
