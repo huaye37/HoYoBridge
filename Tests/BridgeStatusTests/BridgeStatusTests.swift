@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 
@@ -206,5 +207,178 @@ struct BridgeStatusTests {
       GameInstallerOutputParser.completedVersion(
         from: "COMPLETE target=/redacted version=7.0.0") == "7.0.0")
     #expect(GameInstallerOutputParser.completedVersion(from: "FAILED version=7.0.0") == nil)
+  }
+
+  @Test("runtime installer assembles Wine, DXMT, prefix and Steam stubs")
+  func runtimeAssetInstaller() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appending(
+      path: "mgb-runtime-installer-\(UUID().uuidString)",
+      directoryHint: .isDirectory
+    )
+    defer { try? manager.removeItem(at: root) }
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+
+    let wineSource = root.appending(path: "wine-source/wine", directoryHint: .isDirectory)
+    let wineBin = wineSource.appending(path: "bin", directoryHint: .isDirectory)
+    try manager.createDirectory(at: wineBin, withIntermediateDirectories: true)
+    let wineboot = wineBin.appending(path: "wineboot")
+    try
+      "#!/bin/sh\nset -eu\nmkdir -p \"$WINEPREFIX/drive_c/windows/system32\"\nmkdir -p \"$WINEPREFIX/drive_c/windows/syswow64\"\n"
+      .write(to: wineboot, atomically: true, encoding: .utf8)
+    let wine = wineBin.appending(path: "wine")
+    try "#!/bin/sh\nexit 0\n".write(to: wine, atomically: true, encoding: .utf8)
+    let wineserver = wineBin.appending(path: "wineserver")
+    try "#!/bin/sh\nexit 0\n".write(to: wineserver, atomically: true, encoding: .utf8)
+    try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wine.path)
+    try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wineboot.path)
+    try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wineserver.path)
+
+    let wineArchive = root.appending(path: "wine.tar.xz")
+    try runTestProcess(
+      "/usr/bin/tar",
+      ["-cJf", wineArchive.path, "-C", wineSource.deletingLastPathComponent().path, "wine"]
+    )
+
+    let dxmtSource = root.appending(path: "dxmt-source/v0.80", directoryHint: .isDirectory)
+    let dxmtFiles = [
+      "x86_64-unix/winemetal.so",
+      "x86_64-windows/d3d10core.dll",
+      "x86_64-windows/d3d11.dll",
+      "x86_64-windows/dxgi.dll",
+      "x86_64-windows/winemetal.dll",
+      "i386-windows/d3d10core.dll",
+      "i386-windows/d3d11.dll",
+      "i386-windows/dxgi.dll",
+      "i386-windows/winemetal.dll",
+    ]
+    for path in dxmtFiles {
+      let url = dxmtSource.appending(path: path)
+      try manager.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      try Data("dxmt:\(path)".utf8).write(to: url)
+    }
+    let dxmtArchive = root.appending(path: "dxmt.tar.gz")
+    try runTestProcess(
+      "/usr/bin/tar",
+      ["-czf", dxmtArchive.path, "-C", dxmtSource.deletingLastPathComponent().path, "v0.80"]
+    )
+
+    let steam64 = try makeTestAsset(named: "steam64.exe", contents: "steam64", in: root)
+    let steam32 = try makeTestAsset(named: "steam32.exe", contents: "steam32", in: root)
+    let client64 = try makeTestAsset(named: "lsteamclient64.dll", contents: "client64", in: root)
+    let client32 = try makeTestAsset(named: "lsteamclient32.dll", contents: "client32", in: root)
+    let assets = RuntimePreparationAssets(
+      wineArchive: wineArchive,
+      dxmtArchive: dxmtArchive,
+      steam64: steam64,
+      steam32: steam32,
+      lsteamclient64: client64,
+      lsteamclient32: client32,
+      expectations: RuntimeAssetExpectations(
+        wine: try expectation(for: wineArchive),
+        dxmt: try expectation(for: dxmtArchive),
+        steam64: try expectation(for: steam64),
+        steam32: try expectation(for: steam32),
+        lsteamclient64: try expectation(for: client64),
+        lsteamclient32: try expectation(for: client32)
+      )
+    )
+    let storage = root.appending(path: "installed", directoryHint: .isDirectory)
+
+    try RuntimeAssetInstaller.install(assets: assets, storageRoot: storage)
+
+    let runtime = storage.appending(path: "Runtimes/genshin-cn-crossover11-steam")
+    let prefix = storage.appending(path: "Prefixes/genshin-cn-crossover11-steam")
+    #expect(manager.isExecutableFile(atPath: runtime.appending(path: "wine/bin/wineboot").path))
+    #expect(
+      try Data(contentsOf: runtime.appending(path: "wine/lib/wine/x86_64-windows/d3d11.dll"))
+        == Data("dxmt:x86_64-windows/d3d11.dll".utf8))
+    #expect(
+      try Data(contentsOf: prefix.appending(path: "drive_c/windows/system32/steam.exe"))
+        == Data("steam64".utf8))
+    #expect(
+      try Data(contentsOf: prefix.appending(path: "drive_c/windows/syswow64/lsteamclient.dll"))
+        == Data("client32".utf8))
+    #expect(manager.fileExists(atPath: runtime.appending(path: ".mgb-managed-runtime").path))
+    #expect(manager.fileExists(atPath: prefix.appending(path: ".mgb-managed-runtime").path))
+  }
+
+  @Test("runtime paths prefer the self-contained user installation")
+  func userRuntimePaths() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appending(
+      path: "mgb-runtime-paths-\(UUID().uuidString)",
+      directoryHint: .isDirectory
+    )
+    defer { try? manager.removeItem(at: root) }
+    let storage = root.appending(path: "support", directoryHint: .isDirectory)
+    let runtime = storage.appending(path: "Runtimes/genshin-cn-crossover11-steam")
+    let prefix = storage.appending(path: "Prefixes/genshin-cn-crossover11-steam")
+    let game = root.appending(path: "game", directoryHint: .isDirectory)
+    try manager.createDirectory(
+      at: runtime.appending(path: "wine/bin"), withIntermediateDirectories: true)
+    try manager.createDirectory(at: prefix, withIntermediateDirectories: true)
+    try manager.createDirectory(at: game, withIntermediateDirectories: true)
+    for executable in ["wine", "wineserver"] {
+      let url = runtime.appending(path: "wine/bin/\(executable)")
+      try Data("#!/bin/sh\nexit 0\n".utf8).write(to: url)
+      try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+    try Data().write(to: game.appending(path: "YuanShen.exe"))
+    #expect(throws: GameRuntimePathError.runtimeNotFound) {
+      try GameRuntimePaths.resolveRuntime(
+        environment: ["MGB_GENSHIN_CN_HOME": game.path],
+        bundleURL: root.appending(path: "NoProject.app"),
+        currentDirectory: root.appending(path: "no-project"),
+        userStorageRoot: storage
+      )
+    }
+    try RuntimeAssetInstaller.markerContents.write(
+      to: runtime.appending(path: RuntimeAssetInstaller.markerName),
+      atomically: true,
+      encoding: .utf8
+    )
+    try RuntimeAssetInstaller.markerContents.write(
+      to: prefix.appending(path: RuntimeAssetInstaller.markerName),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    let paths = try GameRuntimePaths.resolve(
+      environment: ["MGB_GENSHIN_CN_HOME": game.path],
+      bundleURL: root.appending(path: "NoProject.app"),
+      currentDirectory: root.appending(path: "no-project"),
+      userStorageRoot: storage
+    )
+
+    #expect(paths.runtimeRoot.path == runtime.path)
+    #expect(paths.prefix.path == prefix.path)
+    #expect(paths.gameExecutable.path == game.appending(path: "YuanShen.exe").path)
+  }
+
+  private func runTestProcess(_ executable: String, _ arguments: [String]) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+  }
+
+  private func makeTestAsset(named name: String, contents: String, in root: URL) throws -> URL {
+    let url = root.appending(path: name)
+    try Data(contents.utf8).write(to: url)
+    return url
+  }
+
+  private func expectation(for url: URL) throws -> RuntimeAssetExpectation {
+    let data = try Data(contentsOf: url)
+    let sha256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    return RuntimeAssetExpectation(byteSize: UInt64(data.count), sha256: sha256)
   }
 }

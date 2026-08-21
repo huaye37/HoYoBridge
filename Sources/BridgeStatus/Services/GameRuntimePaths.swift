@@ -32,24 +32,47 @@ struct GameRuntimePaths: Equatable, Sendable {
     FileManager.default.fileExists(atPath: gameExecutable.path)
   }
 
+  static var userStorageRoot: URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appending(path: "MacGameBridge", directoryHint: .isDirectory)
+  }
+
+  static var userRuntimeRoot: URL {
+    userStorageRoot.appending(
+      path: "Runtimes/genshin-cn-crossover11-steam",
+      directoryHint: .isDirectory
+    )
+  }
+
+  static var userPrefix: URL {
+    userStorageRoot.appending(
+      path: "Prefixes/genshin-cn-crossover11-steam",
+      directoryHint: .isDirectory
+    )
+  }
+
   static func resolve(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     bundleURL: URL = Bundle.main.bundleURL,
-    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+    userStorageRoot: URL = GameRuntimePaths.userStorageRoot
   ) throws -> Self {
-    let projectRoot = try locateProjectRoot(
+    let paths = try resolveRuntime(
       environment: environment,
       bundleURL: bundleURL,
-      currentDirectory: currentDirectory
+      currentDirectory: currentDirectory,
+      userStorageRoot: userStorageRoot
     )
-    let runtimeRoot = projectRoot.appending(
-      path: "LocalRuntimes/Active/genshin-cn-crossover11-steam",
-      directoryHint: .isDirectory
-    )
-    let prefix = projectRoot.appending(
-      path: "LocalRuntimes/Prefixes/genshin-cn-7.0.0-crossover11-steam",
-      directoryHint: .isDirectory
-    )
+    guard paths.isGameReady else { throw GameRuntimePathError.gameNotFound }
+    return paths
+  }
+
+  static func resolveRuntime(
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    bundleURL: URL = Bundle.main.bundleURL,
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+    userStorageRoot: URL = GameRuntimePaths.userStorageRoot
+  ) throws -> Self {
     let gameRoot: URL
     if let override = environment["MGB_GENSHIN_CN_HOME"], !override.isEmpty {
       gameRoot = URL(fileURLWithPath: override, isDirectory: true)
@@ -60,15 +83,49 @@ struct GameRuntimePaths: Equatable, Sendable {
       )
     }
 
-    let paths = Self(
-      projectRoot: projectRoot,
-      runtimeRoot: runtimeRoot,
-      prefix: prefix,
-      gameExecutable: gameRoot.appending(path: "YuanShen.exe")
+    let gameExecutable = gameRoot.appending(path: "YuanShen.exe")
+    let userPaths = Self(
+      projectRoot: userStorageRoot,
+      runtimeRoot: userStorageRoot.appending(
+        path: "Runtimes/genshin-cn-crossover11-steam",
+        directoryHint: .isDirectory
+      ),
+      prefix: userStorageRoot.appending(
+        path: "Prefixes/genshin-cn-crossover11-steam",
+        directoryHint: .isDirectory
+      ),
+      gameExecutable: gameExecutable
     )
-    guard paths.isRuntimeReady else { throw GameRuntimePathError.runtimeNotFound }
-    guard paths.isGameReady else { throw GameRuntimePathError.gameNotFound }
-    return paths
+    if userPaths.isRuntimeReady,
+      hasExactMarker(at: userPaths.runtimeRoot),
+      hasExactMarker(at: userPaths.prefix)
+    {
+      return userPaths
+    }
+
+    guard
+      let projectRoot = try? locateProjectRoot(
+        environment: environment,
+        bundleURL: bundleURL,
+        currentDirectory: currentDirectory
+      )
+    else {
+      throw GameRuntimePathError.runtimeNotFound
+    }
+    let projectPaths = Self(
+      projectRoot: projectRoot,
+      runtimeRoot: projectRoot.appending(
+        path: "LocalRuntimes/Active/genshin-cn-crossover11-steam",
+        directoryHint: .isDirectory
+      ),
+      prefix: projectRoot.appending(
+        path: "LocalRuntimes/Prefixes/genshin-cn-7.0.0-crossover11-steam",
+        directoryHint: .isDirectory
+      ),
+      gameExecutable: gameExecutable
+    )
+    guard projectPaths.isRuntimeReady else { throw GameRuntimePathError.runtimeNotFound }
+    return projectPaths
   }
 
   private static func locateProjectRoot(
@@ -102,5 +159,11 @@ struct GameRuntimePaths: Equatable, Sendable {
       }
     }
     throw GameRuntimePathError.projectNotFound
+  }
+
+  private static func hasExactMarker(at root: URL) -> Bool {
+    let marker = root.appending(path: RuntimeAssetInstaller.markerName)
+    return (try? String(contentsOf: marker, encoding: .utf8))
+      == RuntimeAssetInstaller.markerContents
   }
 }

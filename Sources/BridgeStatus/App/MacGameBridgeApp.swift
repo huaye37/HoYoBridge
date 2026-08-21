@@ -8,6 +8,7 @@ struct MacGameBridgeApp: App {
   @StateObject private var library = GameLibraryStore()
   @StateObject private var launcher = GameLaunchService()
   @StateObject private var installer = GameInstallationService()
+  @StateObject private var runtimePreparer = RuntimePreparationService()
 
   var body: some Scene {
     WindowGroup("MacGameBridge", id: "main") {
@@ -15,7 +16,8 @@ struct MacGameBridgeApp: App {
         store: store,
         library: library,
         launcher: launcher,
-        installer: installer
+        installer: installer,
+        runtimePreparer: runtimePreparer
       )
       .frame(minWidth: 980, minHeight: 660)
     }

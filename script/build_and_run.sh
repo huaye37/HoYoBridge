@@ -13,6 +13,7 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
+APP_RESOURCES="$APP_CONTENTS/Resources"
 APP_BINARY="$APP_MACOS/$PROCESS_NAME"
 INFO_PLIST="$APP_CONTENTS/Info.plist"
 
@@ -23,9 +24,46 @@ env -u PROTOC_PATH swift build --product "$PRODUCT_NAME"
 BUILD_BINARY="$ROOT_DIR/.build/debug/$PRODUCT_NAME"
 
 rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_MACOS"
+mkdir -p "$APP_MACOS" "$APP_RESOURCES/RuntimeAssets"
 cp "$BUILD_BINARY" "$APP_BINARY"
 chmod +x "$APP_BINARY"
+cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$APP_RESOURCES/THIRD_PARTY_NOTICES.md"
+cp -R "$ROOT_DIR/LICENSES" "$APP_RESOURCES/LICENSES"
+
+copy_verified_asset() {
+  local source="$1"
+  local destination_name="$2"
+  local expected_size="$3"
+  local expected_sha256="$4"
+
+  test -f "$source"
+  test "$(stat -f '%z' "$source")" = "$expected_size"
+  test "$(shasum -a 256 "$source" | awk '{print $1}')" = "$expected_sha256"
+  cp "$source" "$APP_RESOURCES/RuntimeAssets/$destination_name"
+  test "$(stat -f '%z' "$APP_RESOURCES/RuntimeAssets/$destination_name")" = "$expected_size"
+  test "$(shasum -a 256 "$APP_RESOURCES/RuntimeAssets/$destination_name" | awk '{print $1}')" = "$expected_sha256"
+}
+
+copy_verified_asset \
+  "$ROOT_DIR/LocalRuntimes/Downloads/wine-crossover-11.0-1-osx64-signed.tar.xz" \
+  "wine-crossover-11.0-1-osx64-signed.tar.xz" \
+  "456021524" \
+  "89fa7e90fb626523a90d5867a03c6be785d017176739c6320a3b86c7838c3a35"
+copy_verified_asset \
+  "$ROOT_DIR/LocalRuntimes/RuntimeAssets/dxmt-v0.80-builtin.tar.gz" \
+  "dxmt-v0.80-builtin.tar.gz" \
+  "18681669" \
+  "8f260e36b5739e68f3bad613381441385c4dc7b85b78ba8de653d5a6a264529d"
+
+STEAM_ASSET_ROOT="$ROOT_DIR/LocalRuntimes/Tools/YAAGL-ca78abc/sidecar/protonextras"
+copy_verified_asset "$STEAM_ASSET_ROOT/steam64.exe" "steam64.exe" "111304" \
+  "0424339444c54bf1f9fdbadf12e4e2c90ceef41d987fe573b93f5f2ebfd8a657"
+copy_verified_asset "$STEAM_ASSET_ROOT/steam32.exe" "steam32.exe" "97904" \
+  "d3b17fda25217165f5f5198ac179bb0645d4fcc61381bfeb0ba3c73ea029a433"
+copy_verified_asset "$STEAM_ASSET_ROOT/lsteamclient64.dll" "lsteamclient64.dll" "5560872" \
+  "af50ed0d952ef98d99d4d3ff67b4836b545c9403894430fca31969f9f630637b"
+copy_verified_asset "$STEAM_ASSET_ROOT/lsteamclient32.dll" "lsteamclient32.dll" "4412824" \
+  "608eece6672369db539211fd04eb95b9fb5ddd077e76aa87c28c04c25c1e2fe2"
 
 cat >"$INFO_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

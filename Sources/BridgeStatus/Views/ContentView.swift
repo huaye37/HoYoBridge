@@ -5,6 +5,7 @@ struct ContentView: View {
   @ObservedObject var library: GameLibraryStore
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
+  @ObservedObject var runtimePreparer: RuntimePreparationService
   @State private var selection = SidebarDestination.game(GameLibraryItem.genshinCN.id)
 
   var body: some View {
@@ -72,7 +73,12 @@ struct ContentView: View {
       case .overview:
         OverviewView()
       case .downloadPlan:
-        DownloadPlanView(store: store, installer: installer)
+        DownloadPlanView(
+          store: store,
+          launcher: launcher,
+          installer: installer,
+          runtimePreparer: runtimePreparer
+        )
       case .environment:
         EnvironmentView(store: store)
       case .roadmap:

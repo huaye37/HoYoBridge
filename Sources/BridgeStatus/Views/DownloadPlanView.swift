@@ -2,7 +2,9 @@ import SwiftUI
 
 struct DownloadPlanView: View {
   @ObservedObject var store: StatusStore
+  @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
+  @ObservedObject var runtimePreparer: RuntimePreparationService
 
   private let snapshot = ObservedManifestSnapshot.genshinOfficialCN
   private let plan = DownloadSpacePlan.genshinOfficialCNInitialInstall
@@ -11,6 +13,7 @@ struct DownloadPlanView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         header
+        runtimePreparationCard
         installationCard
         VerifiedChunkProbeCard()
         installLocationCard
@@ -29,6 +32,48 @@ struct DownloadPlanView: View {
     .onChange(of: store.installLocation) { _, selection in
       installer.refresh(selectedLocation: selection)
     }
+    .onChange(of: runtimePreparer.state) { _, state in
+      if state == .ready {
+        launcher.refreshReadiness()
+      }
+    }
+  }
+
+  private var runtimePreparationCard: some View {
+    HStack(alignment: .center, spacing: 16) {
+      Image(systemName: runtimePreparationIcon)
+        .font(.system(size: 30))
+        .foregroundStyle(runtimePreparationColor)
+        .frame(width: 44)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(runtimePreparationTitle)
+          .font(.headline)
+        Text(runtimePreparationDetail)
+          .font(.callout)
+          .foregroundStyle(.secondary)
+      }
+      Spacer()
+      switch runtimePreparer.state {
+      case .checking, .preparing:
+        ProgressView()
+          .controlSize(.small)
+      case .available, .failed:
+        Button("自动准备运行环境") {
+          runtimePreparer.prepare()
+        }
+        .buttonStyle(.borderedProminent)
+      case .unavailable:
+        Button("重新检测") {
+          runtimePreparer.refresh()
+        }
+      case .ready:
+        Label("已就绪", systemImage: "checkmark")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.green)
+      }
+    }
+    .padding(18)
+    .background(runtimePreparationColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
   }
 
   private var installationCard: some View {
@@ -81,6 +126,43 @@ struct DownloadPlanView: View {
     .overlay {
       RoundedRectangle(cornerRadius: 16)
         .stroke(installationColor.opacity(0.2), lineWidth: 1)
+    }
+  }
+
+  private var runtimePreparationTitle: String {
+    switch runtimePreparer.state {
+    case .checking: "正在检查兼容运行环境"
+    case .ready: "CrossOver 11 + DXMT 0.80 已就绪"
+    case .available: "可以自动准备兼容运行环境"
+    case .preparing: "正在解包运行时并创建独立 Prefix"
+    case .unavailable: "运行环境资产尚未包含在此构建中"
+    case .failed: "运行环境准备暂未完成"
+    }
+  }
+
+  private var runtimePreparationDetail: String {
+    switch runtimePreparer.state {
+    case .checking: "正在检测应用资源和用户目录。"
+    case .ready: "运行时、DXMT 与 Steam 兼容入口均可由启动器使用。"
+    case .available: "使用应用内固定并校验的成功配置，不需要 Docker 或终端。"
+    case .preparing: "首次准备会解压约 2 GB 内容，请保持应用运行。"
+    case .unavailable(let message), .failed(let message): message
+    }
+  }
+
+  private var runtimePreparationIcon: String {
+    switch runtimePreparer.state {
+    case .ready: "checkmark.seal.fill"
+    case .failed, .unavailable: "exclamationmark.triangle.fill"
+    default: "shippingbox.and.arrow.backward"
+    }
+  }
+
+  private var runtimePreparationColor: Color {
+    switch runtimePreparer.state {
+    case .ready: .green
+    case .failed, .unavailable: .orange
+    default: .purple
     }
   }
 
