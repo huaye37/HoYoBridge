@@ -64,13 +64,19 @@
 
 GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Porting Toolkit 4.0 beta 2` DMG，只读挂载内层 Evaluation image，拷贝 `redist/lib`，去隔离属性后复验 D3DMetal 签名并记录关键 SHA-256。启动 GPTK 时会克隆当前 CrossOver runtime 和 Prefix，仅在独立副本中覆盖 D3DMetal 模块；原 DXMT 运行时仍是默认且不受修改。
 
-实机映射已经证明 `YuanShen.exe` 加载的是 GPTK 4.0b2 的 D3DMetal framework、`d3d11.dll` 和 `dxgi.dll`，不是 WineD3D/DXMT 静默回退。但原神 Unity 2017.4 在 `GfxDevice: creating device client` 后立即以 `0xc0000005` 崩溃。Metal 4/Metal 3、D3D feature level 11.1/11.0、原 CrossOver Wine 与 Silo CrossOver 26.3.0 新 Prefix 均复现，当前不能宣称 GPTK 可玩或有性能提升。启动器现会识别这项 45 秒内的明确 GPTK D3D11 早崩，停止隔离 Prefix，并只尝试一次已验证 DXMT 后端，同时把用户后续默认后端切回 DXMT。
+2026-08-22 已定位此前 GPTK 早崩的具体调用：Wine `+seh,+unwind` 栈和静态调用点共同指向 `ID3D11Device` vtable 偏移 `0xf0`，即 slot 30 的 `CheckMultisampleQualityLevels`。调整 Metal 版本、feature level、Unity threading、GPU ID 和 VRAM 报告均不能改变崩溃，已排除显卡身份与 38 GB VRAM 报告是根因。
+
+应用现内置一个由本项目维护的 64 位 Windows `version.dll` 兼容 shim。它在游戏主模块中拦截 `D3D11CreateDevice`，保留 GPTK 返回的其余 42 个 device 方法，只把 slot 30 替换为保守的 MSAA 能力查询：sample count 1 返回可用，其余返回 0。原 `version.dll` 的 16 个 API 全部转发到准备阶段自动改名的 Wine builtin `versi0n.dll`，不要求用户安装 Zig、编辑注册表或复制 DLL。
+
+隔离运行时 marker 已升级到 `schema=2 / genshin-cn-gptk4-v2`，记录 shim SHA-256。应用会自动安装 `version.dll`/`versi0n.dll`，缓存命中时重新校验 shim 和转发模块；文件缺失或被修改会重建独立 GPTK runtime/prefix。此前手工试验留下的 `d3x11`、AppInit 和备份 DLL 已通过这次重建清除。
+
+最终打包 shim 和应用自动生成的纯净环境分别连续运行 60 秒，均没有再次出现 `0xc0000005`、VERSION API 缺失或进程退出。Unity 日志到达 `Home LoadScene`、`LoginMainPageContext`、`CNRELWin7.0.0`、资源校验、shader warm-up 和 `AfterOnBundleLoadFinish`；这证明 GPTK 4 已达到原神国服登录页启动 smoke gate，但还不是持续游戏或性能验收。启动器的 GPTK 早崩自动回退仍保留，DXMT 仍为已验证默认后端。
 
 真实一键回退已在 2026-08-22 验证：GPTK launcher 写入 `MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt`，约 16 秒后 DXMT launcher 自动启动；DXMT 游戏日志继续到 `LoginMainPageContext`、shader warm-up 和音频加载，证明不是只生成了一个 Wine 进程。
 
 ## 下一步
 
-1. 保留 GPTK 4.0b2 为已知不兼容的实验后端，等待 Apple GPTK 或原神客户端更新后重新做 D3D11 初始化验证；只有真正进入同一游戏场景后才比较平均帧率、1% Low、内存、画面和 shader 卡顿。
+1. 由用户在 GPTK 4 后端完成登录和进入固定测试场景；同 DXMT 比较帧时间、平均帧率、1% Low、内存、画面正确性和 shader 卡顿，特别检查禁用 MSAA 暴露后的画面边缘质量。
 2. 通用游戏 profile r1 已能自动准备独立 Prefix 并直接启动 `.exe`；下一步是按游戏积累专用参数和可修订 profile。
 3. 用下一次真实游戏更新验收 APFS 回滚点的创建耗时、增量空间和一键回滚，但不要在当前下载过程中强行切换目录。
 4. 在一台没有源码目录和开发 Python 的全新 Mac 上验收应用内下载、续传、运行环境准备与启动全链。

@@ -54,6 +54,11 @@ copy_verified_asset \
   "dxmt-v0.80-builtin.tar.gz" \
   "18681669" \
   "8f260e36b5739e68f3bad613381441385c4dc7b85b78ba8de653d5a6a264529d"
+copy_verified_asset \
+  "$ROOT_DIR/RuntimeAssets/GPTKCompatibility/gptk4-msaa-version.dll" \
+  "gptk4-msaa-version.dll" \
+  "178176" \
+  "52ec7b00ef07d8f7db5cfcf0431fcc702d72af0b210fd312373594e4066530de"
 
 STEAM_ASSET_ROOT="$ROOT_DIR/LocalRuntimes/Tools/YAAGL-ca78abc/sidecar/protonextras"
 copy_verified_asset "$STEAM_ASSET_ROOT/steam64.exe" "steam64.exe" "111304" \

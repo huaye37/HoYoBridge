@@ -43,11 +43,14 @@ struct GPTKRuntimeTests {
       signatureValidator: { _ in }
     )
     let base = try makeBaseRuntime(at: root)
+    let compatibilityShim = root.appending(path: "gptk4-msaa-version.dll")
+    try Data("test-compatibility-shim".utf8).write(to: compatibilityShim)
 
     let variant = try GPTKRuntimePreparer.prepare(
       base: base,
       imported: imported,
-      storageRoot: root
+      storageRoot: root,
+      compatibilityShim: compatibilityShim
     )
 
     #expect(variant.runtimeRoot != base.runtimeRoot)
@@ -85,13 +88,51 @@ struct GPTKRuntimeTests {
     #expect(
       environment["DYLD_FALLBACK_FRAMEWORK_PATH"]
         == variant.runtimeRoot.appending(path: "wine/lib/external").path)
+    #expect(environment["WINEDLLOVERRIDES"]?.hasPrefix("version=n;versi0n=b;") == true)
+
+    let forwardedVersion = variant.runtimeRoot.appending(
+      path: "wine/lib/wine/x86_64-windows/versi0n.dll"
+    )
+    let forwardedData = try Data(contentsOf: forwardedVersion)
+    #expect(forwardedData.range(of: Data("versi0n.dll".utf8)) != nil)
+    #expect(forwardedData.range(of: Data("version.dll".utf8)) == nil)
+    #expect(
+      try Data(
+        contentsOf: variant.prefix.appending(
+          path: "drive_c/windows/system32/versi0n.dll"
+        )
+      ) == forwardedData)
+    #expect(
+      try Data(
+        contentsOf: variant.prefix.appending(
+          path: "drive_c/windows/system32/version.dll"
+        )
+      ) == Data("test-compatibility-shim".utf8))
 
     let preparedAgain = try GPTKRuntimePreparer.prepare(
       base: base,
       imported: imported,
-      storageRoot: root
+      storageRoot: root,
+      compatibilityShim: compatibilityShim
     )
     #expect(preparedAgain == variant)
+
+    try Data("tampered".utf8).write(
+      to: variant.prefix.appending(path: "drive_c/windows/system32/version.dll")
+    )
+    let repaired = try GPTKRuntimePreparer.prepare(
+      base: base,
+      imported: imported,
+      storageRoot: root,
+      compatibilityShim: compatibilityShim
+    )
+    #expect(repaired == variant)
+    #expect(
+      try Data(
+        contentsOf: repaired.prefix.appending(
+          path: "drive_c/windows/system32/version.dll"
+        )
+      ) == Data("test-compatibility-shim".utf8))
   }
 
   @Test("rejects non GPTK 4 layouts and unsafe versions")
@@ -214,6 +255,9 @@ struct GPTKRuntimeTests {
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
     try Data("dxmt-d3d11".utf8).write(to: windows.appending(path: "d3d11.dll"))
+    try Data("header-version.dll-footer".utf8).write(
+      to: windows.appending(path: "version.dll")
+    )
     try Data("base-prefix".utf8).write(to: prefix.appending(path: "state"))
     return GameRuntimePaths(
       projectRoot: root,
