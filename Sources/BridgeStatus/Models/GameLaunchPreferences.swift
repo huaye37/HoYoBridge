@@ -137,4 +137,16 @@ struct GameLaunchPreferences: Equatable, Sendable {
     voiceLanguage: .simplifiedChinese,
     hideAfterLaunch: true
   )
+
+  func usingGraphicsBackend(_ backend: GameGraphicsBackend) -> Self {
+    Self(
+      graphicsBackend: backend,
+      windowMode: windowMode,
+      resolution: resolution,
+      graphicsProfile: graphicsProfile,
+      textLanguage: textLanguage,
+      voiceLanguage: voiceLanguage,
+      hideAfterLaunch: hideAfterLaunch
+    )
+  }
 }

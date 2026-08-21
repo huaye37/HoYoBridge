@@ -26,6 +26,7 @@ final class GameLaunchService: ObservableObject {
   @Published private(set) var latestLogURL: URL?
   @Published private(set) var performance: GamePerformanceSnapshot?
   @Published private(set) var latestPerformanceReport: GamePerformanceReport?
+  @Published private(set) var latestLaunchNotice: String?
 
   private var gameProcess: Process?
   private var activeRunPaths: GameRuntimePaths?
@@ -34,6 +35,7 @@ final class GameLaunchService: ObservableObject {
   private var monitorTask: Task<Void, Never>?
   private var peakMemoryBytes: UInt64 = 0
   private var runStartedAt: Date?
+  private var attemptedAutomaticFallback = false
 
   init() {
     refreshReadiness()
@@ -68,6 +70,8 @@ final class GameLaunchService: ObservableObject {
       return
     }
 
+    latestLaunchNotice = nil
+    attemptedAutomaticFallback = false
     state = .preparing
     launchTask = Task { [weak self] in
       guard let self else { return }
@@ -171,8 +175,23 @@ final class GameLaunchService: ObservableObject {
     state = .running
 
     monitorTask?.cancel()
+    let startedAt = runStartedAt ?? Date()
     monitorTask = Task { [weak self] in
-      while !Task.isCancelled, process.isRunning {
+      while !Task.isCancelled {
+        if backend == .gptk4 {
+          let crashedDuringStartup = await Task.detached(priority: .utility) {
+            GPTKEarlyCrashDetector.detect(paths: paths, runStartedAt: startedAt)
+          }.value
+          if crashedDuringStartup {
+            await self?.recoverWithDXMT(
+              failedProcess: process,
+              failedPaths: paths,
+              preferences: preferences
+            )
+            return
+          }
+        }
+        guard process.isRunning else { break }
         if let sample = try? await Task.detached(
           priority: .utility,
           operation: { try GamePerformanceSampler.sample(paths: paths) }
@@ -187,6 +206,61 @@ final class GameLaunchService: ObservableObject {
 
     if preferences.hideAfterLaunch {
       NSApp.hide(nil)
+    }
+  }
+
+  private func recoverWithDXMT(
+    failedProcess: Process,
+    failedPaths: GameRuntimePaths,
+    preferences: GameLaunchPreferences
+  ) async {
+    guard gameProcess === failedProcess, !attemptedAutomaticFallback else { return }
+    attemptedAutomaticFallback = true
+    state = .preparing
+    let record = "MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt\n"
+    try? logHandle?.write(contentsOf: Data(record.utf8))
+
+    do {
+      try await Task.detached(priority: .userInitiated) {
+        try GenshinPrefixConfigurator().stop(paths: failedPaths)
+      }.value
+      try Task.checkCancellation()
+
+      try? logHandle?.close()
+      logHandle = nil
+      gameProcess = nil
+      activeRunPaths = nil
+      performance = nil
+      peakMemoryBytes = 0
+      runStartedAt = nil
+
+      guard let fallbackPaths = paths else {
+        throw GameRuntimePathError.runtimeNotFound
+      }
+      let fallbackPreferences = preferences.usingGraphicsBackend(.dxmt)
+      try await Task.detached(priority: .userInitiated) {
+        try GenshinPrefixConfigurator().prepare(
+          paths: fallbackPaths,
+          preferences: fallbackPreferences
+        )
+      }.value
+      try Task.checkCancellation()
+
+      UserDefaults.standard.set(
+        GameGraphicsBackend.dxmt.rawValue,
+        forKey: LauncherPreferenceKeys.graphicsBackend
+      )
+      latestLaunchNotice = "GPTK 4 在图形初始化阶段崩溃，已自动切换到 DXMT。"
+      try startGame(
+        paths: fallbackPaths,
+        preferences: fallbackPreferences,
+        backend: .dxmt
+      )
+    } catch is CancellationError {
+      return
+    } catch {
+      finishRun()
+      state = .failed("GPTK 4 启动失败，自动切换 DXMT 也未完成")
     }
   }
 

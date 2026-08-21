@@ -62,11 +62,15 @@
 
 开发 `.app` 现已内置六个固定运行时资产：CrossOver 11.0-1、DXMT 0.80 以及 32/64 位 Steam/lsteamclient。安装中心可校验大小和 SHA-256，在 staging 中解包并覆盖 DXMT，调用 `wineboot` 创建独立 Prefix，再发布到 `~/Library/Application Support/MacGameBridge`。启动路径优先使用这一用户安装，项目内 `LocalRuntimes` 只作为开发兼容回退。
 
-GPTK 4 试验路径也已接通：应用可选择用户从 Apple Developer 获得的官方 DMG，只读挂载 GPTK 4 内层 Evaluation image，拷贝 `redist/lib`，去隔离属性后复验 D3DMetal 签名并记录关键 SHA-256。启动 GPTK 时会克隆当前 CrossOver runtime 和 Prefix，仅在独立副本中覆盖 D3DMetal 模块；原 DXMT 运行时仍是默认且不受修改。本机尚无官方 GPTK 4 DMG，因此这只完成了导入/组装/启动代码与合成回归，还没有完成真实原神 D3DMetal 启动或性能验收。
+GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Porting Toolkit 4.0 beta 2` DMG，只读挂载内层 Evaluation image，拷贝 `redist/lib`，去隔离属性后复验 D3DMetal 签名并记录关键 SHA-256。启动 GPTK 时会克隆当前 CrossOver runtime 和 Prefix，仅在独立副本中覆盖 D3DMetal 模块；原 DXMT 运行时仍是默认且不受修改。
+
+实机映射已经证明 `YuanShen.exe` 加载的是 GPTK 4.0b2 的 D3DMetal framework、`d3d11.dll` 和 `dxgi.dll`，不是 WineD3D/DXMT 静默回退。但原神 Unity 2017.4 在 `GfxDevice: creating device client` 后立即以 `0xc0000005` 崩溃。Metal 4/Metal 3、D3D feature level 11.1/11.0、原 CrossOver Wine 与 Silo CrossOver 26.3.0 新 Prefix 均复现，当前不能宣称 GPTK 可玩或有性能提升。启动器现会识别这项 45 秒内的明确 GPTK D3D11 早崩，停止隔离 Prefix，并只尝试一次已验证 DXMT 后端，同时把用户后续默认后端切回 DXMT。
+
+真实一键回退已在 2026-08-22 验证：GPTK launcher 写入 `MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt`，约 16 秒后 DXMT launcher 自动启动；DXMT 游戏日志继续到 `LoginMainPageContext`、shader warm-up 和音频加载，证明不是只生成了一个 Wine 进程。
 
 ## 下一步
 
-1. 获得 Apple 官方 GPTK 4 DMG 后，用应用内导入器完成第一次真实 D3DMetal 启动；随后使用同一场景对比 DXMT/GPTK 的平均帧率、1% Low、内存、画面和 shader 卡顿。
+1. 保留 GPTK 4.0b2 为已知不兼容的实验后端，等待 Apple GPTK 或原神客户端更新后重新做 D3D11 初始化验证；只有真正进入同一游戏场景后才比较平均帧率、1% Low、内存、画面和 shader 卡顿。
 2. 通用游戏 profile r1 已能自动准备独立 Prefix 并直接启动 `.exe`；下一步是按游戏积累专用参数和可修订 profile。
 3. 用下一次真实游戏更新验收 APFS 回滚点的创建耗时、增量空间和一键回滚，但不要在当前下载过程中强行切换目录。
 4. 在一台没有源码目录和开发 Python 的全新 Mac 上验收应用内下载、续传、运行环境准备与启动全链。

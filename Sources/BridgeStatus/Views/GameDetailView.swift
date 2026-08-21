@@ -177,6 +177,7 @@ struct GameDetailView: View {
           }
           .buttonStyle(.borderedProminent)
           .controlSize(.large)
+          .keyboardShortcut(.return, modifiers: .command)
           .disabled(!canLaunch)
         }
 
@@ -216,7 +217,7 @@ struct GameDetailView: View {
         SettingPicker(
           title: "图形后端",
           detail: gptkAvailable
-            ? "GPTK 已导入；D3DMetal 仍需完成原神实机验证"
+            ? "GPTK 已导入；当前版本早崩时会自动回退 DXMT"
             : "DXMT 已验证；尚未导入 GPTK 4",
           selection: $graphicsBackendRaw,
           values: GameGraphicsBackend.allCases.map { ($0.rawValue, $0.title) }
@@ -254,6 +255,11 @@ struct GameDetailView: View {
       }
 
       Toggle("游戏启动后隐藏 MacGameBridge", isOn: $hideAfterLaunch)
+
+      if let notice = launcher.latestLaunchNotice {
+        Label(notice, systemImage: "arrow.triangle.2.circlepath.circle.fill")
+          .foregroundStyle(.orange)
+      }
 
       if !gptkAvailable {
         Link(destination: URL(string: "https://developer.apple.com/games/game-porting-toolkit/")!) {
@@ -391,7 +397,7 @@ struct GameDetailView: View {
       TodoRow(
         title: "GPTK 4 / DXMT 后端",
         detail: gptkAvailable
-          ? "独立 GPTK 运行时已就绪；下一次启动完成 D3DMetal 实机 A/B"
+          ? "GPTK 4.0b2 已实测但在 D3D11 初始化崩溃；启动器会自动回退 DXMT"
           : "已接通官方 DMG 导入；导入后自动建立独立 D3DMetal 运行时")
       TodoRow(title: "其他游戏兼容配置", detail: "已能建立独立 Prefix 并通用启动；按游戏继续补专用 profile")
     }
