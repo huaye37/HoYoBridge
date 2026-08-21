@@ -8,14 +8,14 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 
 ## 当前能力
 
-- 原生 macOS 游戏库：默认包含原神国服，可添加其他 Windows `.exe`，并为每款游戏显示独立兼容状态。
+- 原生 macOS 游戏库：默认包含原神国服，可添加其他 Windows `.exe`；自动为每款游戏建立独立 Prefix，并以通用 CrossOver 11 + DXMT 实验配置启动。
 - 原神一键启动/停止：自动使用已验证的 CrossOver/DXMT/Steam 路径，诊断输出写入本地忽略目录。
 - 运行环境自动准备：开发 `.app` 内置并校验 CrossOver 11.0-1、DXMT 0.80 与 32/64 位 Steam 兼容资产，首次使用可自动解包到用户应用支持目录并创建独立 Prefix。
 - 启动设置：窗口/全屏、四档分辨率、界面语言、语音语言与启动后隐藏；默认窗口 1600 × 900、简体中文和汉语语音。
 - 安装与更新中心：选择安装卷、计算保守空间预算，并启动/继续固定国服下载，显示进度、速度、预计时间，支持取消和查看日志。
 - 检测 macOS、CPU 架构、硬件型号和内存。
 - 检测 Metal GPU 能力。
-- 检测 Rosetta、Xcode 和 GPTK/D3DMetal。
+- 检测 Rosetta、Xcode 和 GPTK/D3DMetal；能读取本地 GPTK 版本，未安装时提供 Apple GPTK 4 官方入口。
 - 报告 Gatekeeper 状态和可用磁盘空间。
 - 输出适合人工阅读或自动化处理的 JSON 报告。
 - 校验版本固定、来源、大小、SHA-256、许可证和再分发边界。

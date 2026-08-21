@@ -125,6 +125,7 @@ struct BridgeStatusTests {
   func recommendedLaunchPreferences() {
     let preferences = GameLaunchPreferences.recommended
 
+    #expect(preferences.graphicsBackend == .dxmt)
     #expect(preferences.windowMode == .windowed)
     #expect(preferences.resolution == .balanced)
     #expect(preferences.resolution.width == 1600)
@@ -551,6 +552,46 @@ struct BridgeStatusTests {
     #expect(paths.runtimeRoot.path == runtime.path)
     #expect(paths.prefix.path == prefix.path)
     #expect(paths.gameExecutable.path == game.appending(path: "YuanShen.exe").path)
+  }
+
+  @Test("custom games use a separate versioned prefix and direct Windows path")
+  func customGameLaunchPlan() throws {
+    let root = FileManager.default.temporaryDirectory.appending(
+      path: "mgb-custom-plan-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let executable = root.appending(path: "Demo Game.exe")
+    try Data("MZ".utf8).write(to: executable)
+    let runtime = GameRuntimePaths(
+      projectRoot: root,
+      runtimeRoot: root.appending(path: "runtime"),
+      prefix: root.appending(path: "genshin-prefix"),
+      gameExecutable: root.appending(path: "unused.exe")
+    )
+
+    let plan = try CustomGameLaunchPlan.make(
+      gameID: "demo-123",
+      executablePath: executable.path,
+      storageRoot: root,
+      runtimePaths: runtime
+    )
+
+    #expect(plan.prefix.lastPathComponent == "custom-demo-123-generic-dxmt-r1")
+    #expect(plan.prefix.path != runtime.prefix.path)
+    #expect(plan.windowsExecutablePath.hasSuffix("Demo Game.exe"))
+    #expect(plan.environment["WINEPREFIX"] == plan.prefix.path)
+  }
+
+  @Test("legacy custom games migrate to compatibility profile revision one")
+  func legacyCustomGameMigration() throws {
+    let json = Data(
+      """
+      {"id":"legacy","title":"Demo","subtitle":"Old","executablePath":"/tmp/demo.exe","profile":"unconfigured"}
+      """.utf8)
+    let item = try JSONDecoder().decode(GameLibraryItem.self, from: json)
+
+    #expect(item.profile == .unconfigured)
+    #expect(item.profileRevision == 1)
   }
 
   private func runTestProcess(_ executable: String, _ arguments: [String]) throws {

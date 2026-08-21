@@ -6,6 +6,7 @@ struct ContentView: View {
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
+  @ObservedObject var customLauncher: CustomGameLaunchService
   @State private var selection = SidebarDestination.game(GameLibraryItem.genshinCN.id)
 
   var body: some View {
@@ -16,7 +17,7 @@ struct ContentView: View {
             GameSidebarRow(game: game)
               .tag(SidebarDestination.game(game.id))
               .contextMenu {
-                if game.profile == .unconfigured {
+                if game.profile != .genshinCN {
                   Button("从游戏库移除", role: .destructive) {
                     library.remove(game)
                     selection = .game(GameLibraryItem.genshinCN.id)
@@ -67,12 +68,13 @@ struct ContentView: View {
             installer: installer,
             runtimePreparer: runtimePreparer,
             installLocation: store.installLocation,
+            gptkAvailable: store.report?.gptk.availability == .installed,
             showInstallCenter: {
               selection = .tool(.downloadPlan)
             }
           )
         } else {
-          CustomGameDetailView(game: game)
+          CustomGameDetailView(game: game, launcher: customLauncher)
         }
       } else {
         ContentUnavailableView("未找到游戏", systemImage: "gamecontroller")

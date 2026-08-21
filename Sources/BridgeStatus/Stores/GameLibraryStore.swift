@@ -14,7 +14,17 @@ final class GameLibraryStore: ObservableObject {
     if let data = defaults.data(forKey: storageKey),
       let decoded = try? JSONDecoder().decode([GameLibraryItem].self, from: data)
     {
-      customGames = decoded.filter { $0.profile == .unconfigured }
+      customGames = decoded.filter { $0.profile != .genshinCN }.map { item in
+        guard item.profile == .unconfigured else { return item }
+        return GameLibraryItem(
+          id: item.id,
+          title: item.title,
+          subtitle: "通用实验配置 · CrossOver 11 + DXMT",
+          executablePath: item.executablePath,
+          profile: .genericCrossOverDXMT,
+          profileRevision: 1
+        )
+      }
     } else {
       customGames = []
     }
@@ -40,22 +50,23 @@ final class GameLibraryStore: ObservableObject {
     let item = GameLibraryItem(
       id: UUID().uuidString,
       title: url.deletingPathExtension().lastPathComponent,
-      subtitle: "尚未配置兼容方案",
+      subtitle: "通用实验配置 · CrossOver 11 + DXMT",
       executablePath: path,
-      profile: .unconfigured
+      profile: .genericCrossOverDXMT,
+      profileRevision: 1
     )
     games.append(item)
     persist()
   }
 
   func remove(_ game: GameLibraryItem) {
-    guard game.profile == .unconfigured else { return }
+    guard game.profile != .genshinCN else { return }
     games.removeAll { $0.id == game.id }
     persist()
   }
 
   private func persist() {
-    let customGames = games.filter { $0.profile == .unconfigured }
+    let customGames = games.filter { $0.profile != .genshinCN }
     if let data = try? JSONEncoder().encode(customGames) {
       defaults.set(data, forKey: storageKey)
     }

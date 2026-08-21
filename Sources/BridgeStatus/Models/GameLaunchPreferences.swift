@@ -7,6 +7,21 @@ enum LauncherPreferenceKeys {
   static let textLanguage = "launcher.textLanguage"
   static let voiceLanguage = "launcher.voiceLanguage"
   static let hideAfterLaunch = "launcher.hideAfterLaunch"
+  static let graphicsBackend = "launcher.graphicsBackend"
+}
+
+enum GameGraphicsBackend: String, CaseIterable, Identifiable, Sendable {
+  case dxmt
+  case gptk4
+
+  var id: Self { self }
+
+  var title: String {
+    switch self {
+    case .dxmt: "DXMT 0.80（已验证）"
+    case .gptk4: "GPTK 4 / D3DMetal（实验）"
+    }
+  }
 }
 
 enum GameGraphicsProfile: String, CaseIterable, Identifiable, Sendable {
@@ -105,6 +120,7 @@ enum GameVoiceLanguage: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct GameLaunchPreferences: Equatable, Sendable {
+  let graphicsBackend: GameGraphicsBackend
   let windowMode: GameWindowMode
   let resolution: GameResolution
   let graphicsProfile: GameGraphicsProfile
@@ -113,6 +129,7 @@ struct GameLaunchPreferences: Equatable, Sendable {
   let hideAfterLaunch: Bool
 
   static let recommended = Self(
+    graphicsBackend: .dxmt,
     windowMode: .windowed,
     resolution: .balanced,
     graphicsProfile: .balanced,

@@ -1,4 +1,5 @@
 import AppKit
+import BridgeCore
 import Foundation
 
 enum GameLaunchState: Equatable {
@@ -61,6 +62,15 @@ final class GameLaunchService: ObservableObject {
 
   func launchGenshin(preferences: GameLaunchPreferences) {
     guard launchTask == nil, gameProcess?.isRunning != true else { return }
+    guard preferences.graphicsBackend == .dxmt else {
+      let gptk = GPTKDetector.detect()
+      state = .failed(
+        gptk.availability == .installed
+          ? "已检测到 GPTK，但原神的 D3DMetal 注入路径尚未完成实机验证"
+          : "本机尚未安装 GPTK 4 / D3DMetal，请先安装后重新检测"
+      )
+      return
+    }
     guard let paths else {
       refreshReadiness()
       return

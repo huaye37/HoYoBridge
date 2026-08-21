@@ -46,6 +46,7 @@ struct GameDetailView: View {
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
   let installLocation: InstallVolumeSelection?
+  let gptkAvailable: Bool
   let showInstallCenter: () -> Void
   @State private var launchAfterRuntimePreparation = false
 
@@ -61,6 +62,8 @@ struct GameDetailView: View {
   private var voiceLanguageRaw = GameVoiceLanguage.simplifiedChinese.rawValue
   @AppStorage(LauncherPreferenceKeys.hideAfterLaunch)
   private var hideAfterLaunch = true
+  @AppStorage(LauncherPreferenceKeys.graphicsBackend)
+  private var graphicsBackendRaw = GameGraphicsBackend.dxmt.rawValue
 
   private let columns = [GridItem(.adaptive(minimum: 260), spacing: 14)]
 
@@ -200,6 +203,14 @@ struct GameDetailView: View {
 
       LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
         SettingPicker(
+          title: "图形后端",
+          detail: gptkAvailable
+            ? "已检测到 GPTK；D3DMetal 仍需完成原神实机验证"
+            : "DXMT 已验证；本机未检测到 GPTK 4",
+          selection: $graphicsBackendRaw,
+          values: GameGraphicsBackend.allCases.map { ($0.rawValue, $0.title) }
+        )
+        SettingPicker(
           title: "显示方式",
           detail: "默认使用可缩放的小窗口",
           selection: $windowModeRaw,
@@ -232,6 +243,12 @@ struct GameDetailView: View {
       }
 
       Toggle("游戏启动后隐藏 MacGameBridge", isOn: $hideAfterLaunch)
+
+      if !gptkAvailable {
+        Link(destination: URL(string: "https://developer.apple.com/games/game-porting-toolkit/")!) {
+          Label("查看 Apple GPTK 4 官方页面", systemImage: "arrow.up.right.square")
+        }
+      }
     }
     .padding(20)
     .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
@@ -307,15 +324,15 @@ struct GameDetailView: View {
         Label("产品化待办", systemImage: "checklist")
           .font(.title2.bold())
         Spacer()
-        Text("下一批")
+        Text("持续迭代")
           .font(.caption.weight(.semibold))
           .foregroundStyle(.blue)
       }
 
       TodoRow(title: "全新 Mac 验收", detail: "自包含下载与运行时已接通；下一步完成签名和无开发环境实测")
-      TodoRow(title: "游戏更新中心", detail: "检测版本、增量下载、校验与回滚")
-      TodoRow(title: "GPTK 4 / DXMT 后端切换", detail: "同一游戏做可复现 A/B 性能对比")
-      TodoRow(title: "其他游戏兼容配置", detail: "现在可以加入游戏库，后续逐个建立独立运行配置")
+      TodoRow(title: "游戏更新中心", detail: "已有版本检测、复用正确文件的更新与校验；待补 APFS 回滚")
+      TodoRow(title: "GPTK 4 / DXMT 后端", detail: "已有检测与选项；本机安装 GPTK 4 后做 D3DMetal 实机 A/B")
+      TodoRow(title: "其他游戏兼容配置", detail: "已能建立独立 Prefix 并通用启动；按游戏继续补专用 profile")
     }
     .padding(20)
     .background(.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
@@ -323,6 +340,7 @@ struct GameDetailView: View {
 
   private var preferences: GameLaunchPreferences {
     GameLaunchPreferences(
+      graphicsBackend: GameGraphicsBackend(rawValue: graphicsBackendRaw) ?? .dxmt,
       windowMode: GameWindowMode(rawValue: windowModeRaw) ?? .windowed,
       resolution: GameResolution(rawValue: resolutionRaw) ?? .balanced,
       graphicsProfile: GameGraphicsProfile(rawValue: graphicsProfileRaw) ?? .balanced,
@@ -510,18 +528,67 @@ private struct TodoRow: View {
 
 struct CustomGameDetailView: View {
   let game: GameLibraryItem
+  @ObservedObject var launcher: CustomGameLaunchService
 
   var body: some View {
-    ContentUnavailableView {
-      Label(game.title, systemImage: "gamecontroller")
-    } description: {
-      Text("游戏已经加入资料库。下一步需要为它建立独立的 Wine、图形后端和启动参数配置。")
-    } actions: {
-      Button("在 Finder 中显示") {
-        guard let path = game.executablePath else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    VStack(alignment: .leading, spacing: 22) {
+      HStack(spacing: 18) {
+        RoundedRectangle(cornerRadius: 20)
+          .fill(Color.indigo.gradient)
+          .frame(width: 92, height: 92)
+          .overlay {
+            Image(systemName: "gamecontroller.fill")
+              .font(.system(size: 34))
+              .foregroundStyle(.white)
+          }
+        VStack(alignment: .leading, spacing: 7) {
+          Text(game.title).font(.largeTitle.bold())
+          Text("通用 CrossOver 11 + DXMT 0.80 · 实验配置 r\(game.profileRevision)")
+            .foregroundStyle(.secondary)
+          Text("首次启动会自动建立独立 Wine 前缀，不会污染原神环境。")
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        if launcher.state == .running, launcher.activeGameID == game.id {
+          Button("停止", role: .destructive) { launcher.stop() }
+            .buttonStyle(.borderedProminent)
+        } else {
+          Button {
+            launcher.launch(game)
+          } label: {
+            Label("准备并启动", systemImage: "play.fill")
+          }
+          .buttonStyle(.borderedProminent)
+          .disabled(launcher.state.isBusy || launcher.state == .running)
+        }
       }
+
+      GroupBox("兼容说明") {
+        VStack(alignment: .leading, spacing: 8) {
+          Label("自动复用已验证的 CrossOver 11 + DXMT 运行时", systemImage: "checkmark.circle.fill")
+          Label("每个游戏使用独立前缀和诊断日志", systemImage: "square.stack.3d.up.fill")
+          Label("需要专用启动器、DRM 或特殊补丁的游戏仍可能启动失败", systemImage: "exclamationmark.triangle.fill")
+        }
+        .padding(.vertical, 6)
+      }
+
+      HStack {
+        Button("在 Finder 中显示") {
+          guard let path = game.executablePath else { return }
+          NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        }
+        if launcher.latestLogURL != nil {
+          Button("查看诊断日志") { launcher.openLatestLog() }
+        }
+      }
+
+      if case .failed(let message) = launcher.state {
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+          .foregroundStyle(.orange)
+      }
+      Spacer()
     }
+    .padding(28)
     .navigationTitle(game.title)
   }
 }
