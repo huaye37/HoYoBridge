@@ -28,6 +28,7 @@ final class GameLaunchService: ObservableObject {
   @Published private(set) var latestPerformanceReport: GamePerformanceReport?
 
   private var gameProcess: Process?
+  private var activeRunPaths: GameRuntimePaths?
   private var logHandle: FileHandle?
   private var launchTask: Task<Void, Never>?
   private var monitorTask: Task<Void, Never>?
@@ -62,15 +63,6 @@ final class GameLaunchService: ObservableObject {
 
   func launchGenshin(preferences: GameLaunchPreferences) {
     guard launchTask == nil, gameProcess?.isRunning != true else { return }
-    guard preferences.graphicsBackend == .dxmt else {
-      let gptk = GPTKDetector.detect()
-      state = .failed(
-        gptk.availability == .installed
-          ? "已检测到 GPTK，但原神的 D3DMetal 注入路径尚未完成实机验证"
-          : "本机尚未安装 GPTK 4 / D3DMetal，请先安装后重新检测"
-      )
-      return
-    }
     guard let paths else {
       refreshReadiness()
       return
@@ -80,11 +72,24 @@ final class GameLaunchService: ObservableObject {
     launchTask = Task { [weak self] in
       guard let self else { return }
       do {
-        try await Task.detached(priority: .userInitiated) {
-          try GenshinPrefixConfigurator().prepare(paths: paths, preferences: preferences)
+        let launchPaths = try await Task.detached(priority: .userInitiated) {
+          let resolved: GameRuntimePaths
+          switch preferences.graphicsBackend {
+          case .dxmt:
+            resolved = paths
+          case .gptk4:
+            let imported = try GPTKRuntimeStore.current()
+            resolved = try GPTKRuntimePreparer.prepare(base: paths, imported: imported)
+          }
+          try GenshinPrefixConfigurator().prepare(paths: resolved, preferences: preferences)
+          return resolved
         }.value
         try Task.checkCancellation()
-        try self.startGame(paths: paths, preferences: preferences)
+        try self.startGame(
+          paths: launchPaths,
+          preferences: preferences,
+          backend: preferences.graphicsBackend
+        )
       } catch is CancellationError {
         self.state = .ready
       } catch {
@@ -97,7 +102,7 @@ final class GameLaunchService: ObservableObject {
   func stopGame() {
     launchTask?.cancel()
     launchTask = nil
-    guard let paths else {
+    guard let stopPaths = activeRunPaths ?? paths else {
       state = .ready
       return
     }
@@ -106,7 +111,7 @@ final class GameLaunchService: ObservableObject {
     Task { [weak self] in
       do {
         try await Task.detached(priority: .userInitiated) {
-          try GenshinPrefixConfigurator().stop(paths: paths)
+          try GenshinPrefixConfigurator().stop(paths: stopPaths)
         }.value
         self?.finishRun()
       } catch {
@@ -125,7 +130,11 @@ final class GameLaunchService: ObservableObject {
     NSWorkspace.shared.open(latestLogURL)
   }
 
-  private func startGame(paths: GameRuntimePaths, preferences: GameLaunchPreferences) throws {
+  private func startGame(
+    paths: GameRuntimePaths,
+    preferences: GameLaunchPreferences,
+    backend: GameGraphicsBackend
+  ) throws {
     try FileManager.default.createDirectory(
       at: paths.diagnosticsDirectory,
       withIntermediateDirectories: true
@@ -140,19 +149,20 @@ final class GameLaunchService: ObservableObject {
     }
     let handle = try FileHandle(forWritingTo: logURL)
     let launchRecord =
-      "MGB_CONFIG graphics=\(preferences.graphicsProfile.rawValue) resolution="
+      "MGB_CONFIG backend=\(backend.rawValue) graphics=\(preferences.graphicsProfile.rawValue) resolution="
       + "\(preferences.resolution.rawValue) window=\(preferences.windowMode.rawValue)\n"
     try handle.write(contentsOf: Data(launchRecord.utf8))
 
     let process = Process()
     process.executableURL = paths.wine
     process.arguments = launchArguments(paths: paths, preferences: preferences)
-    process.environment = launchEnvironment(paths: paths)
+    process.environment = launchEnvironment(paths: paths, backend: backend)
     process.standardOutput = handle
     process.standardError = handle
     try process.run()
 
     gameProcess = process
+    activeRunPaths = paths
     logHandle = handle
     latestLogURL = logURL
     peakMemoryBytes = 0
@@ -215,13 +225,24 @@ final class GameLaunchService: ObservableObject {
     ]
   }
 
-  private func launchEnvironment(paths: GameRuntimePaths) -> [String: String] {
+  private func launchEnvironment(
+    paths: GameRuntimePaths,
+    backend: GameGraphicsBackend
+  ) -> [String: String] {
     var environment = ProcessInfo.processInfo.environment
     environment["WINEPREFIX"] = paths.prefix.path
     environment["WINEESYNC"] = "1"
     environment["WINE_ENABLE_TIMEOUT_FIX"] = "0"
-    environment["WINEDLLOVERRIDES"] = ""
-    environment["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60;"
+    switch backend {
+    case .dxmt:
+      environment["WINEDLLOVERRIDES"] = ""
+      environment["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60;"
+    case .gptk4:
+      environment.removeValue(forKey: "DXMT_CONFIG")
+      for (key, value) in GPTKRuntimePreparer.launchEnvironmentEntries(paths: paths) {
+        environment[key] = value
+      }
+    }
     environment["GST_PLUGIN_FEATURE_RANK"] = "atdec:MAX,avdec_h264:MAX"
     environment["WINEDEBUG"] = "fixme-all,err-unwind,+timestamp"
     environment["LANG"] = "zh_CN.UTF-8"
@@ -235,9 +256,10 @@ final class GameLaunchService: ObservableObject {
     gameProcess = nil
     try? logHandle?.close()
     logHandle = nil
-    if let paths {
-      latestPerformanceReport = GamePerformanceReportLoader.latest(paths: paths)
+    if let reportPaths = activeRunPaths ?? paths {
+      latestPerformanceReport = GamePerformanceReportLoader.latest(paths: reportPaths)
     }
+    activeRunPaths = nil
     runStartedAt = nil
     state = paths == nil ? .checking : .ready
   }

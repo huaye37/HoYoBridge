@@ -2,6 +2,9 @@ import Foundation
 
 public enum GPTKDetector {
   public static let defaultCandidates = [
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appending(path: "MacGameBridge/Runtimes/GPTK/active/lib/external/D3DMetal.framework")
+      .path,
     "/Library/Apple/usr/lib/external/D3DMetal.framework",
     "/usr/local/lib/external/D3DMetal.framework",
     "/opt/homebrew/lib/external/D3DMetal.framework",
@@ -49,6 +52,9 @@ public enum GPTKDetector {
     guard let bundleURL,
       let values = NSDictionary(contentsOf: bundleURL.appending(path: "Contents/Info.plist"))
         ?? NSDictionary(contentsOf: bundleURL.appending(path: "Resources/Info.plist"))
+        ?? NSDictionary(
+          contentsOf: bundleURL.appending(path: "Versions/Current/Resources/Info.plist")
+        )
     else { return nil }
     return values["CFBundleShortVersionString"] as? String
       ?? values["CFBundleVersion"] as? String

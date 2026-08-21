@@ -62,9 +62,11 @@
 
 开发 `.app` 现已内置六个固定运行时资产：CrossOver 11.0-1、DXMT 0.80 以及 32/64 位 Steam/lsteamclient。安装中心可校验大小和 SHA-256，在 staging 中解包并覆盖 DXMT，调用 `wineboot` 创建独立 Prefix，再发布到 `~/Library/Application Support/MacGameBridge`。启动路径优先使用这一用户安装，项目内 `LocalRuntimes` 只作为开发兼容回退。
 
+GPTK 4 试验路径也已接通：应用可选择用户从 Apple Developer 获得的官方 DMG，只读挂载 GPTK 4 内层 Evaluation image，拷贝 `redist/lib`，去隔离属性后复验 D3DMetal 签名并记录关键 SHA-256。启动 GPTK 时会克隆当前 CrossOver runtime 和 Prefix，仅在独立副本中覆盖 D3DMetal 模块；原 DXMT 运行时仍是默认且不受修改。本机尚无官方 GPTK 4 DMG，因此这只完成了导入/组装/启动代码与合成回归，还没有完成真实原神 D3DMetal 启动或性能验收。
+
 ## 下一步
 
-1. 本机尚无 GPTK/D3DMetal；应用已接入 GPTK 4 检测、版本识别、后端选项和官方获取入口。安装后还需完成原神 D3DMetal 注入实机验证，再做同场景 A/B。
+1. 获得 Apple 官方 GPTK 4 DMG 后，用应用内导入器完成第一次真实 D3DMetal 启动；随后使用同一场景对比 DXMT/GPTK 的平均帧率、1% Low、内存、画面和 shader 卡顿。
 2. 通用游戏 profile r1 已能自动准备独立 Prefix 并直接启动 `.exe`；下一步是按游戏积累专用参数和可修订 profile。
 3. 用下一次真实游戏更新验收 APFS 回滚点的创建耗时、增量空间和一键回滚，但不要在当前下载过程中强行切换目录。
 4. 在一台没有源码目录和开发 Python 的全新 Mac 上验收应用内下载、续传、运行环境准备与启动全链。

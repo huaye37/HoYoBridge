@@ -9,6 +9,7 @@ struct MacGameBridgeApp: App {
   @StateObject private var launcher = GameLaunchService()
   @StateObject private var installer = GameInstallationService()
   @StateObject private var runtimePreparer = RuntimePreparationService()
+  @StateObject private var gptkRuntime = GPTKRuntimeService()
   @StateObject private var customLauncher = CustomGameLaunchService()
 
   var body: some Scene {
@@ -19,6 +20,7 @@ struct MacGameBridgeApp: App {
         launcher: launcher,
         installer: installer,
         runtimePreparer: runtimePreparer,
+        gptkRuntime: gptkRuntime,
         customLauncher: customLauncher
       )
       .frame(minWidth: 980, minHeight: 660)

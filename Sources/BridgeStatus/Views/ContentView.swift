@@ -6,6 +6,7 @@ struct ContentView: View {
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
+  @ObservedObject var gptkRuntime: GPTKRuntimeService
   @ObservedObject var customLauncher: CustomGameLaunchService
   @State private var selection = SidebarDestination.game(GameLibraryItem.genshinCN.id)
 
@@ -67,8 +68,8 @@ struct ContentView: View {
             launcher: launcher,
             installer: installer,
             runtimePreparer: runtimePreparer,
+            gptkRuntime: gptkRuntime,
             installLocation: store.installLocation,
-            gptkAvailable: store.report?.gptk.availability == .installed,
             showInstallCenter: {
               selection = .tool(.downloadPlan)
             }

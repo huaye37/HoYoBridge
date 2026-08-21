@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum GamePrimaryAction: Equatable {
   case disabled
@@ -54,8 +56,8 @@ struct GameDetailView: View {
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
+  @ObservedObject var gptkRuntime: GPTKRuntimeService
   let installLocation: InstallVolumeSelection?
-  let gptkAvailable: Bool
   let showInstallCenter: () -> Void
   @State private var launchAfterRuntimePreparation = false
 
@@ -214,8 +216,8 @@ struct GameDetailView: View {
         SettingPicker(
           title: "图形后端",
           detail: gptkAvailable
-            ? "已检测到 GPTK；D3DMetal 仍需完成原神实机验证"
-            : "DXMT 已验证；本机未检测到 GPTK 4",
+            ? "GPTK 已导入；D3DMetal 仍需完成原神实机验证"
+            : "DXMT 已验证；尚未导入 GPTK 4",
           selection: $graphicsBackendRaw,
           values: GameGraphicsBackend.allCases.map { ($0.rawValue, $0.title) }
         )
@@ -256,6 +258,38 @@ struct GameDetailView: View {
       if !gptkAvailable {
         Link(destination: URL(string: "https://developer.apple.com/games/game-porting-toolkit/")!) {
           Label("查看 Apple GPTK 4 官方页面", systemImage: "arrow.up.right.square")
+        }
+      }
+
+      switch gptkRuntime.state {
+      case .checking:
+        Label("正在检查本地 GPTK", systemImage: "magnifyingglass")
+          .foregroundStyle(.secondary)
+      case .missing:
+        Button {
+          chooseGPTKPackage()
+        } label: {
+          Label("导入 Apple GPTK 4 DMG…", systemImage: "externaldrive.badge.plus")
+        }
+      case .importing:
+        ProgressView("正在校验并导入 GPTK 4…")
+      case .ready(let version):
+        HStack {
+          Label("GPTK \(version) 已导入", systemImage: "checkmark.seal.fill")
+            .foregroundStyle(.green)
+          Button("更换版本…") {
+            chooseGPTKPackage()
+          }
+          .buttonStyle(.link)
+        }
+      case .failed(let message):
+        HStack {
+          Label(message, systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(.orange)
+          Button("重新选择…") {
+            chooseGPTKPackage()
+          }
+          .buttonStyle(.link)
         }
       }
     }
@@ -354,7 +388,11 @@ struct GameDetailView: View {
 
       TodoRow(title: "全新 Mac 验收", detail: "自包含下载与运行时已接通；下一步完成签名和无开发环境实测")
       TodoRow(title: "游戏更新中心", detail: "已有版本检测、复用正确文件的更新、校验和 APFS 一键回滚")
-      TodoRow(title: "GPTK 4 / DXMT 后端", detail: "已有检测与选项；本机安装 GPTK 4 后做 D3DMetal 实机 A/B")
+      TodoRow(
+        title: "GPTK 4 / DXMT 后端",
+        detail: gptkAvailable
+          ? "独立 GPTK 运行时已就绪；下一次启动完成 D3DMetal 实机 A/B"
+          : "已接通官方 DMG 导入；导入后自动建立独立 D3DMetal 运行时")
       TodoRow(title: "其他游戏兼容配置", detail: "已能建立独立 Prefix 并通用启动；按游戏继续补专用 profile")
     }
     .padding(20)
@@ -374,7 +412,13 @@ struct GameDetailView: View {
   }
 
   private var canLaunch: Bool {
-    primaryAction != .disabled
+    primaryAction != .disabled && gptkRuntime.state != .importing
+  }
+
+  private var gptkAvailable: Bool { gptkRuntime.state.isReady }
+
+  private var needsGPTKImport: Bool {
+    preferences.graphicsBackend == .gptk4 && !gptkAvailable
   }
 
   private var primaryAction: GamePrimaryAction {
@@ -387,7 +431,8 @@ struct GameDetailView: View {
   }
 
   private var primaryActionTitle: String {
-    switch primaryAction {
+    if needsGPTKImport { return "导入 GPTK 4" }
+    return switch primaryAction {
     case .disabled:
       setupProgress.stage == .checking ? "正在检查空间" : "正在准备"
     case .install: "安装游戏"
@@ -400,7 +445,8 @@ struct GameDetailView: View {
   }
 
   private var primaryActionIcon: String {
-    switch primaryAction {
+    if needsGPTKImport { return "externaldrive.badge.plus" }
+    return switch primaryAction {
     case .launch: "play.fill"
     case .prepareAndLaunch: "shippingbox.fill"
     case .reviewStorage: "externaldrive.badge.exclamationmark"
@@ -410,6 +456,10 @@ struct GameDetailView: View {
   }
 
   private func performPrimaryAction() {
+    if needsGPTKImport {
+      chooseGPTKPackage()
+      return
+    }
     switch primaryAction {
     case .launch:
       launcher.refreshReadiness()
@@ -431,6 +481,17 @@ struct GameDetailView: View {
     case .disabled:
       break
     }
+  }
+
+  private func chooseGPTKPackage() {
+    let panel = NSOpenPanel()
+    panel.title = "选择从 Apple Developer 下载的 GPTK 4 DMG"
+    panel.prompt = "导入"
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.allowedContentTypes = [.diskImage]
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    gptkRuntime.importPackage(from: url)
   }
 
   private var initialInstallStorageReadiness: DownloadSpaceReadiness {

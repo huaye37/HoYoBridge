@@ -73,5 +73,5 @@ YAAGL 根许可证允许使用、复制、修改、合并、发布、分发和�
 ## 其他组件与跟随上游
 
 - Wine、DXMT、aria2、7zz、xdelta、hpatchz 等分别维护来源、固定版本、哈希、许可证和源码义务；正式发行不在用户设备上无版本地拉取 `latest`。
-- Apple GPTK/D3DMetal 默认只检测用户本机安装；完成 Apple 许可审查前，不代为下载或打进公开发行包。
+- Apple GPTK/D3DMetal 由用户从 Apple Developer 获取 DMG，MacGameBridge 只在本地校验、导入并组装独立运行时；完成 Apple 许可审查前，不代为下载或打进公开发行包。
 - 定期获取 YAAGL、DXMT 和 Wine 的上游变化，固定快照后进入测试通道。通用缺陷可向上游提交；MacGameBridge 的国服事务更新、安全边界、签名目录、运行时选择和回滚策略保留在本仓库。

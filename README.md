@@ -15,7 +15,7 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - 安装与更新中心：选择安装卷、计算保守空间预算，并启动/继续固定国服下载，显示进度、速度、预计时间，支持取消、查看日志、更新前 APFS 安全备份和一键原子回滚。
 - 检测 macOS、CPU 架构、硬件型号和内存。
 - 检测 Metal GPU 能力。
-- 检测 Rosetta、Xcode 和 GPTK/D3DMetal；能读取本地 GPTK 版本，未安装时提供 Apple GPTK 4 官方入口。
+- GPTK 4 实验后端：可在应用内选择 Apple 官方 DMG，校验、导入 D3DMetal，再从当前 CrossOver 运行时和 Prefix 克隆出独立 GPTK 副本；DXMT 仍为默认且不会被覆盖。Apple 二进制不随应用分发。
 - 报告 Gatekeeper 状态和可用磁盘空间。
 - 输出适合人工阅读或自动化处理的 JSON 报告。
 - 校验版本固定、来源、大小、SHA-256、许可证和再分发边界。
