@@ -7,11 +7,17 @@ struct MacGameBridgeApp: App {
   @StateObject private var store = StatusStore()
   @StateObject private var library = GameLibraryStore()
   @StateObject private var launcher = GameLaunchService()
+  @StateObject private var installer = GameInstallationService()
 
   var body: some Scene {
     WindowGroup("MacGameBridge", id: "main") {
-      ContentView(store: store, library: library, launcher: launcher)
-        .frame(minWidth: 980, minHeight: 660)
+      ContentView(
+        store: store,
+        library: library,
+        launcher: launcher,
+        installer: installer
+      )
+      .frame(minWidth: 980, minHeight: 660)
     }
     .defaultSize(width: 1180, height: 760)
     .commands {

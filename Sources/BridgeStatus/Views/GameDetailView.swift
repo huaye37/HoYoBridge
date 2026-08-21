@@ -180,7 +180,7 @@ struct GameDetailView: View {
           .foregroundStyle(.blue)
       }
 
-      TodoRow(title: "全新 Mac 一键下载运行时与游戏", detail: "把当前已验证资产变成可恢复的自动安装流程")
+      TodoRow(title: "独立分发自动准备", detail: "安装中心已接入游戏续传；下一步把运行时和下载组件随应用交付")
       TodoRow(title: "游戏更新中心", detail: "检测版本、增量下载、校验与回滚")
       TodoRow(title: "GPTK 4 / DXMT 后端切换", detail: "同一游戏做可复现 A/B 性能对比")
       TodoRow(title: "其他游戏兼容配置", detail: "现在可以加入游戏库，后续逐个建立独立运行配置")

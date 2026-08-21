@@ -62,6 +62,7 @@
 56. 完整 YAAGL 默认链对照：从 pinned `secret.b64` 解析并确认 Dawn Winery Root CA 指纹，在全新 Wine 11.0 prefix 中通过 `wine.inf` 导入；复制 YAAGL 自带 32/64 位 Steam/lsteamclient stub；临时追加三条 YAAGL hosts，并临时移走 upload_crash/crashreport/vulkan-1。启动退出后 `/etc/hosts` 与三个游戏文件均按整文件 SHA 恢复。结果仍为 `WDFLDR.SYS`/HoYoKProtect `c0000142`，证明当前差异不是漏装 Docker、DWCA、Steam stub 或 YAAGL 文件/hosts 步骤。
 57. 成功启动主路径：CrossOver 11.0-1 + DXMT 0.80 + Steam compatibility stub 已成功打开原版国服 7.0.0，用户确认“打开游戏没啥问题”。此前 Wine/WDF 路线保留为实验研究，不再是产品主路径；登录、持续运行与性能另行验收。
 58. 原生一键启动：应用定位固定 runtime/prefix/game，使用 `Foundation.Process` 启动 Wine/Steam，不经 shell。启动前自动停止 prefix、写入窗口/分辨率、`zh-CN` Windows 区域、SDK 语言与游戏文本/语音配置；停止按钮通过该 prefix 的 `wineserver` 退出。
+59. 原生安装与更新入口：SwiftUI 页已接入固定国服完整下载 helper，能识别已安装/可续传状态、选择安装卷、启动或继续、展示字节进度/速度/预计时间、取消并保存诊断日志；输出解析不展示单文件名。当前开发构建仍依赖项目内 pinned YAAGL Python 环境，尚未达到独立 `.app` 自包含交付。
 
 ## 真实状态
 
@@ -101,7 +102,7 @@
 - `swift format lint --recursive --strict Sources Tests`：通过。
 - `env -u PROTOC_PATH swift build`：通过；`SwiftProtobufPlugin` 从锁定依赖构建 codegen tools，未使用系统 `protoc`。当前包含 `BridgeCore`、`bridge-probe`、`bridge-catalog`、`bridge-manifest-sample` 和 `MacGameBridge`；后者已由项目脚本封装为 `.app` 并成功启动。
 - `otool -L`：`bridge-probe`、`bridge-catalog` 和测试 bundle 均无外部 `libzstd`、Homebrew 或 Cellar 路径；这不表示 upstream 静态 product 不含 compression symbols，只证明运行时没有外部 zstd dylib 依赖。
-- `env -u PROTOC_PATH swift test`：47 个测试套件、352 项测试全部通过；新增游戏库、推荐窗口/中文设置和保留未知字段的语言 JSON 更新覆盖。测试本身不触网。
+- `env -u PROTOC_PATH swift test`：47 个测试套件、354 项测试全部通过；新增安装进度/完成记录解析，以及既有游戏库、推荐窗口/中文设置和保留未知字段的语言 JSON 更新覆盖。测试本身不触网。
 - `./script/build_and_run.sh --verify`：成功构建并打开 `dist/MacGameBridge.app`；已实际检查游戏库、原神详情页、窗口/语言 pickers、自动化准备与产品待办。
 - `swift run bridge-catalog validate Catalogs/development-catalog.json`：通过未签名开发目录语义校验；仍为 0 个游戏版本 profile。
 - `swift run bridge-probe --json`：本机为 macOS 27、Apple Silicon，Metal、Rosetta 和 Xcode 可用；GPTK/D3DMetal 未检测到；Gatekeeper 报告 `assessments disabled`。

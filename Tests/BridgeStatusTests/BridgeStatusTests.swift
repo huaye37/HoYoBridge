@@ -179,4 +179,32 @@ struct BridgeStatusTests {
     #expect(library.games == [.genshinCN])
     #expect(library.games[0].isConfigured)
   }
+
+  @Test("installer parses bounded progress without exposing file names")
+  func installerProgressParser() throws {
+    let progress = try #require(
+      GameInstallerOutputParser.progress(
+        from:
+          "PROGRESS percent=25.500 downloaded=255 total=1000 bytes_per_second=50 eta_seconds=15"
+      ))
+
+    #expect(progress.fraction == 0.255)
+    #expect(progress.downloadedBytes == 255)
+    #expect(progress.totalBytes == 1_000)
+    #expect(progress.bytesPerSecond == 50)
+    #expect(progress.etaSeconds == 15)
+    #expect(
+      GameInstallerOutputParser.progress(
+        from:
+          "PROGRESS percent=50 downloaded=1001 total=1000 bytes_per_second=50 eta_seconds=1"
+      ) == nil)
+  }
+
+  @Test("installer recognizes only explicit completion records")
+  func installerCompletionParser() {
+    #expect(
+      GameInstallerOutputParser.completedVersion(
+        from: "COMPLETE target=/redacted version=7.0.0") == "7.0.0")
+    #expect(GameInstallerOutputParser.completedVersion(from: "FAILED version=7.0.0") == nil)
+  }
 }

@@ -37,7 +37,7 @@
 8. Extraction 层：当前已完成带 canonical digest 的后端无关安全计划，以及目录 FD 驱动、逐文件 SHA-256、最终 FD 重哈希、确定性 tree seal、root device/inode 交接、sealed tree 复验和失败清理；仍需固定版本 libarchive 窄包装提供真实归档只读枚举与内容 source，随后才进入 runtime 发布。
 9. Runtime 层：当前完成 `MGBINSTALL` v1、sealed tree 发布/复用和 catalog-bound `reopenInstalled`；后续负责 GC 和运行时版本管理。
 10. Launcher 层：当前完成 `MGBCURRENT` v1、首次发布、exact CAS、rollback，以及 current resolve/重启恢复；后续负责紧邻启动的复验与实际启动。
-11. UI/Launcher 层：`MacGameBridge` SwiftUI executable 使用 `NavigationSplitView` 组织游戏库与工具页。内置原神 profile 通过固定 `GameRuntimePaths`、`GenshinPrefixConfigurator` 和 `GameLaunchService` 自动应用独立 prefix 的语言/窗口设置，并以 `Foundation.Process` 启动或停止已验证的 Wine/Steam 链；不构造任意 shell 命令。自定义 `.exe` 只能加入库，必须建立独立 compatibility profile 后才能启动。UI 仍保留已审核的国服清单聚合快照、本机 `SystemProbe`、路线图与 checked 下载空间预算；全新机器下载/安装仍待接入。
+11. UI/Launcher 层：`MacGameBridge` SwiftUI executable 使用 `NavigationSplitView` 组织游戏库与工具页。内置原神 profile 通过固定 `GameRuntimePaths`、`GenshinPrefixConfigurator` 和 `GameLaunchService` 自动应用独立 prefix 的语言/窗口设置，并以 `Foundation.Process` 启动或停止已验证的 Wine/Steam 链；不构造任意 shell 命令。自定义 `.exe` 只能加入库，必须建立独立 compatibility profile 后才能启动。UI 以 `GameInstallationService` 调用固定下载 helper，只解析无文件名的 `SUMMARY`/`PROGRESS`/`COMPLETE` 记录；开发构建已可从界面启动和续传游戏安装，独立发行仍需自包含 helper/runtime。
 
 ## 代码生成验证门
 

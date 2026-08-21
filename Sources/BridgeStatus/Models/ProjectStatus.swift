@@ -11,7 +11,7 @@ enum StatusSection: String, CaseIterable, Identifiable {
   var title: String {
     switch self {
     case .overview: "项目概览"
-    case .downloadPlan: "下载计划"
+    case .downloadPlan: "安装与更新"
     case .environment: "本机环境"
     case .roadmap: "路线图"
     }
@@ -20,7 +20,7 @@ enum StatusSection: String, CaseIterable, Identifiable {
   var subtitle: String {
     switch self {
     case .overview: "已有成果与边界"
-    case .downloadPlan: "空间预检与明细"
+    case .downloadPlan: "下载、续传与空间预检"
     case .environment: "只读兼容性检测"
     case .roadmap: "距离能玩还有多远"
     }

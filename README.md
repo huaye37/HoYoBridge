@@ -11,7 +11,7 @@ MacGameBridge 是一个处于早期研发阶段的开源 macOS 游戏兼容运�
 - 原生 macOS 游戏库：默认包含原神国服，可添加其他 Windows `.exe`，并为每款游戏显示独立兼容状态。
 - 原神一键启动/停止：自动使用已验证的 CrossOver/DXMT/Steam 路径，诊断输出写入本地忽略目录。
 - 启动设置：窗口/全屏、四档分辨率、界面语言、语音语言与启动后隐藏；默认窗口 1600 × 900、简体中文和汉语语音。
-- 状态与下载工具：展示国服清单快照、本机兼容性、交付路线，以及由唯一压缩资源+安装目录+20 GB 安全余量组成的保守空间预算。
+- 安装与更新中心：选择安装卷、计算保守空间预算，并启动/继续固定国服下载，显示进度、速度、预计时间，支持取消和查看日志。
 - 检测 macOS、CPU 架构、硬件型号和内存。
 - 检测 Metal GPU 能力。
 - 检测 Rosetta、Xcode 和 GPTK/D3DMetal。
@@ -103,7 +103,7 @@ swift run bridge-catalog validate Catalogs/development-catalog.json
 ```
 
 Codex 桌面端的 `Run` 操作也已绑定同一脚本；脚本会构建并启动
-`dist/MacGameBridge.app`。当前已安装的国服客户端可从应用内启动；全新机器的 runtime 与游戏下载/更新尚未接入界面，暂由 `script/download_genshin_cn_full.py` 执行固定上游 revision、容量预检、续传和逐文件校验。
+`dist/MacGameBridge.app`。当前已安装的国服客户端可从应用内启动；游戏安装任务也已接入界面并调用 `script/download_genshin_cn_full.py` 执行固定上游 revision、容量预检、续传和逐文件校验。全新机器仍缺少自包含 helper 与 runtime 自动安装，不能把开发构建直接当成可分发成品。
 
 产品待办见 [docs/PRODUCT_TODO.md](docs/PRODUCT_TODO.md)，项目需求边界见 [docs/PRODUCT_BOUNDARIES.md](docs/PRODUCT_BOUNDARIES.md)，架构方向见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，当前进度见 [docs/STATUS.md](docs/STATUS.md)。网络下载边界见 [docs/NETWORK_DOWNLOADS.md](docs/NETWORK_DOWNLOADS.md)，安全解压策略见 [docs/SAFE_EXTRACTION.md](docs/SAFE_EXTRACTION.md)，staging 写入事务见 [docs/STAGING_EXTRACTION.md](docs/STAGING_EXTRACTION.md)，版本化 runtime store 见 [docs/RUNTIME_STORE.md](docs/RUNTIME_STORE.md)，激活身份见 [docs/RUNTIME_ACTIVATION.md](docs/RUNTIME_ACTIVATION.md)，归档后端决策见 [docs/ARCHIVE_BACKEND.md](docs/ARCHIVE_BACKEND.md)，国服只读资源协议契约见 [docs/MANIFEST_ADAPTER.md](docs/MANIFEST_ADAPTER.md)。
 
