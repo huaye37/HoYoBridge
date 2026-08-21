@@ -37,6 +37,11 @@ struct DownloadPlanView: View {
         launcher.refreshReadiness()
       }
     }
+    .onChange(of: installer.state) { _, state in
+      if case .installed = state {
+        launcher.refreshReadiness()
+      }
+    }
   }
 
   private var runtimePreparationCard: some View {
@@ -324,7 +329,7 @@ struct DownloadPlanView: View {
 
   private var safetyNote: some View {
     Label(
-      "下载只会在点击开始后执行；再次点击会复用已校验文件并继续未完成部分。游戏与运行时仍是两个独立准备阶段。",
+      "点击开始后会同时准备游戏和兼容运行环境；再次点击会复用已校验内容并继续未完成部分。",
       systemImage: "lock.shield"
     )
     .font(.callout)
@@ -344,13 +349,13 @@ struct DownloadPlanView: View {
       }
     case .notInstalled:
       Button("开始自动安装") {
-        installer.startOrResume(selectedLocation: store.installLocation)
+        startInstallation()
       }
       .buttonStyle(.borderedProminent)
       .disabled(readinessRemainingBytes == nil)
     case .resumable, .failed:
       Button("继续安装") {
-        installer.startOrResume(selectedLocation: store.installLocation)
+        startInstallation()
       }
       .buttonStyle(.borderedProminent)
     case .installing:
@@ -413,6 +418,16 @@ struct DownloadPlanView: View {
   private var readinessRemainingBytes: UInt64? {
     guard case .ready(let remainingBytes) = readiness else { return nil }
     return remainingBytes
+  }
+
+  private func startInstallation() {
+    switch runtimePreparer.state {
+    case .available, .failed:
+      runtimePreparer.prepare()
+    case .checking, .ready, .preparing, .unavailable:
+      break
+    }
+    installer.startOrResume(selectedLocation: store.installLocation)
   }
 
   private func progressDetail(_ progress: GameInstallationProgress) -> String {

@@ -71,7 +71,7 @@ final class GameInstallationService: ObservableObject {
   private var process: Process?
 
   init() {
-    targetURL = Self.defaultTargetURL
+    targetURL = GameInstallLocationPreference.load() ?? Self.defaultTargetURL
     refresh()
   }
 
@@ -82,6 +82,7 @@ final class GameInstallationService: ObservableObject {
     let marker = targetURL.appending(path: ".mgb-managed-cn-download")
 
     if FileManager.default.fileExists(atPath: executable.path) {
+      GameInstallLocationPreference.save(targetURL)
       state = .installed(version: Self.installedVersion(at: marker))
       return
     }
@@ -100,6 +101,7 @@ final class GameInstallationService: ObservableObject {
   func startOrResume(selectedLocation: InstallVolumeSelection?) {
     guard installationTask == nil else { return }
     targetURL = Self.targetURL(for: selectedLocation)
+    GameInstallLocationPreference.save(targetURL)
     state = .installing(
       GameInstallationProgress(
         fraction: 0,
@@ -196,7 +198,10 @@ final class GameInstallationService: ObservableObject {
     .appending(path: "Games/MacGameBridge/Genshin Impact", directoryHint: .isDirectory)
 
   private static func targetURL(for selection: InstallVolumeSelection?) -> URL {
-    guard let selection, !selection.isDefaultPreview else { return defaultTargetURL }
+    guard let selection else {
+      return GameInstallLocationPreference.load() ?? defaultTargetURL
+    }
+    guard !selection.isDefaultPreview else { return defaultTargetURL }
     return selection.url.appending(path: "Genshin Impact", directoryHint: .isDirectory)
   }
 

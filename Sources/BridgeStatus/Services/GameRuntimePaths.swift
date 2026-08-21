@@ -6,6 +6,20 @@ enum GameRuntimePathError: Error, Equatable {
   case gameNotFound
 }
 
+enum GameInstallLocationPreference {
+  static let key = "games.genshinCN.installationRoot"
+
+  static func load(defaults: UserDefaults = .standard) -> URL? {
+    guard let path = defaults.string(forKey: key), path.hasPrefix("/") else { return nil }
+    return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+  }
+
+  static func save(_ url: URL, defaults: UserDefaults = .standard) {
+    guard url.isFileURL, url.path.hasPrefix("/") else { return }
+    defaults.set(url.standardizedFileURL.path, forKey: key)
+  }
+}
+
 struct GameRuntimePaths: Equatable, Sendable {
   let projectRoot: URL
   let runtimeRoot: URL
@@ -55,13 +69,15 @@ struct GameRuntimePaths: Equatable, Sendable {
     environment: [String: String] = ProcessInfo.processInfo.environment,
     bundleURL: URL = Bundle.main.bundleURL,
     currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
-    userStorageRoot: URL = GameRuntimePaths.userStorageRoot
+    userStorageRoot: URL = GameRuntimePaths.userStorageRoot,
+    configuredGameRoot: URL? = GameInstallLocationPreference.load()
   ) throws -> Self {
     let paths = try resolveRuntime(
       environment: environment,
       bundleURL: bundleURL,
       currentDirectory: currentDirectory,
-      userStorageRoot: userStorageRoot
+      userStorageRoot: userStorageRoot,
+      configuredGameRoot: configuredGameRoot
     )
     guard paths.isGameReady else { throw GameRuntimePathError.gameNotFound }
     return paths
@@ -71,11 +87,14 @@ struct GameRuntimePaths: Equatable, Sendable {
     environment: [String: String] = ProcessInfo.processInfo.environment,
     bundleURL: URL = Bundle.main.bundleURL,
     currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
-    userStorageRoot: URL = GameRuntimePaths.userStorageRoot
+    userStorageRoot: URL = GameRuntimePaths.userStorageRoot,
+    configuredGameRoot: URL? = GameInstallLocationPreference.load()
   ) throws -> Self {
     let gameRoot: URL
     if let override = environment["MGB_GENSHIN_CN_HOME"], !override.isEmpty {
       gameRoot = URL(fileURLWithPath: override, isDirectory: true)
+    } else if let configuredGameRoot {
+      gameRoot = configuredGameRoot
     } else {
       gameRoot = FileManager.default.homeDirectoryForCurrentUser.appending(
         path: "Games/MacGameBridge/Genshin Impact",

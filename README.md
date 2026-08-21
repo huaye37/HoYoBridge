@@ -106,6 +106,8 @@ swift run bridge-catalog validate Catalogs/development-catalog.json
 Codex 桌面端的 `Run` 操作也已绑定同一脚本；脚本会构建并启动
 `dist/MacGameBridge.app`。当前已安装的国服客户端可从应用内启动；兼容运行时资产已随开发 `.app` 打包并可自动准备。游戏安装任务也已接入界面，并从 `.app` Resources 内调用固定 Python 3.11、YAAGL `ca78abc`、Protobuf/Zstandard/PycURL/psutil 组件，执行容量预检、续传和逐文件校验；离开源码目录后不再要求用户安装 Python 或 YAAGL。正式签名分发、这些运行时二进制的完整第三方许可审计和全新 Mac 实机验收尚未完成，因此开发构建仍不能直接当成公开发行成品。
 
+主游戏页会根据当前状态把同一个主按钮切换为“安装游戏”“继续安装”“准备并启动”或“启动游戏”。开始安装时会同时准备 CrossOver/DXMT Prefix；用户选择的游戏目录会持久保存并由启动器继续使用，不再要求安装完后手工重新定位。
+
 产品待办见 [docs/PRODUCT_TODO.md](docs/PRODUCT_TODO.md)，项目需求边界见 [docs/PRODUCT_BOUNDARIES.md](docs/PRODUCT_BOUNDARIES.md)，架构方向见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，当前进度见 [docs/STATUS.md](docs/STATUS.md)。网络下载边界见 [docs/NETWORK_DOWNLOADS.md](docs/NETWORK_DOWNLOADS.md)，安全解压策略见 [docs/SAFE_EXTRACTION.md](docs/SAFE_EXTRACTION.md)，staging 写入事务见 [docs/STAGING_EXTRACTION.md](docs/STAGING_EXTRACTION.md)，版本化 runtime store 见 [docs/RUNTIME_STORE.md](docs/RUNTIME_STORE.md)，激活身份见 [docs/RUNTIME_ACTIVATION.md](docs/RUNTIME_ACTIVATION.md)，归档后端决策见 [docs/ARCHIVE_BACKEND.md](docs/ARCHIVE_BACKEND.md)，国服只读资源协议契约见 [docs/MANIFEST_ADAPTER.md](docs/MANIFEST_ADAPTER.md)。
 
 `Catalogs/development-catalog.json` 是未签名开发样例，故意不包含任何游戏版本配置。它通过结构校验不代表受信任，也不会让启动器宣称当前版本可运行。

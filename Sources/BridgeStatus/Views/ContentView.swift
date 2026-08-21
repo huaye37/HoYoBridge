@@ -61,7 +61,16 @@ struct ContentView: View {
     case .game(let id):
       if let game = library.games.first(where: { $0.id == id }) {
         if game.profile == .genshinCN {
-          GameDetailView(game: game, launcher: launcher)
+          GameDetailView(
+            game: game,
+            launcher: launcher,
+            installer: installer,
+            runtimePreparer: runtimePreparer,
+            installLocation: store.installLocation,
+            showInstallCenter: {
+              selection = .tool(.downloadPlan)
+            }
+          )
         } else {
           CustomGameDetailView(game: game)
         }

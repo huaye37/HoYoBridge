@@ -1,8 +1,53 @@
 import SwiftUI
 
+enum GamePrimaryAction: Equatable {
+  case disabled
+  case install
+  case resumeInstall
+  case showInstallation
+  case prepareAndLaunch
+  case launch
+}
+
+enum GamePrimaryActionResolver {
+  static func resolve(
+    installation: GameInstallationState,
+    runtime: RuntimePreparationState,
+    launcher: GameLaunchState
+  ) -> GamePrimaryAction {
+    if launcher.isBusy { return .disabled }
+    switch installation {
+    case .checking:
+      return .disabled
+    case .notInstalled:
+      return .install
+    case .resumable, .failed:
+      return .resumeInstall
+    case .installing, .cancelling, .unavailable:
+      return .showInstallation
+    case .installed:
+      switch runtime {
+      case .ready:
+        return .launch
+      case .available, .failed:
+        return .prepareAndLaunch
+      case .checking, .preparing:
+        return .disabled
+      case .unavailable:
+        return .showInstallation
+      }
+    }
+  }
+}
+
 struct GameDetailView: View {
   let game: GameLibraryItem
   @ObservedObject var launcher: GameLaunchService
+  @ObservedObject var installer: GameInstallationService
+  @ObservedObject var runtimePreparer: RuntimePreparationService
+  let installLocation: InstallVolumeSelection?
+  let showInstallCenter: () -> Void
+  @State private var launchAfterRuntimePreparation = false
 
   @AppStorage(LauncherPreferenceKeys.windowMode)
   private var windowModeRaw = GameWindowMode.windowed.rawValue
@@ -29,6 +74,26 @@ struct GameDetailView: View {
       .frame(maxWidth: 1040, alignment: .leading)
     }
     .navigationTitle(game.title)
+    .onChange(of: runtimePreparer.state) { _, state in
+      guard launchAfterRuntimePreparation else { return }
+      switch state {
+      case .ready:
+        launchAfterRuntimePreparation = false
+        launcher.refreshReadiness()
+        if launcher.state == .ready {
+          launcher.launchGenshin(preferences: preferences)
+        }
+      case .failed, .unavailable:
+        launchAfterRuntimePreparation = false
+      case .checking, .available, .preparing:
+        break
+      }
+    }
+    .onChange(of: installer.state) { _, state in
+      if case .installed = state {
+        launcher.refreshReadiness()
+      }
+    }
     .toolbar {
       ToolbarItemGroup {
         Button {
@@ -86,9 +151,9 @@ struct GameDetailView: View {
           .controlSize(.large)
         } else {
           Button {
-            launcher.launchGenshin(preferences: preferences)
+            performPrimaryAction()
           } label: {
-            Label("启动游戏", systemImage: "play.fill")
+            Label(primaryActionTitle, systemImage: primaryActionIcon)
               .frame(minWidth: 100)
           }
           .buttonStyle(.borderedProminent)
@@ -180,7 +245,7 @@ struct GameDetailView: View {
           .foregroundStyle(.blue)
       }
 
-      TodoRow(title: "独立分发自动准备", detail: "运行时已随应用交付；下一步自包含游戏下载组件并完成签名")
+      TodoRow(title: "全新 Mac 验收", detail: "自包含下载与运行时已接通；下一步完成签名和无开发环境实测")
       TodoRow(title: "游戏更新中心", detail: "检测版本、增量下载、校验与回滚")
       TodoRow(title: "GPTK 4 / DXMT 后端切换", detail: "同一游戏做可复现 A/B 性能对比")
       TodoRow(title: "其他游戏兼容配置", detail: "现在可以加入游戏库，后续逐个建立独立运行配置")
@@ -200,9 +265,59 @@ struct GameDetailView: View {
   }
 
   private var canLaunch: Bool {
-    switch launcher.state {
-    case .ready, .failed: true
-    default: false
+    primaryAction != .disabled
+  }
+
+  private var primaryAction: GamePrimaryAction {
+    GamePrimaryActionResolver.resolve(
+      installation: installer.state,
+      runtime: runtimePreparer.state,
+      launcher: launcher.state
+    )
+  }
+
+  private var primaryActionTitle: String {
+    switch primaryAction {
+    case .disabled:
+      runtimePreparer.state == .preparing ? "正在准备运行环境" : "正在检测"
+    case .install: "安装游戏"
+    case .resumeInstall: "继续安装"
+    case .showInstallation: "查看安装进度"
+    case .prepareAndLaunch: "准备并启动"
+    case .launch: "启动游戏"
+    }
+  }
+
+  private var primaryActionIcon: String {
+    switch primaryAction {
+    case .launch: "play.fill"
+    case .prepareAndLaunch: "shippingbox.fill"
+    case .showInstallation: "arrow.down.circle"
+    case .disabled, .install, .resumeInstall: "arrow.down.circle.fill"
+    }
+  }
+
+  private func performPrimaryAction() {
+    switch primaryAction {
+    case .launch:
+      launcher.refreshReadiness()
+      launcher.launchGenshin(preferences: preferences)
+    case .prepareAndLaunch:
+      launchAfterRuntimePreparation = true
+      runtimePreparer.prepare()
+    case .install, .resumeInstall:
+      switch runtimePreparer.state {
+      case .available, .failed:
+        runtimePreparer.prepare()
+      case .checking, .ready, .preparing, .unavailable:
+        break
+      }
+      installer.startOrResume(selectedLocation: installLocation)
+      showInstallCenter()
+    case .showInstallation:
+      showInstallCenter()
+    case .disabled:
+      break
     }
   }
 }

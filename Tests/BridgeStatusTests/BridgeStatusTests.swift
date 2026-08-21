@@ -252,6 +252,40 @@ struct BridgeStatusTests {
     #expect(toolchain.upstream == upstream)
   }
 
+  @Test("primary game action connects install, runtime preparation and launch")
+  func primaryGameActionFlow() {
+    #expect(
+      GamePrimaryActionResolver.resolve(
+        installation: .notInstalled,
+        runtime: .available,
+        launcher: .unavailable("missing")
+      ) == .install)
+    #expect(
+      GamePrimaryActionResolver.resolve(
+        installation: .installed(version: "7.0.0"),
+        runtime: .available,
+        launcher: .unavailable("runtime")
+      ) == .prepareAndLaunch)
+    #expect(
+      GamePrimaryActionResolver.resolve(
+        installation: .installed(version: "7.0.0"),
+        runtime: .ready,
+        launcher: .ready
+      ) == .launch)
+    #expect(
+      GamePrimaryActionResolver.resolve(
+        installation: .resumable,
+        runtime: .preparing,
+        launcher: .unavailable("game")
+      ) == .resumeInstall)
+    #expect(
+      GamePrimaryActionResolver.resolve(
+        installation: .installed(version: "7.0.0"),
+        runtime: .ready,
+        launcher: .preparing
+      ) == .disabled)
+  }
+
   @Test("runtime installer assembles Wine, DXMT, prefix and Steam stubs")
   func runtimeAssetInstaller() throws {
     let manager = FileManager.default
@@ -352,6 +386,9 @@ struct BridgeStatusTests {
   @Test("runtime paths prefer the self-contained user installation")
   func userRuntimePaths() throws {
     let manager = FileManager.default
+    let suite = "BridgeStatusTests.InstallLocation.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     let root = manager.temporaryDirectory.appending(
       path: "mgb-runtime-paths-\(UUID().uuidString)",
       directoryHint: .isDirectory
@@ -389,12 +426,16 @@ struct BridgeStatusTests {
       atomically: true,
       encoding: .utf8
     )
+    GameInstallLocationPreference.save(game, defaults: defaults)
+    let configuredGameRoot = try #require(
+      GameInstallLocationPreference.load(defaults: defaults))
 
     let paths = try GameRuntimePaths.resolve(
-      environment: ["MGB_GENSHIN_CN_HOME": game.path],
+      environment: [:],
       bundleURL: root.appending(path: "NoProject.app"),
       currentDirectory: root.appending(path: "no-project"),
-      userStorageRoot: storage
+      userStorageRoot: storage,
+      configuredGameRoot: configuredGameRoot
     )
 
     #expect(paths.runtimeRoot.path == runtime.path)

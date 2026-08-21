@@ -29,8 +29,10 @@ final class StatusStore: ObservableObject {
   }
 
   private func refreshInstallLocation() {
-    let currentURL = installLocation?.url ?? FileManager.default.homeDirectoryForCurrentUser
-    let isDefaultPreview = installLocation?.isDefaultPreview ?? true
+    let savedContainer = GameInstallLocationPreference.load()?.deletingLastPathComponent()
+    let currentURL =
+      installLocation?.url ?? savedContainer ?? FileManager.default.homeDirectoryForCurrentUser
+    let isDefaultPreview = installLocation?.isDefaultPreview ?? (savedContainer == nil)
     do {
       installLocation = try InstallVolumeProbe.inspect(
         currentURL,
