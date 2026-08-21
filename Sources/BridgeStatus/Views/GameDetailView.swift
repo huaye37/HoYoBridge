@@ -4,6 +4,7 @@ enum GamePrimaryAction: Equatable {
   case disabled
   case install
   case resumeInstall
+  case reviewStorage
   case showInstallation
   case prepareAndLaunch
   case launch
@@ -13,15 +14,23 @@ enum GamePrimaryActionResolver {
   static func resolve(
     installation: GameInstallationState,
     runtime: RuntimePreparationState,
-    launcher: GameLaunchState
+    launcher: GameLaunchState,
+    storage: DownloadSpaceReadiness
   ) -> GamePrimaryAction {
     if launcher.isBusy { return .disabled }
     switch installation {
     case .checking:
       return .disabled
     case .notInstalled:
-      return .install
-    case .resumable, .failed:
+      switch storage {
+      case .ready: return .install
+      case .insufficient: return .reviewStorage
+      case .unknown: return .disabled
+      }
+    case .resumable:
+      return .resumeInstall
+    case .failed:
+      if case .insufficient = storage { return .reviewStorage }
       return .resumeInstall
     case .installing, .cancelling, .unavailable:
       return .showInstallation
@@ -256,18 +265,32 @@ struct GameDetailView: View {
 
   private var readiness: some View {
     VStack(alignment: .leading, spacing: 13) {
-      Text("自动化准备")
-        .font(.title2.bold())
+      HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("一键准备进度")
+            .font(.title2.bold())
+          Text(setupProgressTitle)
+            .font(.headline)
+        }
+        Spacer()
+        Text(setupProgress.fraction, format: .percent.precision(.fractionLength(0)))
+          .font(.title3.bold().monospacedDigit())
+          .foregroundStyle(setupProgressColor)
+      }
+
+      ProgressView(value: setupProgress.fraction)
+        .tint(setupProgressColor)
+
+      Text(setupProgressDetail)
+        .font(.callout)
+        .foregroundStyle(.secondary)
 
       LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
-        ReadinessItem(
-          title: "游戏文件", detail: "国服 7.0.0 已校验", ready: launcher.paths?.isGameReady == true)
-        ReadinessItem(
-          title: "兼容运行时", detail: "CrossOver 11 / DXMT",
-          ready: launcher.paths?.isRuntimeReady == true)
-        ReadinessItem(
-          title: "Steam 兼容入口", detail: "启动时自动接管", ready: launcher.paths?.isRuntimeReady == true)
-        ReadinessItem(title: "语言与窗口配置", detail: "每次启动前自动应用", ready: true)
+        SetupStepItem(title: "1. 磁盘预检", detail: storageStepDetail, state: setupProgress.storage)
+        SetupStepItem(title: "2. 游戏文件", detail: gameStepDetail, state: setupProgress.game)
+        SetupStepItem(
+          title: "3. 兼容运行环境", detail: runtimeStepDetail, state: setupProgress.runtime)
+        SetupStepItem(title: "4. 启动就绪", detail: launchStepDetail, state: setupProgress.launch)
       }
 
       if case .failed(let message) = launcher.state {
@@ -330,7 +353,7 @@ struct GameDetailView: View {
       }
 
       TodoRow(title: "全新 Mac 验收", detail: "自包含下载与运行时已接通；下一步完成签名和无开发环境实测")
-      TodoRow(title: "游戏更新中心", detail: "已有版本检测、复用正确文件的更新与校验；待补 APFS 回滚")
+      TodoRow(title: "游戏更新中心", detail: "已有版本检测、复用正确文件的更新、校验和 APFS 一键回滚")
       TodoRow(title: "GPTK 4 / DXMT 后端", detail: "已有检测与选项；本机安装 GPTK 4 后做 D3DMetal 实机 A/B")
       TodoRow(title: "其他游戏兼容配置", detail: "已能建立独立 Prefix 并通用启动；按游戏继续补专用 profile")
     }
@@ -358,16 +381,18 @@ struct GameDetailView: View {
     GamePrimaryActionResolver.resolve(
       installation: installer.state,
       runtime: runtimePreparer.state,
-      launcher: launcher.state
+      launcher: launcher.state,
+      storage: initialInstallStorageReadiness
     )
   }
 
   private var primaryActionTitle: String {
     switch primaryAction {
     case .disabled:
-      runtimePreparer.state == .preparing ? "正在准备运行环境" : "正在检测"
+      setupProgress.stage == .checking ? "正在检查空间" : "正在准备"
     case .install: "安装游戏"
     case .resumeInstall: "继续安装"
+    case .reviewStorage: "调整安装位置"
     case .showInstallation: "查看安装进度"
     case .prepareAndLaunch: "准备并启动"
     case .launch: "启动游戏"
@@ -378,6 +403,7 @@ struct GameDetailView: View {
     switch primaryAction {
     case .launch: "play.fill"
     case .prepareAndLaunch: "shippingbox.fill"
+    case .reviewStorage: "externaldrive.badge.exclamationmark"
     case .showInstallation: "arrow.down.circle"
     case .disabled, .install, .resumeInstall: "arrow.down.circle.fill"
     }
@@ -400,10 +426,107 @@ struct GameDetailView: View {
       }
       installer.startOrResume(selectedLocation: installLocation)
       showInstallCenter()
-    case .showInstallation:
+    case .reviewStorage, .showInstallation:
       showInstallCenter()
     case .disabled:
       break
+    }
+  }
+
+  private var initialInstallStorageReadiness: DownloadSpaceReadiness {
+    DownloadSpacePlan.genshinOfficialCNInitialInstall.readiness(
+      freeDiskBytes: installLocation?.freeDiskBytes)
+  }
+
+  private var setupProgress: GameSetupProgress {
+    GameSetupProgressResolver.resolve(
+      installation: installer.state,
+      runtime: runtimePreparer.state,
+      launcher: launcher.state,
+      storage: initialInstallStorageReadiness
+    )
+  }
+
+  private var setupProgressTitle: String {
+    switch setupProgress.stage {
+    case .checking: "正在检查本机条件"
+    case .storageInsufficient: "需要调整安装位置"
+    case .readyToInstall: "可以开始一键准备"
+    case .installingGame: "正在准备游戏文件"
+    case .installingGameAndRuntime: "游戏与运行环境正在并行准备"
+    case .preparingRuntime: "正在准备兼容运行环境"
+    case .needsAttention: "当前步骤需要重试"
+    case .ready: "全部准备完成"
+    }
+  }
+
+  private var setupProgressDetail: String {
+    switch setupProgress.stage {
+    case .checking: "完成磁盘检查后，主按钮会自动进入下一步。"
+    case .storageInsufficient(let missingBytes):
+      "当前位置还缺少 \(StatusFormatting.bytes(missingBytes))，选择其他磁盘后即可继续。"
+    case .readyToInstall: "一次点击会同时开始游戏下载和运行环境准备。"
+    case .installingGame: "已验证内容会保留，失败后仍可从当前进度继续。"
+    case .installingGameAndRuntime: "两项任务互不阻塞；完成后启动器会自动重新检测。"
+    case .preparingRuntime: "正在安装固定 CrossOver、DXMT 与 Steam 兼容入口。"
+    case .needsAttention: "主按钮会重试当前步骤；详细错误和日志仍可在安装中心查看。"
+    case .ready: "游戏、运行环境和启动配置都已就绪，可以直接启动。"
+    }
+  }
+
+  private var setupProgressColor: Color {
+    switch setupProgress.stage {
+    case .ready: .green
+    case .storageInsufficient, .needsAttention: .orange
+    case .checking, .readyToInstall, .installingGame, .installingGameAndRuntime,
+      .preparingRuntime:
+      .blue
+    }
+  }
+
+  private var storageStepDetail: String {
+    if case .installed = installer.state { return "已安装游戏，无需首次安装预算" }
+    switch initialInstallStorageReadiness {
+    case .ready(let remainingBytes):
+      return "通过，完成后预计仍余 \(StatusFormatting.bytes(remainingBytes))"
+    case .insufficient(let missingBytes):
+      return "空间不足，还缺 \(StatusFormatting.bytes(missingBytes))"
+    case .unknown: return "正在读取所选磁盘容量"
+    }
+  }
+
+  private var gameStepDetail: String {
+    switch installer.state {
+    case .installed(let version):
+      return version.map { "国服 \($0) 已安装" } ?? "游戏文件已安装"
+    case .installing(let progress):
+      return "已完成 \(progress.fraction.formatted(.percent.precision(.fractionLength(0))))"
+    case .resumable: return "发现可续传内容"
+    case .failed(let message), .unavailable(let message): return message
+    case .cancelling: return "正在安全暂停"
+    case .checking: return "正在识别游戏目录"
+    case .notInstalled: return "尚未开始"
+    }
+  }
+
+  private var runtimeStepDetail: String {
+    switch runtimePreparer.state {
+    case .ready: "CrossOver 11、DXMT 与 Steam 已就绪"
+    case .preparing: "正在安装到独立用户目录"
+    case .available: "固定运行时资产可用"
+    case .checking: "正在检测"
+    case .failed(let message), .unavailable(let message): message
+    }
+  }
+
+  private var launchStepDetail: String {
+    switch launcher.state {
+    case .ready: "启动配置已就绪"
+    case .running: "游戏正在运行"
+    case .preparing: "正在应用中文、窗口和图形参数"
+    case .stopping: "正在停止游戏"
+    case .checking: "等待前两步完成"
+    case .failed(let message), .unavailable(let message): message
     }
   }
 }
@@ -467,15 +590,15 @@ private struct SettingPicker: View {
   }
 }
 
-private struct ReadinessItem: View {
+private struct SetupStepItem: View {
   let title: String
   let detail: String
-  let ready: Bool
+  let state: GameSetupStepState
 
   var body: some View {
     HStack(spacing: 10) {
-      Image(systemName: ready ? "checkmark.circle.fill" : "circle.dashed")
-        .foregroundStyle(ready ? .green : .secondary)
+      Image(systemName: icon)
+        .foregroundStyle(color)
       VStack(alignment: .leading, spacing: 2) {
         Text(title).font(.headline)
         Text(detail).font(.caption).foregroundStyle(.secondary)
@@ -484,6 +607,24 @@ private struct ReadinessItem: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(13)
     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
+  }
+
+  private var icon: String {
+    switch state {
+    case .pending: "circle.dashed"
+    case .active: "arrow.triangle.2.circlepath.circle.fill"
+    case .complete: "checkmark.circle.fill"
+    case .attention: "exclamationmark.triangle.fill"
+    }
+  }
+
+  private var color: Color {
+    switch state {
+    case .pending: .secondary
+    case .active: .blue
+    case .complete: .green
+    case .attention: .orange
+    }
   }
 }
 

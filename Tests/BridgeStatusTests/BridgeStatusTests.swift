@@ -417,32 +417,131 @@ struct BridgeStatusTests {
       GamePrimaryActionResolver.resolve(
         installation: .notInstalled,
         runtime: .available,
-        launcher: .unavailable("missing")
+        launcher: .unavailable("missing"),
+        storage: .ready(remainingBytes: 1)
       ) == .install)
     #expect(
       GamePrimaryActionResolver.resolve(
         installation: .installed(version: "7.0.0"),
         runtime: .available,
-        launcher: .unavailable("runtime")
+        launcher: .unavailable("runtime"),
+        storage: .insufficient(missingBytes: 1)
       ) == .prepareAndLaunch)
     #expect(
       GamePrimaryActionResolver.resolve(
         installation: .installed(version: "7.0.0"),
         runtime: .ready,
-        launcher: .ready
+        launcher: .ready,
+        storage: .unknown
       ) == .launch)
     #expect(
       GamePrimaryActionResolver.resolve(
         installation: .resumable,
         runtime: .preparing,
-        launcher: .unavailable("game")
+        launcher: .unavailable("game"),
+        storage: .insufficient(missingBytes: 1)
       ) == .resumeInstall)
     #expect(
       GamePrimaryActionResolver.resolve(
         installation: .installed(version: "7.0.0"),
         runtime: .ready,
-        launcher: .preparing
+        launcher: .preparing,
+        storage: .ready(remainingBytes: 1)
       ) == .disabled)
+    #expect(
+      GamePrimaryActionResolver.resolve(
+        installation: .notInstalled,
+        runtime: .available,
+        launcher: .unavailable("game"),
+        storage: .insufficient(missingBytes: 1)
+      ) == .reviewStorage)
+  }
+
+  @Test("one-click setup progress keeps storage game runtime and launch in one flow")
+  func oneClickSetupProgress() {
+    let readyToInstall = GameSetupProgressResolver.resolve(
+      installation: .notInstalled,
+      runtime: .available,
+      launcher: .unavailable("game"),
+      storage: .ready(remainingBytes: 10)
+    )
+    #expect(readyToInstall.stage == .readyToInstall)
+    #expect(readyToInstall.storage == .complete)
+    #expect(readyToInstall.game == .pending)
+    #expect(readyToInstall.fraction == 0.15)
+
+    let parallel = GameSetupProgressResolver.resolve(
+      installation: .installing(
+        GameInstallationProgress(
+          fraction: 0.5,
+          downloadedBytes: 50,
+          totalBytes: 100,
+          bytesPerSecond: 10,
+          etaSeconds: 5
+        )
+      ),
+      runtime: .preparing,
+      launcher: .unavailable("game"),
+      storage: .insufficient(missingBytes: 1)
+    )
+    #expect(parallel.stage == .installingGameAndRuntime)
+    #expect(parallel.storage == .complete)
+    #expect(abs(parallel.fraction - 0.425) < 0.000_001)
+
+    let blocked = GameSetupProgressResolver.resolve(
+      installation: .notInstalled,
+      runtime: .available,
+      launcher: .unavailable("game"),
+      storage: .insufficient(missingBytes: 42)
+    )
+    #expect(blocked.stage == .storageInsufficient(missingBytes: 42))
+    #expect(blocked.storage == .attention)
+
+    let ready = GameSetupProgressResolver.resolve(
+      installation: .installed(version: "7.0.0"),
+      runtime: .ready,
+      launcher: .ready,
+      storage: .insufficient(missingBytes: 42)
+    )
+    #expect(ready.stage == .ready)
+    #expect(ready.fraction == 1)
+  }
+
+  @Test("initial install preflight rereads the live volume including absent target parents")
+  func initialInstallLiveStoragePreflight() throws {
+    let root = FileManager.default.temporaryDirectory.appending(
+      path: "MacGameBridge-StorageTests-\(UUID().uuidString)",
+      directoryHint: .isDirectory
+    )
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let live = try InstallVolumeProbe.inspect(root, isDefaultPreview: false)
+    let tiny = DownloadSpacePlan(
+      resourceCacheBytes: 1,
+      installedGameBytes: 1,
+      safetyReserveBytes: 0
+    )
+    #expect(
+      try GameInstallationService.liveInitialInstallReadiness(
+        at: root.appending(path: "not-created/child", directoryHint: .isDirectory),
+        plan: tiny
+      ) != .unknown)
+
+    let oneGiBTooLarge = DownloadSpacePlan(
+      resourceCacheBytes: live.freeDiskBytes + 1_000_000_000,
+      installedGameBytes: 0,
+      safetyReserveBytes: 0
+    )
+    let result = try GameInstallationService.liveInitialInstallReadiness(
+      at: root,
+      plan: oneGiBTooLarge
+    )
+    guard case .insufficient(let missingBytes) = result else {
+      Issue.record("live preflight should reject a plan larger than current free space")
+      return
+    }
+    #expect(missingBytes > 0)
   }
 
   @Test("runtime installer assembles Wine, DXMT, prefix and Steam stubs")

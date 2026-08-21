@@ -149,6 +149,29 @@ final class GameInstallationService: ObservableObject {
       Self.installedVersion(
         at: targetURL.appending(path: ".mgb-managed-cn-download")
       ) ?? Self.configuredVersion(at: targetURL)
+    let hadInstalledGame = FileManager.default.fileExists(
+      atPath: targetURL.appending(path: "YuanShen.exe").path)
+    let markerState = Self.markerState(
+      at: targetURL.appending(path: ".mgb-managed-cn-download"))
+    if !hadInstalledGame, markerState != "downloading" {
+      do {
+        let container = selectedLocation?.url ?? targetURL.deletingLastPathComponent()
+        switch try Self.liveInitialInstallReadiness(at: container) {
+        case .ready:
+          break
+        case .insufficient(let missingBytes):
+          state = .failed(
+            "安装空间不足，还需要 \(StatusFormatting.bytes(missingBytes))；请选择其他位置")
+          return
+        case .unknown:
+          state = .failed("无法确认安装位置的剩余空间")
+          return
+        }
+      } catch {
+        state = .failed("无法重新检查安装位置的剩余空间")
+        return
+      }
+    }
     GameInstallLocationPreference.save(targetURL)
     state = .installing(
       GameInstallationProgress(
@@ -162,7 +185,7 @@ final class GameInstallationService: ObservableObject {
     installationTask = Task { [weak self] in
       guard let self else { return }
       do {
-        if previouslyInstalledVersion != nil {
+        if hadInstalledGame {
           backupState = .creating
           let gameURL = targetURL
           let worker = Task.detached(priority: .utility) {
@@ -239,11 +262,11 @@ final class GameInstallationService: ObservableObject {
       } catch is CancellationError {
         process?.interrupt()
         process = nil
-        state = previouslyInstalledVersion.map { .installed(version: $0) } ?? .resumable
+        state = hadInstalledGame ? .installed(version: previouslyInstalledVersion) : .resumable
       } catch {
         process?.interrupt()
         process = nil
-        if let previouslyInstalledVersion {
+        if hadInstalledGame {
           state = .installed(version: previouslyInstalledVersion)
           if case .failed = backupState {
             updateState = .failed("安全备份创建失败，更新尚未开始")
@@ -456,6 +479,25 @@ final class GameInstallationService: ObservableObject {
 
   private static func installationIdentity(targetURL: URL, version: String) -> String {
     "\(targetURL.standardizedFileURL.path)|\(version)"
+  }
+
+  nonisolated static func liveInitialInstallReadiness(
+    at containerURL: URL,
+    plan: DownloadSpacePlan = .genshinOfficialCNInitialInstall
+  ) throws -> DownloadSpaceReadiness {
+    var existingDirectory = containerURL.standardizedFileURL
+    while !FileManager.default.fileExists(atPath: existingDirectory.path) {
+      let parent = existingDirectory.deletingLastPathComponent()
+      guard parent.path != existingDirectory.path else {
+        throw InstallVolumeProbeError.unavailable
+      }
+      existingDirectory = parent
+    }
+    let selection = try InstallVolumeProbe.inspect(
+      existingDirectory,
+      isDefaultPreview: false
+    )
+    return plan.readiness(freeDiskBytes: selection.freeDiskBytes)
   }
 
   static func resolveToolchain(
