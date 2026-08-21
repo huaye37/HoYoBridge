@@ -74,9 +74,11 @@ GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Po
 
 真实一键回退已在 2026-08-22 验证：GPTK launcher 写入 `MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt`，约 16 秒后 DXMT launcher 自动启动；DXMT 游戏日志继续到 `LoginMainPageContext`、shader warm-up 和音频加载，证明不是只生成了一个 Wine 进程。
 
+2026-08-22 又完成一轮 GPTK 4.0b2 / DXMT 0.80 同配置自动启动稳态对比。两边的游戏设置块 SHA 完全一致，均为窗口 `1600 × 900`；启动约 75 秒后各采约 30 秒 Metal HUD 帧数据和每秒进程资源。DXMT 平均 59.97 FPS、1% Low 60.0 FPS、CPU 195.6%；GPTK 平均 60.37 FPS，但 1% Low 仅 40.0 FPS、CPU 252.8%。GPTK 的帧时间在 8.33/16.67/25 ms 之间摆动，DXMT 1,768 帧中有 1,767 帧保持 16.67 ms。GPTK 的整套 Wine RSS 只少约 14 MB，GPU 时间反而更高。静态稳态结果支持继续以 DXMT 为默认，GPTK 保持实验选项；这还不是实际跑图和画面正确性验收。详见 `docs/PERFORMANCE_GPTK4_VS_DXMT_2026-08-22.md`。
+
 ## 下一步
 
-1. 由用户在 GPTK 4 后端完成登录和进入固定测试场景；同 DXMT 比较帧时间、平均帧率、1% Low、内存、画面正确性和 shader 卡顿，特别检查禁用 MSAA 暴露后的画面边缘质量。
+1. 由用户在 GPTK 4 后端完成登录和进入固定测试场景；按首轮报告的同一口径与 DXMT 各跑至少 60 秒，比较帧时间、平均帧率、1% Low、内存、画面正确性和 shader 卡顿，特别检查禁用 MSAA 暴露后的画面边缘质量。
 2. 通用游戏 profile r1 已能自动准备独立 Prefix 并直接启动 `.exe`；下一步是按游戏积累专用参数和可修订 profile。
 3. 用下一次真实游戏更新验收 APFS 回滚点的创建耗时、增量空间和一键回滚，但不要在当前下载过程中强行切换目录。
 4. 在一台没有源码目录和开发 Python 的全新 Mac 上验收应用内下载、续传、运行环境准备与启动全链。
