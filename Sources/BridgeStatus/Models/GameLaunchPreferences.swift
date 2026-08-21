@@ -3,9 +3,24 @@ import Foundation
 enum LauncherPreferenceKeys {
   static let windowMode = "launcher.windowMode"
   static let resolution = "launcher.resolution"
+  static let graphicsProfile = "launcher.graphicsProfile"
   static let textLanguage = "launcher.textLanguage"
   static let voiceLanguage = "launcher.voiceLanguage"
   static let hideAfterLaunch = "launcher.hideAfterLaunch"
+}
+
+enum GameGraphicsProfile: String, CaseIterable, Identifiable, Sendable {
+  case balanced
+  case preserve
+
+  var id: Self { self }
+
+  var title: String {
+    switch self {
+    case .balanced: "平衡性能（推荐）"
+    case .preserve: "保留游戏设置"
+    }
+  }
 }
 
 enum GameWindowMode: String, CaseIterable, Identifiable, Sendable {
@@ -92,6 +107,7 @@ enum GameVoiceLanguage: String, CaseIterable, Identifiable, Sendable {
 struct GameLaunchPreferences: Equatable, Sendable {
   let windowMode: GameWindowMode
   let resolution: GameResolution
+  let graphicsProfile: GameGraphicsProfile
   let textLanguage: GameTextLanguage
   let voiceLanguage: GameVoiceLanguage
   let hideAfterLaunch: Bool
@@ -99,6 +115,7 @@ struct GameLaunchPreferences: Equatable, Sendable {
   static let recommended = Self(
     windowMode: .windowed,
     resolution: .balanced,
+    graphicsProfile: .balanced,
     textLanguage: .simplifiedChinese,
     voiceLanguage: .simplifiedChinese,
     hideAfterLaunch: true

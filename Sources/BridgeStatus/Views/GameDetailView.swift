@@ -53,6 +53,8 @@ struct GameDetailView: View {
   private var windowModeRaw = GameWindowMode.windowed.rawValue
   @AppStorage(LauncherPreferenceKeys.resolution)
   private var resolutionRaw = GameResolution.balanced.rawValue
+  @AppStorage(LauncherPreferenceKeys.graphicsProfile)
+  private var graphicsProfileRaw = GameGraphicsProfile.balanced.rawValue
   @AppStorage(LauncherPreferenceKeys.textLanguage)
   private var textLanguageRaw = GameTextLanguage.simplifiedChinese.rawValue
   @AppStorage(LauncherPreferenceKeys.voiceLanguage)
@@ -167,6 +169,21 @@ struct GameDetailView: View {
           }
           .buttonStyle(.link)
         }
+
+        if let performance = launcher.performance {
+          VStack(alignment: .trailing, spacing: 3) {
+            Text("内存 \(performance.memoryText) · 峰值 \(performance.peakMemoryText)")
+            Text(
+              String(
+                format: "CPU %.0f%% · %d 个兼容层进程",
+                performance.cpuPercent,
+                performance.processCount
+              )
+            )
+          }
+          .font(.caption.monospacedDigit())
+          .foregroundStyle(.secondary)
+        }
       }
     }
     .padding(22)
@@ -190,6 +207,12 @@ struct GameDetailView: View {
           detail: "窗口模式推荐 1600 × 900",
           selection: $resolutionRaw,
           values: GameResolution.allCases.map { ($0.rawValue, $0.title) }
+        )
+        SettingPicker(
+          title: "图形档位",
+          detail: "平衡档会同步降低内部渲染、阴影和环境负载",
+          selection: $graphicsProfileRaw,
+          values: GameGraphicsProfile.allCases.map { ($0.rawValue, $0.title) }
         )
         SettingPicker(
           title: "界面语言",
@@ -258,6 +281,7 @@ struct GameDetailView: View {
     GameLaunchPreferences(
       windowMode: GameWindowMode(rawValue: windowModeRaw) ?? .windowed,
       resolution: GameResolution(rawValue: resolutionRaw) ?? .balanced,
+      graphicsProfile: GameGraphicsProfile(rawValue: graphicsProfileRaw) ?? .balanced,
       textLanguage: GameTextLanguage(rawValue: textLanguageRaw) ?? .simplifiedChinese,
       voiceLanguage: GameVoiceLanguage(rawValue: voiceLanguageRaw) ?? .simplifiedChinese,
       hideAfterLaunch: hideAfterLaunch

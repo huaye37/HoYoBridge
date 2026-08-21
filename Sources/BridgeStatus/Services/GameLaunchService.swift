@@ -23,11 +23,13 @@ final class GameLaunchService: ObservableObject {
   @Published private(set) var state: GameLaunchState = .checking
   @Published private(set) var paths: GameRuntimePaths?
   @Published private(set) var latestLogURL: URL?
+  @Published private(set) var performance: GamePerformanceSnapshot?
 
   private var gameProcess: Process?
   private var logHandle: FileHandle?
   private var launchTask: Task<Void, Never>?
   private var monitorTask: Task<Void, Never>?
+  private var peakMemoryBytes: UInt64 = 0
 
   init() {
     refreshReadiness()
@@ -124,6 +126,10 @@ final class GameLaunchService: ObservableObject {
       throw GenshinPrefixConfigurationError.commandFailed
     }
     let handle = try FileHandle(forWritingTo: logURL)
+    let launchRecord =
+      "MGB_CONFIG graphics=\(preferences.graphicsProfile.rawValue) resolution="
+      + "\(preferences.resolution.rawValue) window=\(preferences.windowMode.rawValue)\n"
+    try handle.write(contentsOf: Data(launchRecord.utf8))
 
     let process = Process()
     process.executableURL = paths.wine
@@ -136,12 +142,20 @@ final class GameLaunchService: ObservableObject {
     gameProcess = process
     logHandle = handle
     latestLogURL = logURL
+    peakMemoryBytes = 0
+    performance = nil
     state = .running
 
     monitorTask?.cancel()
     monitorTask = Task { [weak self] in
       while !Task.isCancelled, process.isRunning {
-        try? await Task.sleep(for: .seconds(1))
+        if let sample = try? await Task.detached(
+          priority: .utility,
+          operation: { try GamePerformanceSampler.sample(paths: paths) }
+        ).value {
+          self?.record(sample)
+        }
+        try? await Task.sleep(for: .seconds(2))
       }
       guard !Task.isCancelled else { return }
       self?.finishRun()
@@ -150,6 +164,25 @@ final class GameLaunchService: ObservableObject {
     if preferences.hideAfterLaunch {
       NSApp.hide(nil)
     }
+  }
+
+  private func record(_ sample: GamePerformanceSample) {
+    guard sample.processCount > 0 else { return }
+    peakMemoryBytes = max(peakMemoryBytes, sample.memoryBytes)
+    performance = GamePerformanceSnapshot(
+      memoryBytes: sample.memoryBytes,
+      peakMemoryBytes: peakMemoryBytes,
+      cpuPercent: sample.cpuPercent,
+      processCount: sample.processCount
+    )
+    let record = String(
+      format: "MGB_PERF rss_bytes=%llu peak_rss_bytes=%llu cpu_percent=%.1f processes=%d\n",
+      sample.memoryBytes,
+      peakMemoryBytes,
+      sample.cpuPercent,
+      sample.processCount
+    )
+    try? logHandle?.write(contentsOf: Data(record.utf8))
   }
 
   private func launchArguments(

@@ -129,6 +129,7 @@ struct BridgeStatusTests {
     #expect(preferences.resolution == .balanced)
     #expect(preferences.resolution.width == 1600)
     #expect(preferences.resolution.height == 900)
+    #expect(preferences.graphicsProfile == .balanced)
     #expect(preferences.textLanguage == .simplifiedChinese)
     #expect(preferences.textLanguage.gameValue == 2)
     #expect(preferences.voiceLanguage == .simplifiedChinese)
@@ -151,7 +152,8 @@ struct BridgeStatusTests {
       try GenshinGeneralDataEditor.updatedBinaryHex(
         userRegistryText: registry,
         textLanguage: .simplifiedChinese,
-        voiceLanguage: .simplifiedChinese
+        voiceLanguage: .simplifiedChinese,
+        graphicsProfile: .preserve
       ))
     var updatedData = Data(
       stride(from: 0, to: updatedHex.count, by: 2).compactMap { offset -> UInt8? in
@@ -166,6 +168,82 @@ struct BridgeStatusTests {
     #expect(updated["deviceLanguageType"] as? Int == 2)
     #expect(updated["deviceVoiceLanguageType"] as? Int == 0)
     #expect(updated["preserved"] as? String == "value")
+  }
+
+  @Test("balanced graphics replaces the expensive custom render profile")
+  func balancedGraphicsProfile() throws {
+    let existingGraphics: [String: Any] = [
+      "currentVolatielGrade": -1,
+      "customVolatileGrades": [["key": 2, "value": 8]],
+      "volatileVersion": "CNRELWin7.0.0",
+    ]
+    let source: [String: Any] = [
+      "deviceLanguageType": 1,
+      "deviceVoiceLanguageType": 1,
+      "motionBlur": true,
+      "graphicsData": String(
+        decoding: try JSONSerialization.data(
+          withJSONObject: existingGraphics, options: [.sortedKeys]),
+        as: UTF8.self
+      ),
+      "globalPerfData": "stale",
+    ]
+    var data = try JSONSerialization.data(withJSONObject: source, options: [.sortedKeys])
+    data.append(0)
+    let registryBytes = data.map { String(format: "%02x", $0) }.joined(separator: ",")
+    let registry =
+      "\"GENERAL_DATA_h2389025596\"=hex:\(registryBytes)\n\"next\"=dword:00000001"
+
+    let updatedHex = try #require(
+      try GenshinGeneralDataEditor.updatedBinaryHex(
+        userRegistryText: registry,
+        textLanguage: .simplifiedChinese,
+        voiceLanguage: .simplifiedChinese,
+        graphicsProfile: .balanced
+      ))
+    var updatedData = Data(
+      stride(from: 0, to: updatedHex.count, by: 2).compactMap { offset -> UInt8? in
+        let start = updatedHex.index(updatedHex.startIndex, offsetBy: offset)
+        let end = updatedHex.index(start, offsetBy: 2)
+        return UInt8(updatedHex[start..<end], radix: 16)
+      })
+    #expect(updatedData.removeLast() == 0)
+    let updated = try #require(
+      JSONSerialization.jsonObject(with: updatedData) as? [String: Any])
+    let graphicsText = try #require(updated["graphicsData"] as? String)
+    let graphics = try #require(
+      JSONSerialization.jsonObject(with: Data(graphicsText.utf8)) as? [String: Any])
+    let grades = try #require(graphics["customVolatileGrades"] as? [[String: Int]])
+    let values = Dictionary(uniqueKeysWithValues: grades.map { ($0["key"] ?? 0, $0["value"] ?? 0) })
+
+    #expect(values[1] == 2)
+    #expect(values[2] == 3)
+    #expect(values[3] == 2)
+    #expect(values[6] == 3)
+    #expect(values[7] == 1)
+    #expect(values[9] == 1)
+    #expect(values[10] == 1)
+    #expect(updated["motionBlur"] as? Bool == false)
+    #expect((updated["globalPerfData"] as? String)?.contains("stale") == false)
+  }
+
+  @Test("performance sampler aggregates only the active runtime processes")
+  func performanceSampler() {
+    let output = """
+       100     1 1048576 75.5 /runtime/wine/bin/wine YuanShen.exe
+       101   100  524288 24.5 /runtime/wine/bin/wineserver
+       102     1   99999 50.0 /Applications/Unrelated.app/Contents/MacOS/Unrelated
+       103   100  262144 10.0 C:\\windows\\ZFGameBrowser.exe
+      """
+
+    let sample = GamePerformanceSampler.parse(
+      output,
+      matching: ["/runtime/wine", "YuanShen.exe", "ZFGameBrowser.exe"]
+    )
+
+    #expect(sample.memoryBytes == 1_835_008 * 1_024)
+    #expect(sample.cpuPercent == 110)
+    #expect(sample.processCount == 3)
   }
 
   @Test("game library starts with the configured CN game")
