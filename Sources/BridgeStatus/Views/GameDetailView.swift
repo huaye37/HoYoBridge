@@ -86,6 +86,9 @@ struct GameDetailView: View {
         if let report = launcher.latestPerformanceReport {
           performanceReportCard(report)
         }
+        if !launcher.benchmarkReports.isEmpty {
+          benchmarkComparisonCard
+        }
         readiness
         automationRoadmap
       }
@@ -152,7 +155,7 @@ struct GameDetailView: View {
             .font(.system(size: 34, weight: .bold))
           StatusBadge(state: launcher.state)
         }
-        Text("国服 7.0.0 · CrossOver 11 + DXMT 0.80")
+        Text("国服 7.0.0 · CrossOver 11 · \(selectedBackend.title)")
           .font(.title3)
           .foregroundStyle(.secondary)
         Text("启动前自动应用中文、窗口与兼容参数；无需终端命令。")
@@ -179,6 +182,22 @@ struct GameDetailView: View {
           .controlSize(.large)
           .keyboardShortcut(.return, modifiers: .command)
           .disabled(!canLaunch)
+
+          if canBenchmark {
+            Button {
+              launcher.launchBenchmark(preferences: preferences)
+            } label: {
+              Label("运行启动基准", systemImage: "gauge.open.with.lines.needle.33percent")
+            }
+            .help("自动预热 75 秒、采样 30 秒，然后关闭游戏并生成逐帧报告")
+          }
+        }
+
+        if let benchmarkStatus = launcher.benchmarkState.statusText {
+          Label(benchmarkStatus, systemImage: benchmarkStatusIcon)
+            .font(.caption)
+            .foregroundStyle(benchmarkStatusColor)
+            .frame(maxWidth: 220, alignment: .trailing)
         }
 
         if launcher.latestLogURL != nil {
@@ -217,7 +236,7 @@ struct GameDetailView: View {
         SettingPicker(
           title: "图形后端",
           detail: gptkAvailable
-            ? "GPTK 已导入；当前版本早崩时会自动回退 DXMT"
+            ? "GPTK 4 已可启动；性能仍以 DXMT 为默认基线"
             : "DXMT 已验证；尚未导入 GPTK 4",
           selection: $graphicsBackendRaw,
           values: GameGraphicsBackend.allCases.map { ($0.rawValue, $0.title) }
@@ -346,8 +365,10 @@ struct GameDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
           Label("最近一次运行报告", systemImage: "gauge.with.dots.needle.50percent")
             .font(.title2.bold())
-          Text("\(report.graphicsProfile) · \(report.resolution) · \(report.durationText)")
-            .foregroundStyle(.secondary)
+          Text(
+            "\(backendTitle(report.graphicsBackend)) · \(report.graphicsProfile) · \(report.resolution) · \(report.durationText)"
+          )
+          .foregroundStyle(.secondary)
         }
         Spacer()
         Text(report.assessmentTitle)
@@ -359,6 +380,22 @@ struct GameDetailView: View {
       }
 
       LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+        if let frames = report.framePerformance {
+          PerformanceMetric(
+            title: "平均帧率", value: String(format: "%.1f FPS", frames.averageFPS),
+            detail: "\(frames.frameCount) 个逐帧样本")
+          PerformanceMetric(
+            title: "1% Low", value: String(format: "%.1f FPS", frames.onePercentLowFPS),
+            detail: String(format: "P99 %.2f ms", frames.percentile99FrameTimeMilliseconds))
+          PerformanceMetric(
+            title: "帧时间波动",
+            value: String(format: "%.2f ms", frames.frameTimeStandardDeviationMilliseconds),
+            detail: String(
+              format: "慢帧 %d 个（%.2f%%）", frames.slowFrameCount, frames.slowFramePercent))
+          PerformanceMetric(
+            title: "GPU 时间", value: String(format: "平均 %.2f ms", frames.averageGPUTimeMilliseconds),
+            detail: String(format: "P95 %.2f ms", frames.percentile95GPUTimeMilliseconds))
+        }
         PerformanceMetric(
           title: "峰值内存", value: report.peakMemoryText,
           detail: "整套 Wine/游戏进程 RSS")
@@ -397,12 +434,68 @@ struct GameDetailView: View {
       TodoRow(
         title: "GPTK 4 / DXMT 后端",
         detail: gptkAvailable
-          ? "GPTK 4.0b2 已实测但在 D3D11 初始化崩溃；启动器会自动回退 DXMT"
+          ? "GPTK 4.0b2 已可启动；首轮稳态基准显示 DXMT 帧节奏和 CPU 更好"
           : "已接通官方 DMG 导入；导入后自动建立独立 D3DMetal 运行时")
       TodoRow(title: "其他游戏兼容配置", detail: "已能建立独立 Prefix 并通用启动；按游戏继续补专用 profile")
     }
     .padding(20)
     .background(.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
+  }
+
+  private var benchmarkComparisonCard: some View {
+    VStack(alignment: .leading, spacing: 15) {
+      HStack {
+        Label("图形后端基准对比", systemImage: "chart.bar.xaxis")
+          .font(.title2.bold())
+        Spacer()
+        Text("最近一次有效采样")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+
+      LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+        ForEach(GameGraphicsBackend.allCases) { backend in
+          if let report = launcher.benchmarkReports[backend],
+            let frames = report.framePerformance
+          {
+            VStack(alignment: .leading, spacing: 9) {
+              Text(backendTitle(backend.rawValue))
+                .font(.headline)
+              Text("\(report.graphicsProfile) · \(report.resolution)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+              HStack(spacing: 18) {
+                benchmarkValue("平均", String(format: "%.1f FPS", frames.averageFPS))
+                benchmarkValue("1% Low", String(format: "%.1f FPS", frames.onePercentLowFPS))
+              }
+              HStack(spacing: 18) {
+                benchmarkValue("CPU", String(format: "%.0f%%", report.averageCPUPercent))
+                benchmarkValue("内存", report.averageMemoryText)
+              }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+          }
+        }
+      }
+
+      Text("只有画质档位、分辨率和测试场景一致时，才应直接比较两组结果。")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+    .padding(20)
+    .background(.blue.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+  }
+
+  private func benchmarkValue(_ title: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(title)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      Text(value)
+        .font(.headline.monospacedDigit())
+    }
   }
 
   private var preferences: GameLaunchPreferences {
@@ -419,6 +512,38 @@ struct GameDetailView: View {
 
   private var canLaunch: Bool {
     primaryAction != .disabled && gptkRuntime.state != .importing
+  }
+
+  private var canBenchmark: Bool {
+    primaryAction == .launch && !launcher.benchmarkState.isActive && !needsGPTKImport
+  }
+
+  private var selectedBackend: GameGraphicsBackend {
+    GameGraphicsBackend(rawValue: graphicsBackendRaw) ?? .dxmt
+  }
+
+  private var benchmarkStatusIcon: String {
+    switch launcher.benchmarkState {
+    case .failed: "exclamationmark.triangle.fill"
+    case .completed: "checkmark.circle.fill"
+    case .idle, .preparing, .warmingUp, .measuring, .finishing: "timer"
+    }
+  }
+
+  private var benchmarkStatusColor: Color {
+    switch launcher.benchmarkState {
+    case .failed: .orange
+    case .completed: .green
+    case .idle, .preparing, .warmingUp, .measuring, .finishing: .secondary
+    }
+  }
+
+  private func backendTitle(_ rawValue: String) -> String {
+    switch GameGraphicsBackend(rawValue: rawValue) {
+    case .dxmt: "DXMT 0.80"
+    case .gptk4: "GPTK 4"
+    case nil: rawValue
+    }
   }
 
   private var gptkAvailable: Bool { gptkRuntime.state.isReady }

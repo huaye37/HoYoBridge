@@ -29,7 +29,10 @@ struct GameRuntimePaths: Equatable, Sendable {
   var wine: URL { runtimeRoot.appending(path: "wine/bin/wine") }
   var wineserver: URL { runtimeRoot.appending(path: "wine/bin/wineserver") }
   var diagnosticsDirectory: URL {
-    projectRoot.appending(path: "LocalRuntimes/Diagnostics", directoryHint: .isDirectory)
+    Self.userStorageRoot.appending(
+      path: "LocalRuntimes/Diagnostics",
+      directoryHint: .isDirectory
+    )
   }
 
   var windowsGamePath: String {

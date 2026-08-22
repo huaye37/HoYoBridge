@@ -19,6 +19,35 @@ enum GameLaunchState: Equatable {
   }
 }
 
+enum GameBenchmarkState: Equatable {
+  case idle
+  case preparing
+  case warmingUp(secondsRemaining: Int)
+  case measuring(secondsRemaining: Int)
+  case finishing
+  case completed
+  case failed(String)
+
+  var isActive: Bool {
+    switch self {
+    case .preparing, .warmingUp, .measuring, .finishing: true
+    case .idle, .completed, .failed: false
+    }
+  }
+
+  var statusText: String? {
+    switch self {
+    case .idle: nil
+    case .preparing: "正在准备基准运行环境"
+    case .warmingUp(let seconds): "自动预热中，还剩 \(seconds) 秒"
+    case .measuring(let seconds): "正在采集逐帧数据，还剩 \(seconds) 秒"
+    case .finishing: "采样完成，正在关闭游戏并生成报告"
+    case .completed: "启动基准已完成"
+    case .failed(let message): message
+    }
+  }
+}
+
 @MainActor
 final class GameLaunchService: ObservableObject {
   @Published private(set) var state: GameLaunchState = .checking
@@ -27,12 +56,16 @@ final class GameLaunchService: ObservableObject {
   @Published private(set) var performance: GamePerformanceSnapshot?
   @Published private(set) var latestPerformanceReport: GamePerformanceReport?
   @Published private(set) var latestLaunchNotice: String?
+  @Published private(set) var benchmarkState: GameBenchmarkState = .idle
+  @Published private(set) var benchmarkReports: [GameGraphicsBackend: GamePerformanceReport] = [:]
 
   private var gameProcess: Process?
   private var activeRunPaths: GameRuntimePaths?
   private var logHandle: FileHandle?
   private var launchTask: Task<Void, Never>?
   private var monitorTask: Task<Void, Never>?
+  private var benchmarkTask: Task<Void, Never>?
+  private var reportRefreshTask: Task<Void, Never>?
   private var peakMemoryBytes: UInt64 = 0
   private var runStartedAt: Date?
   private var attemptedAutomaticFallback = false
@@ -49,8 +82,8 @@ final class GameLaunchService: ObservableObject {
     do {
       let resolved = try GameRuntimePaths.resolve()
       paths = resolved
-      latestPerformanceReport = GamePerformanceReportLoader.latest(paths: resolved)
       state = .ready
+      refreshReports(paths: resolved)
     } catch GameRuntimePathError.gameNotFound {
       paths = nil
       state = .unavailable("未找到国服游戏文件")
@@ -64,9 +97,23 @@ final class GameLaunchService: ObservableObject {
   }
 
   func launchGenshin(preferences: GameLaunchPreferences) {
+    benchmarkTask?.cancel()
+    benchmarkTask = nil
+    benchmarkState = .idle
+    launch(preferences: preferences, benchmark: false)
+  }
+
+  func launchBenchmark(preferences: GameLaunchPreferences) {
+    guard launchTask == nil, gameProcess?.isRunning != true else { return }
+    benchmarkState = .preparing
+    launch(preferences: preferences, benchmark: true)
+  }
+
+  private func launch(preferences: GameLaunchPreferences, benchmark: Bool) {
     guard launchTask == nil, gameProcess?.isRunning != true else { return }
     guard let paths else {
       refreshReadiness()
+      if benchmark { benchmarkState = .failed("基准测试环境尚未准备完成") }
       return
     }
 
@@ -92,12 +139,15 @@ final class GameLaunchService: ObservableObject {
         try self.startGame(
           paths: launchPaths,
           preferences: preferences,
-          backend: preferences.graphicsBackend
+          backend: preferences.graphicsBackend,
+          benchmark: benchmark
         )
       } catch is CancellationError {
         self.state = .ready
+        if benchmark { self.benchmarkState = .failed("基准测试已取消") }
       } catch {
         self.state = .failed("启动准备失败，请打开诊断日志查看")
+        if benchmark { self.benchmarkState = .failed("基准测试启动失败") }
       }
       self.launchTask = nil
     }
@@ -106,6 +156,11 @@ final class GameLaunchService: ObservableObject {
   func stopGame() {
     launchTask?.cancel()
     launchTask = nil
+    if benchmarkState.isActive {
+      benchmarkState = .failed("基准测试已停止")
+    }
+    benchmarkTask?.cancel()
+    benchmarkTask = nil
     guard let stopPaths = activeRunPaths ?? paths else {
       state = .ready
       return
@@ -137,7 +192,8 @@ final class GameLaunchService: ObservableObject {
   private func startGame(
     paths: GameRuntimePaths,
     preferences: GameLaunchPreferences,
-    backend: GameGraphicsBackend
+    backend: GameGraphicsBackend,
+    benchmark: Bool
   ) throws {
     try FileManager.default.createDirectory(
       at: paths.diagnosticsDirectory,
@@ -160,7 +216,7 @@ final class GameLaunchService: ObservableObject {
     let process = Process()
     process.executableURL = paths.wine
     process.arguments = launchArguments(paths: paths, preferences: preferences)
-    process.environment = launchEnvironment(paths: paths, backend: backend)
+    process.environment = launchEnvironment(paths: paths, backend: backend, benchmark: benchmark)
     process.standardOutput = handle
     process.standardError = handle
     try process.run()
@@ -204,8 +260,68 @@ final class GameLaunchService: ObservableObject {
       self?.finishRun()
     }
 
-    if preferences.hideAfterLaunch {
+    if benchmark {
+      startBenchmark(process: process)
+    } else if preferences.hideAfterLaunch {
       NSApp.hide(nil)
+    }
+  }
+
+  private func startBenchmark(process: Process) {
+    let warmUpSeconds = 75
+    let measurementSeconds = 30
+    benchmarkTask?.cancel()
+    benchmarkTask = Task { [weak self] in
+      guard let self else { return }
+      for remaining in stride(from: warmUpSeconds, through: 1, by: -1) {
+        guard !Task.isCancelled, process.isRunning else {
+          self.benchmarkState = .failed("游戏在预热完成前退出")
+          return
+        }
+        self.benchmarkState = .warmingUp(secondsRemaining: remaining)
+        do {
+          try await Task.sleep(for: .seconds(1))
+        } catch {
+          return
+        }
+      }
+
+      try? self.logHandle?.write(contentsOf: Data("MGB_FRAME_CAPTURE_START\n".utf8))
+      for remaining in stride(from: measurementSeconds, through: 1, by: -1) {
+        guard !Task.isCancelled, process.isRunning else {
+          self.benchmarkState = .failed("游戏在采样完成前退出")
+          return
+        }
+        self.benchmarkState = .measuring(secondsRemaining: remaining)
+        do {
+          try await Task.sleep(for: .seconds(1))
+        } catch {
+          return
+        }
+      }
+      try? self.logHandle?.write(contentsOf: Data("MGB_FRAME_CAPTURE_END\n".utf8))
+      self.benchmarkState = .finishing
+      self.benchmarkTask = nil
+      self.stopGameAfterBenchmark()
+    }
+  }
+
+  private func stopGameAfterBenchmark() {
+    guard let stopPaths = activeRunPaths ?? paths else {
+      benchmarkState = .failed("基准测试完成，但无法定位运行环境")
+      return
+    }
+    state = .stopping
+    Task { [weak self] in
+      do {
+        try await Task.detached(priority: .userInitiated) {
+          try GenshinPrefixConfigurator().stop(paths: stopPaths)
+        }.value
+        self?.finishRun()
+      } catch {
+        self?.benchmarkState = .failed("采样完成，但自动关闭游戏失败")
+        self?.state = .failed("停止游戏失败")
+      }
     }
   }
 
@@ -216,6 +332,11 @@ final class GameLaunchService: ObservableObject {
   ) async {
     guard gameProcess === failedProcess, !attemptedAutomaticFallback else { return }
     attemptedAutomaticFallback = true
+    if benchmarkState.isActive {
+      benchmarkTask?.cancel()
+      benchmarkTask = nil
+      benchmarkState = .failed("GPTK 图形初始化失败，本轮基准测试未采用回退数据")
+    }
     state = .preparing
     let record = "MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt\n"
     try? logHandle?.write(contentsOf: Data(record.utf8))
@@ -254,7 +375,8 @@ final class GameLaunchService: ObservableObject {
       try startGame(
         paths: fallbackPaths,
         preferences: fallbackPreferences,
-        backend: .dxmt
+        backend: .dxmt,
+        benchmark: false
       )
     } catch is CancellationError {
       return
@@ -301,7 +423,8 @@ final class GameLaunchService: ObservableObject {
 
   private func launchEnvironment(
     paths: GameRuntimePaths,
-    backend: GameGraphicsBackend
+    backend: GameGraphicsBackend,
+    benchmark: Bool
   ) -> [String: String] {
     var environment = ProcessInfo.processInfo.environment
     environment["WINEPREFIX"] = paths.prefix.path
@@ -321,20 +444,55 @@ final class GameLaunchService: ObservableObject {
     environment["WINEDEBUG"] = "fixme-all,err-unwind,+timestamp"
     environment["LANG"] = "zh_CN.UTF-8"
     environment["LC_ALL"] = "zh_CN.UTF-8"
+    if benchmark {
+      environment["MTL_HUD_ENABLED"] = "1"
+      environment["MTL_HUD_LOG_ENABLED"] = "1"
+      environment["MTL_HUD_OPACITY"] = "0.0"
+    }
     return environment
   }
 
   private func finishRun() {
+    benchmarkTask?.cancel()
+    benchmarkTask = nil
     monitorTask?.cancel()
     monitorTask = nil
     gameProcess = nil
     try? logHandle?.close()
     logHandle = nil
+    let benchmarkWasFinishing = benchmarkState == .finishing
+    if !benchmarkWasFinishing, benchmarkState.isActive {
+      benchmarkState = .failed("游戏在基准测试完成前退出")
+    }
     if let reportPaths = activeRunPaths ?? paths {
-      latestPerformanceReport = GamePerformanceReportLoader.latest(paths: reportPaths)
+      refreshReports(paths: reportPaths, benchmarkWasFinishing: benchmarkWasFinishing)
     }
     activeRunPaths = nil
     runStartedAt = nil
     state = paths == nil ? .checking : .ready
+  }
+
+  private func refreshReports(
+    paths reportPaths: GameRuntimePaths,
+    benchmarkWasFinishing: Bool = false
+  ) {
+    reportRefreshTask?.cancel()
+    reportRefreshTask = Task { [weak self] in
+      let reports = await Task.detached(priority: .utility) {
+        (
+          GamePerformanceReportLoader.latest(paths: reportPaths),
+          GamePerformanceReportLoader.latestBenchmarks(paths: reportPaths)
+        )
+      }.value
+      guard !Task.isCancelled, let self else { return }
+      latestPerformanceReport = reports.0
+      benchmarkReports = reports.1
+      if benchmarkWasFinishing {
+        benchmarkState =
+          reports.0?.framePerformance == nil
+          ? .failed("没有收到足够的逐帧数据") : .completed
+      }
+      reportRefreshTask = nil
+    }
   }
 }

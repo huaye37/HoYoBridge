@@ -23,6 +23,7 @@
 - SwiftPM 产品和 `.app` 均已改名为 `MacGameBridge`。
 - 原生游戏库默认包含《原神》国服，也可通过文件面板添加其他 Windows `.exe`。新增游戏使用 `generic-crossover11-dxmt-r1` 实验 profile，首次启动自动建立独立 Prefix；需要专用启动器、DRM 或游戏特定补丁时仍会明确报失败。
 - 原神详情页已有一键启动、停止、打开游戏目录、查看诊断日志、运行状态与自动化准备检查。
+- 原神详情页新增“运行启动基准”：自动预热 75 秒、采集 30 秒 Metal HUD 逐帧数据、关闭游戏并生成平均 FPS、1% Low、P99、CPU 和内存报告；普通启动不启用 HUD。
 - 启动器直接使用 `Foundation.Process` 调用固定 Wine/Steam 路径，不再要求用户复制终端命令。
 - 每次启动前自动停止 prefix、应用设置、再启动游戏；退出或“停止游戏”通过该 prefix 的 `wineserver` 收口。
 - 当前界面实测可见，默认显示“可以启动”，游戏文件、runtime、Steam 入口和语言/窗口配置四项均就绪。
@@ -48,7 +49,7 @@
 - 启动器新增默认“平衡性能”档：60 FPS、1.0 内部渲染、中等环境/特效、低阴影，关闭游戏 VSync/雾/反射/动态模糊；仍可选“保留游戏设置”回退。
 - 每 2 秒采集该 runtime 的 RSS、CPU 和进程数，界面显示当前/峰值内存，同时以 `MGB_PERF` 写入 launcher 诊断日志。
 - 2026-08-22 的首轮平衡档实测产生 525 个采样点，约 17.5 分钟；峰值 RSS 5,900,636,160 bytes，结束前约 3.04 GB。游戏日志仍有 shader load，launcher 日志有 2 次 DXMT stream-output 警告。
-- 原神页现会自动解析最近一次 launcher/game log，显示运行时长、峰值/平均内存、CPU 与图形兼容事件，不需要用户手工抓日志。
+- 原神页现会在后台解析最近一次 launcher log，显示运行时长、峰值/平均内存、CPU、逐帧统计与图形兼容事件，不需要用户手工抓日志。诊断统一写入 `~/Library/Application Support/MacGameBridge/LocalRuntimes/Diagnostics`，不再枚举受 macOS 26 访问控制影响的源码目录或开发 Prefix。
 
 “安装与更新”页已从只读空间预览升级为原生任务入口：能识别已安装和未完成任务，选择安装卷后启动/继续固定国服下载，显示进度、速度、预计时间，并支持取消和查看日志。
 
@@ -74,11 +75,13 @@ GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Po
 
 真实一键回退已在 2026-08-22 验证：GPTK launcher 写入 `MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt`，约 16 秒后 DXMT launcher 自动启动；DXMT 游戏日志继续到 `LoginMainPageContext`、shader warm-up 和音频加载，证明不是只生成了一个 Wine 进程。
 
-2026-08-22 又完成一轮 GPTK 4.0b2 / DXMT 0.80 同配置自动启动稳态对比。两边的游戏设置块 SHA 完全一致，均为窗口 `1600 × 900`；启动约 75 秒后各采约 30 秒 Metal HUD 帧数据和每秒进程资源。DXMT 平均 59.97 FPS、1% Low 60.0 FPS、CPU 195.6%；GPTK 平均 60.37 FPS，但 1% Low 仅 40.0 FPS、CPU 252.8%。GPTK 的帧时间在 8.33/16.67/25 ms 之间摆动，DXMT 1,768 帧中有 1,767 帧保持 16.67 ms。GPTK 的整套 Wine RSS 只少约 14 MB，GPU 时间反而更高。静态稳态结果支持继续以 DXMT 为默认，GPTK 保持实验选项；这还不是实际跑图和画面正确性验收。详见 `docs/PERFORMANCE_GPTK4_VS_DXMT_2026-08-22.md`。
+2026-08-22 已通过新的原生按钮分别完成 GPTK 4.0b2 / DXMT 0.80 同配置自动基准。两边均为窗口 `1600 × 900`、平衡档，自动预热 75 秒后各采 30 秒并自动关闭。DXMT 1,830 帧：平均 60.0 FPS、1% Low 60.0 FPS、P99 16.67 ms、CPU 162%、峰值 RSS 约 2.3 GB；GPTK 1,831 帧：平均 60.4 FPS、1% Low 40.0 FPS、P99 25.00 ms、CPU 253%、峰值 RSS 约 2.3 GB。静态结果支持继续以 DXMT 为默认，GPTK 保持实验选项；实际跑图和画面正确性仍需独立验收。界面已真实显示双列对比，详见 `docs/PERFORMANCE_GPTK4_VS_DXMT_2026-08-22.md`。
+
+开发包现在在复制完全部资源后执行 ad-hoc 深度签名和严格校验。内置 Python 禁止写 `.pyc`，打包时移除 `__pycache__`；实际启动后再次执行 `codesign --verify --deep --strict` 仍通过。Developer ID 签名、公证和全新 Mac Gatekeeper 验收仍是正式分发门槛。
 
 ## 下一步
 
-1. 由用户在 GPTK 4 后端完成登录和进入固定测试场景；按首轮报告的同一口径与 DXMT 各跑至少 60 秒，比较帧时间、平均帧率、1% Low、内存、画面正确性和 shader 卡顿，特别检查禁用 MSAA 暴露后的画面边缘质量。
+1. 在固定实际跑图路线中分别运行 GPTK 4 与 DXMT，比较帧时间、1% Low、内存、画面正确性和 shader 卡顿，特别检查禁用 MSAA 暴露后的画面边缘质量；启动页静态基准已经完成，不再重复作为持续游玩验收。
 2. 通用游戏 profile r1 已能自动准备独立 Prefix 并直接启动 `.exe`；下一步是按游戏积累专用参数和可修订 profile。
 3. 用下一次真实游戏更新验收 APFS 回滚点的创建耗时、增量空间和一键回滚，但不要在当前下载过程中强行切换目录。
 4. 在一台没有源码目录和开发 Python 的全新 Mac 上验收应用内下载、续传、运行环境准备与启动全链。

@@ -114,9 +114,12 @@ test "$(shasum -a 256 "$DOWNLOADER_ROOT/python/bin/python3.11" | awk '{print $1}
   "68100c5188b837802c7ae52398389d121b1c063ed244dec11649775b539c3a30"
 MGB_YAAGL_ROOT="$DOWNLOADER_ROOT/upstream" \
 PYTHONNOUSERSITE=1 \
+PYTHONDONTWRITEBYTECODE=1 \
 PYTHONPATH="$DOWNLOADER_ROOT/python-packages" \
   "$DOWNLOADER_ROOT/python/bin/python3.11" -c \
   'import google.protobuf, psutil, pycurl, sys, zstandard; sys.path.insert(0, __import__("os").environ["MGB_YAAGL_ROOT"] + "/sophon_server"); import sophon_api; assert google.protobuf.__version__ == "6.31.1"; assert psutil.__version__ == "7.0.0"; assert zstandard.__version__ == "0.23.0"; assert sophon_api.HPATCHZ_APP.is_file()'
+
+find "$DOWNLOADER_ROOT" -type d -name __pycache__ -prune -exec rm -rf {} +
 
 cat >"$INFO_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -140,6 +143,9 @@ cat >"$INFO_PLIST" <<PLIST
 </dict>
 </plist>
 PLIST
+
+/usr/bin/codesign --force --deep --sign - "$APP_BUNDLE"
+/usr/bin/codesign --verify --deep --strict "$APP_BUNDLE"
 
 open_app() {
   /usr/bin/open -n "$APP_BUNDLE"

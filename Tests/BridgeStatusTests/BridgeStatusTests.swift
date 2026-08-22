@@ -356,6 +356,7 @@ struct BridgeStatusTests {
       GamePerformanceReportParser.parse(launcherLog: launcherLog, gameLog: gameLog)
     )
     #expect(report.graphicsProfile == "balanced")
+    #expect(report.graphicsBackend == "unknown")
     #expect(report.resolution == "1600x900")
     #expect(report.durationSeconds == 4)
     #expect(report.sampleCount == 2)
@@ -366,6 +367,41 @@ struct BridgeStatusTests {
     #expect(report.maximumProcessCount == 3)
     #expect(report.shaderLoadCount == 2)
     #expect(report.streamOutputWarningCount == 1)
+    #expect(report.framePerformance == nil)
+  }
+
+  @Test("performance report parses a bounded Metal HUD capture window")
+  func framePerformanceReport() throws {
+    let steadyFrames = Array(repeating: "16.67,4.00", count: 58)
+    let slowFrames = Array(repeating: "25.00,8.00", count: 2)
+    let frameValues = (steadyFrames + slowFrames).joined(separator: ",")
+    let launcherLog = """
+      MGB_CONFIG backend=gptk4 graphics=balanced resolution=1600x900 window=windowed
+      2026-08-22 07:00:00.000 wine[1:1] metal-HUD: 1,100.0,200.0,500.00,20.00
+      MGB_PERF elapsed_seconds=70 rss_bytes=4294967296 peak_rss_bytes=4294967296 cpu_percent=300.0 processes=4
+      MGB_FRAME_CAPTURE_START
+      2026-08-22 07:01:00.000 wine[1:1] metal-HUD: 2,100.0,200.0,0.05,1.00,\(frameValues)
+      MGB_PERF elapsed_seconds=90 rss_bytes=2147483648 peak_rss_bytes=4294967296 cpu_percent=200.0 processes=3
+      MGB_FRAME_CAPTURE_END
+      MGB_PERF elapsed_seconds=105 rss_bytes=6442450944 peak_rss_bytes=6442450944 cpu_percent=400.0 processes=5
+      """
+
+    let report = try #require(
+      GamePerformanceReportParser.parse(launcherLog: launcherLog, gameLog: nil)
+    )
+    let frames = try #require(report.framePerformance)
+    #expect(report.graphicsBackend == "gptk4")
+    #expect(report.durationSeconds == 1)
+    #expect(report.sampleCount == 1)
+    #expect(report.peakMemoryBytes == 2_147_483_648)
+    #expect(report.averageCPUPercent == 200)
+    #expect(frames.frameCount == 60)
+    #expect(abs(frames.averageFPS - 59.01) < 0.02)
+    #expect(abs(frames.onePercentLowFPS - 40) < 0.01)
+    #expect(abs(frames.percentile95FrameTimeMilliseconds - 16.67) < 0.01)
+    #expect(abs(frames.percentile99FrameTimeMilliseconds - 25) < 0.01)
+    #expect(frames.slowFrameCount == 0)
+    #expect(abs(frames.averageGPUTimeMilliseconds - 4.13) < 0.02)
   }
 
   @Test("installer prefers a self-contained downloader outside the source checkout")

@@ -470,6 +470,7 @@ final class GameInstallationService: ObservableObject {
     var environment = ProcessInfo.processInfo.environment
     environment["MGB_YAAGL_ROOT"] = toolchain.upstream.path
     environment["PYTHONUNBUFFERED"] = "1"
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
     if let pythonPackages = toolchain.pythonPackages {
       environment["PYTHONPATH"] = pythonPackages.path
       environment["PYTHONNOUSERSITE"] = "1"
