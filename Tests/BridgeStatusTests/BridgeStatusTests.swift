@@ -276,6 +276,57 @@ struct BridgeStatusTests {
     #expect((updated["globalPerfData"] as? String)?.contains("stale") == false)
   }
 
+  @Test("launch preferences update user registry without invoking Wine")
+  func launchPreferencesUpdateUserRegistry() throws {
+    let general: [String: Any] = [
+      "deviceLanguageType": 1,
+      "deviceVoiceLanguageType": 1,
+      "preserved": "value",
+    ]
+    var generalData = try JSONSerialization.data(withJSONObject: general, options: [.sortedKeys])
+    generalData.append(0)
+    let generalHex = generalData.map { String(format: "%02x", $0) }.joined(separator: ",")
+    let registry =
+      """
+      WINE REGISTRY Version 2
+
+      [Control Panel\\\\International] 1
+      "LocaleName"="en-US"
+      "iCountry"="1"
+
+      [Software\\\\miHoYo\\\\\\x539f\\x795e] 2
+      "GENERAL_DATA_h2389025596"=hex:\(generalHex)
+      "Screenmanager Is Fullscreen mode_h3981298716"=dword:00000001
+      "Screenmanager Resolution Height_h2627697771"=dword:00000438
+      "Screenmanager Resolution Width_h182942802"=dword:00000780
+      "UnityGraphicsQuality_h1669003810"=dword:00000005
+      """
+
+    let updated = try WineUserRegistryEditor.updatedText(
+      registry,
+      preferences: .recommended
+    )
+
+    #expect(updated.contains("\"LocaleName\"=\"zh-CN\""))
+    #expect(updated.contains("\"iCountry\"=\"86\""))
+    #expect(updated.contains("\"Screenmanager Is Fullscreen mode_h3981298716\"=dword:00000000"))
+    #expect(updated.contains("\"Screenmanager Resolution Width_h182942802\"=dword:00000640"))
+    #expect(updated.contains("\"Screenmanager Resolution Height_h2627697771\"=dword:00000384"))
+    #expect(updated.contains("\"UnityGraphicsQuality_h1669003810\"=dword:00000002"))
+    #expect(updated.contains("\"MIHOYOSDK_CURRENT_LANGUAGE_h2559149783\"=hex:7a,68,2d,63,6e,00"))
+    let updatedLines = updated.components(separatedBy: "\n")
+    let gameSectionName = "[Software\\\\miHoYo\\\\\\x539f\\x795e] 2"
+    let gameSection = try #require(updatedLines.firstIndex(of: gameSectionName))
+    let countryLine = try #require(updatedLines.firstIndex(of: "\"sCountry\"=\"China\""))
+    let sdkLanguage =
+      "\"MIHOYOSDK_CURRENT_LANGUAGE_h2559149783\"=hex:7a,68,2d,63,6e,00"
+    let sdkLanguageLine = try #require(
+      updatedLines.firstIndex(of: sdkLanguage)
+    )
+    #expect(countryLine < gameSection)
+    #expect(sdkLanguageLine > gameSection)
+  }
+
   @Test("performance sampler aggregates only the active runtime processes")
   func performanceSampler() {
     let output = """
@@ -356,6 +407,7 @@ struct BridgeStatusTests {
       GamePerformanceReportParser.parse(launcherLog: launcherLog, gameLog: gameLog)
     )
     #expect(report.graphicsProfile == "balanced")
+    #expect(report.benchmarkKind == "none")
     #expect(report.graphicsBackend == "unknown")
     #expect(report.resolution == "1600x900")
     #expect(report.durationSeconds == 4)
@@ -377,6 +429,7 @@ struct BridgeStatusTests {
     let frameValues = (steadyFrames + slowFrames).joined(separator: ",")
     let launcherLog = """
       MGB_CONFIG backend=gptk4 graphics=balanced resolution=1600x900 window=windowed
+      MGB_BENCHMARK kind=gameplay
       2026-08-22 07:00:00.000 wine[1:1] metal-HUD: 1,100.0,200.0,500.00,20.00
       MGB_PERF elapsed_seconds=70 rss_bytes=4294967296 peak_rss_bytes=4294967296 cpu_percent=300.0 processes=4
       MGB_FRAME_CAPTURE_START
@@ -391,6 +444,7 @@ struct BridgeStatusTests {
     )
     let frames = try #require(report.framePerformance)
     #expect(report.graphicsBackend == "gptk4")
+    #expect(report.benchmarkKind == "gameplay")
     #expect(report.durationSeconds == 1)
     #expect(report.sampleCount == 1)
     #expect(report.peakMemoryBytes == 2_147_483_648)

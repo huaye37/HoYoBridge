@@ -22,6 +22,7 @@ enum GameLaunchState: Equatable {
 enum GameBenchmarkState: Equatable {
   case idle
   case preparing
+  case waitingForScene
   case warmingUp(secondsRemaining: Int)
   case measuring(secondsRemaining: Int)
   case finishing
@@ -30,7 +31,7 @@ enum GameBenchmarkState: Equatable {
 
   var isActive: Bool {
     switch self {
-    case .preparing, .warmingUp, .measuring, .finishing: true
+    case .preparing, .waitingForScene, .warmingUp, .measuring, .finishing: true
     case .idle, .completed, .failed: false
     }
   }
@@ -39,10 +40,11 @@ enum GameBenchmarkState: Equatable {
     switch self {
     case .idle: nil
     case .preparing: "正在准备基准运行环境"
-    case .warmingUp(let seconds): "自动预热中，还剩 \(seconds) 秒"
-    case .measuring(let seconds): "正在采集逐帧数据，还剩 \(seconds) 秒"
+    case .waitingForScene: "请先进入大世界固定场景，然后返回点击开始采样"
+    case .warmingUp(let seconds): "场景稳定中，还剩 \(seconds) 秒"
+    case .measuring(let seconds): "正在采集游戏内逐帧数据，还剩 \(seconds) 秒"
     case .finishing: "采样完成，正在关闭游戏并生成报告"
-    case .completed: "启动基准已完成"
+    case .completed: "游戏内基准已完成"
     case .failed(let message): message
     }
   }
@@ -109,6 +111,14 @@ final class GameLaunchService: ObservableObject {
     launch(preferences: preferences, benchmark: true)
   }
 
+  func beginGameplayBenchmark() {
+    guard benchmarkState == .waitingForScene,
+      let process = gameProcess,
+      process.isRunning
+    else { return }
+    startBenchmarkCapture(process: process)
+  }
+
   private func launch(preferences: GameLaunchPreferences, benchmark: Bool) {
     guard launchTask == nil, gameProcess?.isRunning != true else { return }
     guard let paths else {
@@ -123,20 +133,17 @@ final class GameLaunchService: ObservableObject {
     launchTask = Task { [weak self] in
       guard let self else { return }
       do {
-        let launchPaths = try await Task.detached(priority: .userInitiated) {
-          let resolved: GameRuntimePaths
-          switch preferences.graphicsBackend {
-          case .dxmt:
-            resolved = paths
-          case .gptk4:
-            let imported = try GPTKRuntimeStore.current()
-            resolved = try GPTKRuntimePreparer.prepare(base: paths, imported: imported)
-          }
-          try GenshinPrefixConfigurator().prepare(paths: resolved, preferences: preferences)
-          return resolved
-        }.value
+        let launchPaths: GameRuntimePaths
+        switch preferences.graphicsBackend {
+        case .dxmt:
+          launchPaths = paths
+        case .gptk4:
+          let imported = try GPTKRuntimeStore.current()
+          launchPaths = try GPTKRuntimePreparer.prepare(base: paths, imported: imported)
+        }
+        try GenshinPrefixConfigurator().prepare(paths: launchPaths, preferences: preferences)
         try Task.checkCancellation()
-        try self.startGame(
+        try await self.startGame(
           paths: launchPaths,
           preferences: preferences,
           backend: preferences.graphicsBackend,
@@ -147,7 +154,9 @@ final class GameLaunchService: ObservableObject {
         if benchmark { self.benchmarkState = .failed("基准测试已取消") }
       } catch {
         self.state = .failed("启动准备失败，请打开诊断日志查看")
-        if benchmark { self.benchmarkState = .failed("基准测试启动失败") }
+        if benchmark {
+          self.benchmarkState = .failed("基准测试启动失败：\(String(describing: error))")
+        }
       }
       self.launchTask = nil
     }
@@ -161,6 +170,7 @@ final class GameLaunchService: ObservableObject {
     }
     benchmarkTask?.cancel()
     benchmarkTask = nil
+    gameProcess?.terminate()
     guard let stopPaths = activeRunPaths ?? paths else {
       state = .ready
       return
@@ -194,7 +204,7 @@ final class GameLaunchService: ObservableObject {
     preferences: GameLaunchPreferences,
     backend: GameGraphicsBackend,
     benchmark: Bool
-  ) throws {
+  ) async throws {
     try FileManager.default.createDirectory(
       at: paths.diagnosticsDirectory,
       withIntermediateDirectories: true
@@ -205,7 +215,7 @@ final class GameLaunchService: ObservableObject {
       path: "launcher-\(formatter.string(from: Date())).log"
     )
     guard FileManager.default.createFile(atPath: logURL.path, contents: nil) else {
-      throw GenshinPrefixConfigurationError.commandFailed
+      throw GenshinPrefixConfigurationError.commandFailed("diagnostics-log")
     }
     let handle = try FileHandle(forWritingTo: logURL)
     let launchRecord =
@@ -217,6 +227,7 @@ final class GameLaunchService: ObservableObject {
     process.executableURL = paths.wine
     process.arguments = launchArguments(paths: paths, preferences: preferences)
     process.environment = launchEnvironment(paths: paths, backend: backend, benchmark: benchmark)
+    process.standardInput = FileHandle.nullDevice
     process.standardOutput = handle
     process.standardError = handle
     try process.run()
@@ -261,15 +272,15 @@ final class GameLaunchService: ObservableObject {
     }
 
     if benchmark {
-      startBenchmark(process: process)
+      benchmarkState = .waitingForScene
     } else if preferences.hideAfterLaunch {
       NSApp.hide(nil)
     }
   }
 
-  private func startBenchmark(process: Process) {
-    let warmUpSeconds = 75
-    let measurementSeconds = 30
+  private func startBenchmarkCapture(process: Process) {
+    let warmUpSeconds = 10
+    let measurementSeconds = 60
     benchmarkTask?.cancel()
     benchmarkTask = Task { [weak self] in
       guard let self else { return }
@@ -286,6 +297,7 @@ final class GameLaunchService: ObservableObject {
         }
       }
 
+      try? self.logHandle?.write(contentsOf: Data("MGB_BENCHMARK kind=gameplay\n".utf8))
       try? self.logHandle?.write(contentsOf: Data("MGB_FRAME_CAPTURE_START\n".utf8))
       for remaining in stride(from: measurementSeconds, through: 1, by: -1) {
         guard !Task.isCancelled, process.isRunning else {
@@ -312,6 +324,7 @@ final class GameLaunchService: ObservableObject {
       return
     }
     state = .stopping
+    gameProcess?.terminate()
     Task { [weak self] in
       do {
         try await Task.detached(priority: .userInitiated) {
@@ -372,7 +385,7 @@ final class GameLaunchService: ObservableObject {
         forKey: LauncherPreferenceKeys.graphicsBackend
       )
       latestLaunchNotice = "GPTK 4 在图形初始化阶段崩溃，已自动切换到 DXMT。"
-      try startGame(
+      try await startGame(
         paths: fallbackPaths,
         preferences: fallbackPreferences,
         backend: .dxmt,
@@ -426,7 +439,11 @@ final class GameLaunchService: ObservableObject {
     backend: GameGraphicsBackend,
     benchmark: Bool
   ) -> [String: String] {
-    var environment = ProcessInfo.processInfo.environment
+    let inherited = ProcessInfo.processInfo.environment
+    var environment: [String: String] = [:]
+    for key in ["HOME", "LOGNAME", "PATH", "TMPDIR", "USER"] {
+      environment[key] = inherited[key]
+    }
     environment["WINEPREFIX"] = paths.prefix.path
     environment["WINEESYNC"] = "1"
     environment["WINE_ENABLE_TIMEOUT_FIX"] = "0"

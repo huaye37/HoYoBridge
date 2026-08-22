@@ -7,13 +7,14 @@
 - 用户已实际确认：国服《原神》7.0.0 原版客户端可以打开。
 - 当前成功主路径是 `CrossOver 11.0-1 + DXMT 0.80 + Steam 兼容入口`，不是此前直接加载保护驱动的 Wine/WDF 实验路径。
 - 用户已进入游戏并反馈“内存占用高、画质不高但掉帧”；持续运行、画面正确性和性能仍要分别验收。
-- 当前游戏已按用户要求关闭，Wine server 也已等待退出。
+- 2026-08-22 最新验收已从原生 App 真正拉起 `wineserver`、`services.exe`、`YuanShen.exe`、`explorer.exe` 和 `rpcss.exe`；验收结束后已由启动器停止。
 
 ## 已验证运行资产
 
 - 游戏：`~/Games/MacGameBridge/Genshin Impact/YuanShen.exe`
-- runtime：`LocalRuntimes/Active/genshin-cn-crossover11-steam`
-- prefix：`LocalRuntimes/Prefixes/genshin-cn-7.0.0-crossover11-steam`
+- 正式用户 runtime：`~/Library/Application Support/MacGameBridge/Runtimes/genshin-cn-crossover11-steam`
+- 正式用户 prefix：`~/Library/Application Support/MacGameBridge/Prefixes/genshin-cn-crossover11-steam`
+- 项目内 `LocalRuntimes` 只保留为开发回退，不再作为当前 App 启动主路径。
 - 图形后端：DXMT 0.80
 - 启动入口：prefix 内的 Steam compatibility stub
 - `LocalRuntimes/` 被 git 忽略；二进制、prefix 和诊断日志不会提交。
@@ -23,10 +24,13 @@
 - SwiftPM 产品和 `.app` 均已改名为 `MacGameBridge`。
 - 原生游戏库默认包含《原神》国服，也可通过文件面板添加其他 Windows `.exe`。新增游戏使用 `generic-crossover11-dxmt-r1` 实验 profile，首次启动自动建立独立 Prefix；需要专用启动器、DRM 或游戏特定补丁时仍会明确报失败。
 - 原神详情页已有一键启动、停止、打开游戏目录、查看诊断日志、运行状态与自动化准备检查。
-- 原神详情页新增“运行启动基准”：自动预热 75 秒、采集 30 秒 Metal HUD 逐帧数据、关闭游戏并生成平均 FPS、1% Low、P99、CPU 和内存报告；普通启动不启用 HUD。
+- 原神详情页基准流程改为两阶段：先启动游戏并等待玩家进入大世界固定场景，再手动确认开始，稳定 10 秒后采集 60 秒 Metal HUD 逐帧数据并自动生成报告；普通启动不启用 HUD。旧的 75/30 秒数据只是启动/登录界面基准，不得当作游戏内性能结论。
 - 启动器直接使用 `Foundation.Process` 调用固定 Wine/Steam 路径，不再要求用户复制终端命令。
+- macOS 27 beta 上，GUI App 派生的 Rosetta Wine 从 `Documents` 开发目录启动会停在 dyld、无法生成 `wineserver`；相同命令从普通进程可成功。将 managed runtime/prefix 发布到 Application Support 后，原生 App 的 Wine 直启立即恢复。根因是开发目录/TCC 路径，不是游戏、Prefix、DXMT、环境变量或 `Process` API。
+- 启动前设置不再逐条执行 `wine reg`，而是在 Wine 停止后原子更新独立 Prefix 的 `user.reg`，规避 macOS 27 GUI 子进程等待异常。
 - 每次启动前自动停止 prefix、应用设置、再启动游戏；退出或“停止游戏”通过该 prefix 的 `wineserver` 收口。
 - 当前界面实测可见，默认显示“可以启动”，游戏文件、runtime、Steam 入口和语言/窗口配置四项均就绪。
+- 最新直启 smoke test 使用用户 runtime/prefix、DXMT 0.80、窗口 `1600 × 900`：15 秒内出现完整 Wine/原神进程链，HUD 持续输出 16.67 ms 帧记录；这是启动验收，不是已进入大世界或游戏内性能验收。
 
 ## 窗口与语言原因
 
@@ -75,9 +79,11 @@ GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Po
 
 真实一键回退已在 2026-08-22 验证：GPTK launcher 写入 `MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt`，约 16 秒后 DXMT launcher 自动启动；DXMT 游戏日志继续到 `LoginMainPageContext`、shader warm-up 和音频加载，证明不是只生成了一个 Wine 进程。
 
-2026-08-22 已通过新的原生按钮分别完成 GPTK 4.0b2 / DXMT 0.80 同配置自动基准。两边均为窗口 `1600 × 900`、平衡档，自动预热 75 秒后各采 30 秒并自动关闭。DXMT 1,830 帧：平均 60.0 FPS、1% Low 60.0 FPS、P99 16.67 ms、CPU 162%、峰值 RSS 约 2.3 GB；GPTK 1,831 帧：平均 60.4 FPS、1% Low 40.0 FPS、P99 25.00 ms、CPU 253%、峰值 RSS 约 2.3 GB。静态结果支持继续以 DXMT 为默认，GPTK 保持实验选项；实际跑图和画面正确性仍需独立验收。界面已真实显示双列对比，详见 `docs/PERFORMANCE_GPTK4_VS_DXMT_2026-08-22.md`。
+2026-08-22 已通过原生按钮分别完成 GPTK 4.0b2 / DXMT 0.80 同配置启动/登录界面采样。两边均为窗口 `1600 × 900`、平衡档，启动 75 秒后各采 30 秒并自动关闭。DXMT 1,830 帧：平均 60.0 FPS、1% Low 60.0 FPS、P99 16.67 ms、CPU 162%、峰值 RSS 约 2.3 GB；GPTK 1,831 帧：平均 60.4 FPS、1% Low 40.0 FPS、P99 25.00 ms、CPU 253%、峰值 RSS 约 2.3 GB。这些数据不是游戏内性能证据；已从游戏内后端对比卡中排除，实际跑图和画面正确性必须另行验收。详见 `docs/PERFORMANCE_GPTK4_VS_DXMT_2026-08-22.md`。
 
 开发包现在在复制完全部资源后执行 ad-hoc 深度签名和严格校验。内置 Python 禁止写 `.pyc`，打包时移除 `__pycache__`；实际启动后再次执行 `codesign --verify --deep --strict` 仍通过。Developer ID 签名、公证和全新 Mac Gatekeeper 验收仍是正式分发门槛。
+
+本轮代码验证为：`swift format lint --recursive --strict Sources Tests` 通过；新增启动/注册表/基准测试连同其余 375 项通过。完整并发套件中的全局文件描述符计数测试会受其他测试同时开关文件影响而抖动，该项隔离复跑通过，没有将其误记为全套 376 项稳定通过。`./script/build_and_run.sh --verify` 与包级 `codesign --verify --deep --strict` 均通过，包内无 `__pycache__`。
 
 ## 下一步
 

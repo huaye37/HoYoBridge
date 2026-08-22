@@ -166,6 +166,16 @@ struct GameDetailView: View {
 
       VStack(alignment: .trailing, spacing: 10) {
         if launcher.state == .running {
+          if launcher.benchmarkState == .waitingForScene {
+            Button {
+              launcher.beginGameplayBenchmark()
+            } label: {
+              Label("已进场，开始采样", systemImage: "record.circle")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .help("确认角色已进入大世界固定场景；10 秒稳定后自动采样 60 秒")
+          }
           Button("停止游戏", role: .destructive) {
             launcher.stopGame()
           }
@@ -187,9 +197,9 @@ struct GameDetailView: View {
             Button {
               launcher.launchBenchmark(preferences: preferences)
             } label: {
-              Label("运行启动基准", systemImage: "gauge.open.with.lines.needle.33percent")
+              Label("启动游戏，等待进场", systemImage: "gauge.open.with.lines.needle.33percent")
             }
-            .help("自动预热 75 秒、采样 30 秒，然后关闭游戏并生成逐帧报告")
+            .help("进入大世界后手动确认，再稳定 10 秒、采样 60 秒并自动生成报告")
           }
         }
 
@@ -363,7 +373,7 @@ struct GameDetailView: View {
     VStack(alignment: .leading, spacing: 15) {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
-          Label("最近一次运行报告", systemImage: "gauge.with.dots.needle.50percent")
+          Label(reportTitle(report), systemImage: "gauge.with.dots.needle.50percent")
             .font(.title2.bold())
           Text(
             "\(backendTitle(report.graphicsBackend)) · \(report.graphicsProfile) · \(report.resolution) · \(report.durationText)"
@@ -413,6 +423,11 @@ struct GameDetailView: View {
       Text(report.assessmentDetail)
         .font(.callout)
         .foregroundStyle(.secondary)
+      if report.benchmarkKind == "gameplay" {
+        Text("画面正确性需与本轮实际画面人工核对，帧数本身不能证明渲染正确。")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
     }
     .padding(20)
     .background(.orange.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
@@ -434,7 +449,7 @@ struct GameDetailView: View {
       TodoRow(
         title: "GPTK 4 / DXMT 后端",
         detail: gptkAvailable
-          ? "GPTK 4.0b2 已可启动；首轮稳态基准显示 DXMT 帧节奏和 CPU 更好"
+          ? "GPTK 4.0b2 已可启动；启动界面数据倾向 DXMT，游戏内基准待完成"
           : "已接通官方 DMG 导入；导入后自动建立独立 D3DMetal 运行时")
       TodoRow(title: "其他游戏兼容配置", detail: "已能建立独立 Prefix 并通用启动；按游戏继续补专用 profile")
     }
@@ -448,7 +463,7 @@ struct GameDetailView: View {
         Label("图形后端基准对比", systemImage: "chart.bar.xaxis")
           .font(.title2.bold())
         Spacer()
-        Text("最近一次有效采样")
+        Text("仅游戏内有效采样")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
@@ -526,6 +541,7 @@ struct GameDetailView: View {
     switch launcher.benchmarkState {
     case .failed: "exclamationmark.triangle.fill"
     case .completed: "checkmark.circle.fill"
+    case .waitingForScene: "figure.walk"
     case .idle, .preparing, .warmingUp, .measuring, .finishing: "timer"
     }
   }
@@ -534,7 +550,15 @@ struct GameDetailView: View {
     switch launcher.benchmarkState {
     case .failed: .orange
     case .completed: .green
-    case .idle, .preparing, .warmingUp, .measuring, .finishing: .secondary
+    case .idle, .preparing, .waitingForScene, .warmingUp, .measuring, .finishing: .secondary
+    }
+  }
+
+  private func reportTitle(_ report: GamePerformanceReport) -> String {
+    switch report.benchmarkKind {
+    case "gameplay": "最近一次游戏内基准"
+    case "startup": "最近一次启动界面基准"
+    default: "最近一次运行报告"
     }
   }
 

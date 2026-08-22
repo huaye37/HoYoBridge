@@ -1,8 +1,9 @@
+import Darwin
 import Foundation
 
 enum GenshinPrefixConfigurationError: Error, Equatable {
   case invalidRegistry
-  case commandFailed
+  case commandFailed(String)
 }
 
 enum GenshinGeneralDataEditor {
@@ -112,122 +113,263 @@ enum GenshinGeneralDataEditor {
   }
 }
 
-struct GenshinPrefixConfigurator: Sendable {
-  private let gameRegistryKey = "HKCU\\Software\\miHoYo\\原神"
+enum WineUserRegistryEditor {
+  static func updatedText(
+    _ registryText: String,
+    preferences: GameLaunchPreferences
+  ) throws -> String {
+    var lines = registryText.components(separatedBy: "\n")
+    guard
+      let internationalSection = lines.firstIndex(where: {
+        $0.hasPrefix("[Control Panel") && $0.contains("International]")
+      }),
+      lines.contains(where: {
+        $0.hasPrefix("\"\(GenshinGeneralDataEditor.valueName)\"=")
+      })
+    else {
+      throw GenshinPrefixConfigurationError.invalidRegistry
+    }
+    setValue("LocaleName", encoded: "\"zh-CN\"", section: internationalSection, lines: &lines)
+    setValue("Locale", encoded: "\"00000804\"", section: internationalSection, lines: &lines)
+    setValue("sLanguage", encoded: "\"CHS\"", section: internationalSection, lines: &lines)
+    setValue("sCountry", encoded: "\"China\"", section: internationalSection, lines: &lines)
+    setValue("iCountry", encoded: "\"86\"", section: internationalSection, lines: &lines)
 
-  func prepare(paths: GameRuntimePaths, preferences: GameLaunchPreferences) throws {
-    try run(paths.wineserver, ["-k"], paths: paths, requireSuccess: false)
-    try run(paths.wineserver, ["-w"], paths: paths)
-
-    try setString(
-      "LocaleName", value: "zh-CN", key: "HKCU\\Control Panel\\International", paths: paths)
-    try setString(
-      "Locale", value: "00000804", key: "HKCU\\Control Panel\\International", paths: paths)
-    try setString(
-      "sLanguage", value: "CHS", key: "HKCU\\Control Panel\\International", paths: paths)
-    try setString(
-      "sCountry", value: "China", key: "HKCU\\Control Panel\\International", paths: paths)
-    try setString("iCountry", value: "86", key: "HKCU\\Control Panel\\International", paths: paths)
+    guard
+      let updatedGeneralDataLine = lines.firstIndex(where: {
+        $0.hasPrefix("\"\(GenshinGeneralDataEditor.valueName)\"=")
+      })
+    else {
+      throw GenshinPrefixConfigurationError.invalidRegistry
+    }
+    let gameSection = try sectionStart(containing: updatedGeneralDataLine, lines: lines)
 
     let fullScreen = preferences.windowMode == .fullScreen ? 1 : 0
     if preferences.graphicsProfile == .balanced {
-      try setDword("UnityGraphicsQuality_h1669003810", value: 2, key: gameRegistryKey, paths: paths)
-    }
-    try setDword(
-      "Screenmanager Is Fullscreen mode_h3981298716",
-      value: fullScreen,
-      key: gameRegistryKey,
-      paths: paths
-    )
-    try setDword(
-      "Screenmanager Resolution Width_h182942802",
-      value: preferences.resolution.width,
-      key: gameRegistryKey,
-      paths: paths
-    )
-    try setDword(
-      "Screenmanager Resolution Height_h2627697771",
-      value: preferences.resolution.height,
-      key: gameRegistryKey,
-      paths: paths
-    )
-    try setBinary(
-      "MIHOYOSDK_CURRENT_LANGUAGE_h2559149783",
-      value: Data("zh-cn\0".utf8).map { String(format: "%02x", $0) }.joined(),
-      key: gameRegistryKey,
-      paths: paths
-    )
-
-    let userRegistry = paths.prefix.appending(path: "user.reg")
-    if let text = try? String(contentsOf: userRegistry, encoding: .utf8),
-      let generalData = try GenshinGeneralDataEditor.updatedBinaryHex(
-        userRegistryText: text,
-        textLanguage: preferences.textLanguage,
-        voiceLanguage: preferences.voiceLanguage,
-        graphicsProfile: preferences.graphicsProfile
+      setValue(
+        "UnityGraphicsQuality_h1669003810",
+        encoded: dword(2),
+        section: gameSection,
+        lines: &lines
       )
-    {
-      try setBinary(
-        GenshinGeneralDataEditor.valueName, value: generalData, key: gameRegistryKey, paths: paths)
+    }
+    setValue(
+      "Screenmanager Is Fullscreen mode_h3981298716",
+      encoded: dword(fullScreen),
+      section: gameSection,
+      lines: &lines
+    )
+    setValue(
+      "Screenmanager Resolution Width_h182942802",
+      encoded: dword(preferences.resolution.width),
+      section: gameSection,
+      lines: &lines
+    )
+    setValue(
+      "Screenmanager Resolution Height_h2627697771",
+      encoded: dword(preferences.resolution.height),
+      section: gameSection,
+      lines: &lines
+    )
+    setValue(
+      "MIHOYOSDK_CURRENT_LANGUAGE_h2559149783",
+      encoded: binary(Data("zh-cn\0".utf8).map { String(format: "%02x", $0) }.joined()),
+      section: gameSection,
+      lines: &lines
+    )
+
+    let currentText = lines.joined(separator: "\n")
+    if let generalData = try GenshinGeneralDataEditor.updatedBinaryHex(
+      userRegistryText: currentText,
+      textLanguage: preferences.textLanguage,
+      voiceLanguage: preferences.voiceLanguage,
+      graphicsProfile: preferences.graphicsProfile
+    ) {
+      setValue(
+        GenshinGeneralDataEditor.valueName,
+        encoded: binary(generalData),
+        section: gameSection,
+        lines: &lines
+      )
     }
 
-    try run(paths.wineserver, ["-w"], paths: paths)
+    return lines.joined(separator: "\n")
+  }
+
+  private static func sectionStart(containing index: Int, lines: [String]) throws -> Int {
+    for candidate in stride(from: index, through: 0, by: -1) where lines[candidate].hasPrefix("[") {
+      return candidate
+    }
+    throw GenshinPrefixConfigurationError.invalidRegistry
+  }
+
+  private static func setValue(
+    _ name: String,
+    encoded: String,
+    section: Int,
+    lines: inout [String]
+  ) {
+    let sectionEnd =
+      lines[(section + 1)...].firstIndex(where: { $0.hasPrefix("[") })
+      ?? lines.endIndex
+    let prefix = "\"\(name)\"="
+    if let existing = lines[section..<sectionEnd].firstIndex(where: { $0.hasPrefix(prefix) }) {
+      var valueEnd = existing + 1
+      while valueEnd < lines.endIndex, lines[valueEnd].hasPrefix("  ") {
+        valueEnd += 1
+      }
+      lines.replaceSubrange(existing..<valueEnd, with: [prefix + encoded])
+    } else {
+      lines.insert(prefix + encoded, at: sectionEnd)
+    }
+  }
+
+  private static func dword(_ value: Int) -> String {
+    String(format: "dword:%08x", value)
+  }
+
+  private static func binary(_ compactHex: String) -> String {
+    let bytes = stride(from: 0, to: compactHex.count, by: 2).map { offset -> String in
+      let start = compactHex.index(compactHex.startIndex, offsetBy: offset)
+      let remaining = compactHex.distance(from: start, to: compactHex.endIndex)
+      let end = compactHex.index(start, offsetBy: min(2, remaining))
+      return String(compactHex[start..<end])
+    }
+    return "hex:"
+      + stride(from: 0, to: bytes.count, by: 16).map { offset in
+        bytes[offset..<min(offset + 16, bytes.count)].joined(separator: ",")
+      }.joined(separator: ",\\\n  ")
+  }
+}
+
+struct GenshinPrefixConfigurator: Sendable {
+  func prepare(paths: GameRuntimePaths, preferences: GameLaunchPreferences) throws {
+    try run(paths.wineserver, ["-k"], paths: paths, requireSuccess: false, timeout: 3)
+    try run(paths.wineserver, ["-w"], paths: paths, requireSuccess: false, timeout: 3)
+    let userRegistry = paths.prefix.appending(path: "user.reg")
+    let text = try String(contentsOf: userRegistry, encoding: .utf8)
+    let updated = try WineUserRegistryEditor.updatedText(text, preferences: preferences)
+    try updated.write(to: userRegistry, atomically: true, encoding: .utf8)
   }
 
   func stop(paths: GameRuntimePaths) throws {
-    try run(paths.wineserver, ["-k"], paths: paths, requireSuccess: false)
-    try run(paths.wineserver, ["-w"], paths: paths)
-  }
-
-  private func setString(_ name: String, value: String, key: String, paths: GameRuntimePaths) throws
-  {
-    try regAdd(name, type: "REG_SZ", value: value, key: key, paths: paths)
-  }
-
-  private func setDword(_ name: String, value: Int, key: String, paths: GameRuntimePaths) throws {
-    try regAdd(name, type: "REG_DWORD", value: String(value), key: key, paths: paths)
-  }
-
-  private func setBinary(_ name: String, value: String, key: String, paths: GameRuntimePaths) throws
-  {
-    try regAdd(name, type: "REG_BINARY", value: value, key: key, paths: paths)
-  }
-
-  private func regAdd(
-    _ name: String,
-    type: String,
-    value: String,
-    key: String,
-    paths: GameRuntimePaths
-  ) throws {
-    try run(
-      paths.wine,
-      ["reg", "add", key, "/v", name, "/t", type, "/d", value, "/f"],
-      paths: paths
-    )
+    try run(paths.wineserver, ["-k"], paths: paths, requireSuccess: false, timeout: 3)
+    try run(paths.wineserver, ["-w"], paths: paths, requireSuccess: false, timeout: 3)
   }
 
   private func run(
     _ executable: URL,
     _ arguments: [String],
     paths: GameRuntimePaths,
-    requireSuccess: Bool = true
+    requireSuccess: Bool = true,
+    timeout: TimeInterval = 20
   ) throws {
-    let process = Process()
-    process.executableURL = executable
-    process.arguments = arguments
-    process.environment = launchEnvironment(paths: paths)
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    process.waitUntilExit()
-    if requireSuccess, process.terminationStatus != 0 {
-      throw GenshinPrefixConfigurationError.commandFailed
+    var fileActions: posix_spawn_file_actions_t?
+    guard posix_spawn_file_actions_init(&fileActions) == 0 else {
+      throw GenshinPrefixConfigurationError.commandFailed("file-actions")
+    }
+    defer { posix_spawn_file_actions_destroy(&fileActions) }
+    posix_spawn_file_actions_addopen(
+      &fileActions,
+      STDIN_FILENO,
+      "/dev/null",
+      O_RDONLY,
+      0
+    )
+    posix_spawn_file_actions_addopen(
+      &fileActions,
+      STDOUT_FILENO,
+      "/dev/null",
+      O_WRONLY,
+      0
+    )
+    posix_spawn_file_actions_adddup2(&fileActions, STDOUT_FILENO, STDERR_FILENO)
+
+    let argumentStrings = [executable.path] + arguments
+    let environmentStrings = launchEnvironment(paths: paths).map { "\($0.key)=\($0.value)" }
+    var processIdentifier: pid_t = 0
+    let spawnResult = withCStringArray(argumentStrings) { argumentPointers in
+      withCStringArray(environmentStrings) { environmentPointers in
+        posix_spawn(
+          &processIdentifier,
+          executable.path,
+          &fileActions,
+          nil,
+          argumentPointers,
+          environmentPointers
+        )
+      }
+    }
+    guard spawnResult == 0 else {
+      NSLog(
+        "MacGameBridge command spawn failed: %@ (%d)",
+        executable.lastPathComponent,
+        spawnResult
+      )
+      throw GenshinPrefixConfigurationError.commandFailed(
+        "spawn:\(executable.lastPathComponent):\(spawnResult)"
+      )
+    }
+
+    let deadline = Date().addingTimeInterval(timeout)
+    var status: Int32 = 0
+    var exited = false
+    while Date() < deadline {
+      let result = waitpid(processIdentifier, &status, WNOHANG)
+      if result == processIdentifier {
+        exited = true
+        break
+      }
+      if result == -1 {
+        NSLog("MacGameBridge command wait failed: %@", executable.lastPathComponent)
+        throw GenshinPrefixConfigurationError.commandFailed(
+          "wait:\(executable.lastPathComponent)"
+        )
+      }
+      usleep(50_000)
+    }
+    if !exited {
+      Darwin.kill(processIdentifier, SIGKILL)
+      _ = waitpid(processIdentifier, &status, 0)
+    }
+    let exitedNormally = status & 0x7f == 0
+    let exitCode = (status >> 8) & 0xff
+    if requireSuccess, !exited || !exitedNormally || exitCode != 0 {
+      NSLog(
+        "MacGameBridge command failed: %@ %@ timedOut=%d exit=%d",
+        executable.lastPathComponent,
+        arguments.first ?? "",
+        exited ? 0 : 1,
+        exitCode
+      )
+      throw GenshinPrefixConfigurationError.commandFailed(
+        "exit:\(executable.lastPathComponent):\(arguments.first ?? "none"):\(exited ? exitCode : -1)"
+      )
+    }
+  }
+
+  private func withCStringArray<Result>(
+    _ strings: [String],
+    body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Result
+  ) -> Result {
+    var pointers = strings.map { strdup($0) }
+    pointers.append(nil)
+    defer {
+      for pointer in pointers.dropLast() {
+        free(pointer)
+      }
+    }
+    return pointers.withUnsafeMutableBufferPointer { buffer in
+      body(buffer.baseAddress!)
     }
   }
 
   private func launchEnvironment(paths: GameRuntimePaths) -> [String: String] {
-    var environment = ProcessInfo.processInfo.environment
+    let inherited = ProcessInfo.processInfo.environment
+    var environment: [String: String] = [:]
+    for key in ["HOME", "LOGNAME", "PATH", "TMPDIR", "USER"] {
+      environment[key] = inherited[key]
+    }
     environment["WINEPREFIX"] = paths.prefix.path
     environment["LANG"] = "zh_CN.UTF-8"
     environment["LC_ALL"] = "zh_CN.UTF-8"

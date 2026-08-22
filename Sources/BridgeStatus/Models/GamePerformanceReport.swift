@@ -20,6 +20,7 @@ struct GameFramePerformanceReport: Equatable, Sendable {
 }
 
 struct GamePerformanceReport: Equatable, Sendable {
+  let benchmarkKind: String
   let graphicsBackend: String
   let graphicsProfile: String
   let resolution: String
@@ -85,6 +86,7 @@ struct GamePerformanceReport: Equatable, Sendable {
 
 enum GamePerformanceReportParser {
   static func parse(launcherLog: String, gameLog: String?) -> GamePerformanceReport? {
+    var benchmarkKind = "none"
     var graphicsBackend = "unknown"
     var graphicsProfile = "unknown"
     var resolution = "unknown"
@@ -113,7 +115,10 @@ enum GamePerformanceReportParser {
         graphicsBackend = fields["backend"] ?? graphicsBackend
         graphicsProfile = fields["graphics"] ?? graphicsProfile
         resolution = fields["resolution"] ?? resolution
+      } else if text.hasPrefix("MGB_BENCHMARK ") {
+        benchmarkKind = keyValues(text)["kind"] ?? benchmarkKind
       } else if text == "MGB_FRAME_CAPTURE_START" {
+        if benchmarkKind == "none" { benchmarkKind = "startup" }
         frameIntervals.removeAll(keepingCapacity: true)
         gpuTimes.removeAll(keepingCapacity: true)
         frameCaptureActive = true
@@ -166,6 +171,7 @@ enum GamePerformanceReportParser {
         Int((Double($0.frameCount) * $0.averageFrameTimeMilliseconds / 1_000).rounded())
       } ?? max(elapsedSeconds, sampleCount * 2)
     return GamePerformanceReport(
+      benchmarkKind: benchmarkKind,
       graphicsBackend: graphicsBackend,
       graphicsProfile: graphicsProfile,
       resolution: resolution,
@@ -289,6 +295,7 @@ enum GamePerformanceReportLoader {
       where logURL.lastPathComponent.hasPrefix("launcher-") && logURL.pathExtension == "log" {
         guard let log = try? String(contentsOf: logURL, encoding: .utf8),
           let report = GamePerformanceReportParser.parse(launcherLog: log, gameLog: nil),
+          report.benchmarkKind == "gameplay",
           report.framePerformance != nil,
           let backend = GameGraphicsBackend(rawValue: report.graphicsBackend)
         else { continue }
