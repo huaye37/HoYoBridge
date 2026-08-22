@@ -47,7 +47,7 @@ struct GPTKEarlyCrashDetectorTests {
       textLanguage: .english,
       voiceLanguage: .japanese,
       hideAfterLaunch: false,
-      dxmtFrameLimiterEnabled: false,
+      fpsUnlockMode: .fps144,
       detailedWineLoggingEnabled: true,
       metalHUDEnabled: true,
       automaticDXMTFallbackEnabled: false
@@ -62,7 +62,7 @@ struct GPTKEarlyCrashDetectorTests {
     #expect(fallback.textLanguage == original.textLanguage)
     #expect(fallback.voiceLanguage == original.voiceLanguage)
     #expect(fallback.hideAfterLaunch == original.hideAfterLaunch)
-    #expect(fallback.dxmtFrameLimiterEnabled == original.dxmtFrameLimiterEnabled)
+    #expect(fallback.fpsUnlockMode == original.fpsUnlockMode)
     #expect(fallback.detailedWineLoggingEnabled == original.detailedWineLoggingEnabled)
     #expect(fallback.metalHUDEnabled == original.metalHUDEnabled)
     #expect(fallback.automaticDXMTFallbackEnabled == original.automaticDXMTFallbackEnabled)

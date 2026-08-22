@@ -75,8 +75,8 @@ struct GameDetailView: View {
   private var hideAfterLaunch = true
   @AppStorage(LauncherPreferenceKeys.graphicsBackend)
   private var graphicsBackendRaw = GameGraphicsBackend.dxmt.rawValue
-  @AppStorage(LauncherPreferenceKeys.dxmtFrameLimiterEnabled)
-  private var dxmtFrameLimiterEnabled = true
+  @AppStorage(LauncherPreferenceKeys.fpsUnlockMode)
+  private var fpsUnlockModeRaw = GameFPSUnlockMode.disabled.rawValue
   @AppStorage(LauncherPreferenceKeys.detailedWineLoggingEnabled)
   private var detailedWineLoggingEnabled = false
   @AppStorage(LauncherPreferenceKeys.metalHUDEnabled)
@@ -295,12 +295,12 @@ struct GameDetailView: View {
 
       DisclosureGroup {
         VStack(alignment: .leading, spacing: 12) {
-          experimentalToggle(
-            "移除 DXMT 的 60 帧限制",
-            detail: "让游戏接管提交节奏；不修改游戏自身的 60 帧上限",
-            isOn: frameLimiterRemoval
+          SettingPicker(
+            title: "解除帧率上限",
+            detail: "修改当次游戏进程；更新后不匹配会安全失效",
+            selection: $fpsUnlockModeRaw,
+            values: GameFPSUnlockMode.allCases.map { ($0.rawValue, $0.title) }
           )
-          .disabled(selectedBackend != .dxmt)
           experimentalToggle(
             "记录详细 Wine 诊断日志",
             detail: "仅排查问题时开启；正常游玩关闭可减少日志开销",
@@ -318,7 +318,7 @@ struct GameDetailView: View {
           )
           LabeledContent("Steam 兼容入口", value: "已启用（当前必需）")
             .font(.callout)
-          Text("所有开关自动保存，并在下次启动时生效。")
+          Text("所有开关自动保存，并在下次启动时生效。解帧可能增加功耗、掉帧和账号风险。")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
@@ -566,7 +566,7 @@ struct GameDetailView: View {
       textLanguage: GameTextLanguage(rawValue: textLanguageRaw) ?? .simplifiedChinese,
       voiceLanguage: GameVoiceLanguage(rawValue: voiceLanguageRaw) ?? .simplifiedChinese,
       hideAfterLaunch: hideAfterLaunch,
-      dxmtFrameLimiterEnabled: dxmtFrameLimiterEnabled,
+      fpsUnlockMode: GameFPSUnlockMode(rawValue: fpsUnlockModeRaw) ?? .disabled,
       detailedWineLoggingEnabled: detailedWineLoggingEnabled,
       metalHUDEnabled: metalHUDEnabled,
       automaticDXMTFallbackEnabled: automaticDXMTFallbackEnabled
@@ -584,13 +584,6 @@ struct GameDetailView: View {
         .font(.caption)
         .foregroundStyle(.secondary)
     }
-  }
-
-  private var frameLimiterRemoval: Binding<Bool> {
-    Binding(
-      get: { !dxmtFrameLimiterEnabled },
-      set: { dxmtFrameLimiterEnabled = !$0 }
-    )
   }
 
   private var canLaunch: Bool {

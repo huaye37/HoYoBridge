@@ -73,7 +73,7 @@ GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Po
 
 应用现内置一个由本项目维护的 64 位 Windows `version.dll` 兼容 shim。它在游戏主模块中拦截 `D3D11CreateDevice`，保留 GPTK 返回的其余 42 个 device 方法，只把 slot 30 替换为保守的 MSAA 能力查询：sample count 1 返回可用，其余返回 0。原 `version.dll` 的 16 个 API 全部转发到准备阶段自动改名的 Wine builtin `versi0n.dll`，不要求用户安装 Zig、编辑注册表或复制 DLL。
 
-隔离运行时 marker 已升级到 `schema=2 / genshin-cn-gptk4-v2`，记录 shim SHA-256。应用会自动安装 `version.dll`/`versi0n.dll`，缓存命中时重新校验 shim 和转发模块；文件缺失或被修改会重建独立 GPTK runtime/prefix。此前手工试验留下的 `d3x11`、AppInit 和备份 DLL 已通过这次重建清除。
+隔离运行时 marker 已升级到 `schema=3 / genshin-cn-gptk4-v3`，记录 shim SHA-256。应用会自动安装 `version.dll`/`versi0n.dll`，缓存命中时重新校验 shim 和转发模块；文件缺失或被修改会重建独立 GPTK runtime/prefix。此前手工试验留下的 `d3x11`、AppInit 和备份 DLL 已通过这次重建清除。
 
 最终打包 shim 和应用自动生成的纯净环境分别连续运行 60 秒，均没有再次出现 `0xc0000005`、VERSION API 缺失或进程退出。Unity 日志到达 `Home LoadScene`、`LoginMainPageContext`、`CNRELWin7.0.0`、资源校验、shader warm-up 和 `AfterOnBundleLoadFinish`；这证明 GPTK 4 已达到原神国服登录页启动 smoke gate，但还不是持续游戏或性能验收。启动器的 GPTK 早崩自动回退仍保留，DXMT 仍为已验证默认后端。
 
@@ -83,13 +83,13 @@ GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Po
 
 随后由用户分别确认已进入同一游戏场景，启动器各采集约 60 秒真实游戏内数据。DXMT 3,567 帧：平均 57.40 FPS、P99 16.67 ms、27 个大于 33.34 ms 的慢帧、最大帧时间 516.66 ms、采样窗口平均/峰值 RSS 约 4.51/4.64 GiB；GPTK 3,164 帧：平均 53.45 FPS、P99 91.67 ms、103 个慢帧、最大帧时间 425 ms、平均/峰值 RSS 约 5.87/6.16 GiB。GPTK 慢帧数约为 DXMT 的 3.8 倍且多占约 1.2 GiB 内存，因此 DXMT 已恢复为默认。用户场景由用户口头确认，Wine 窗口未暴露 Accessibility，画面正确性仍需用户反馈。详见 `docs/PERFORMANCE_GPTK4_VS_DXMT_2026-08-22.md`。
 
-原神启动设置新增可折叠的“实验功能”，通过 `@AppStorage` 自动保存：移除 DXMT 的 60 帧限制、详细 Wine 诊断日志、Metal 性能 HUD、GPTK 已知早崩时自动回退 DXMT。正常启动默认使用 `WINEDEBUG=-all` 减少日志开销；基准测试仍强制记录隐藏的 Metal HUD 帧数据。Steam 兼容入口是当前成功链的必要条件，仅显示状态，不提供已知会破坏启动的开关。
+原神启动设置新增可折叠的“实验功能”，通过 `@AppStorage` 自动保存：关闭/120/144 FPS 解锁、详细 Wine 诊断日志、Metal 性能 HUD、GPTK 已知早崩时自动回退 DXMT。解帧默认关闭；正常启动默认使用 `WINEDEBUG=-all` 减少日志开销；基准测试仍强制记录隐藏的 Metal HUD 帧数据。Steam 兼容入口是当前成功链的必要条件，仅显示状态，不提供已知会破坏启动的开关。
 
-YAAGL `ca78abc / 0.3.18` 虽有“不解锁、120、144”的持久设置 UI，但全仓只有设置定义与保存，原神启动流程没有读取 `fpsUnlock`；其官方 FAQ 也说明超过 60 需要修改游戏且可能触发异常行为检测。因此当前“移除 DXMT 的 60 帧限制”只取消兼容层限速，不冒充真正的游戏 120/144 解锁。真正解帧需另做版本绑定、风险提示和可恢复验证。
+YAAGL `ca78abc / 0.3.18` 虽有“不解锁、120、144”的持久设置 UI，但全仓只有设置定义与保存，原神启动流程没有读取 `fpsUnlock`；其官方 FAQ 也说明超过 60 需要修改游戏且可能触发异常行为检测。因此实现参考 MIT 项目 `34736384/genshin-fps-unlock`，由已有 `version.dll` 代理在游戏进程内扫描 `il2cpp`并写入目标帧率。当前 7.0.0 `YuanShen.exe` 静态扫描有 22 个原始特征、2 个上游过滤命中，最终去重到唯一可写目标。DLL 增加映像边界、页保护和唯一目标校验；更新后不匹配时只写失败状态并保持默认帧率。DXMT/GPTK 的自动安装、环境隔离和 UI 状态提示已完成，但尚未在登录账号上启用进行真实运行/帧时间验收。
 
 开发包现在在复制完全部资源后执行 ad-hoc 深度签名和严格校验。内置 Python 禁止写 `.pyc`，打包时移除 `__pycache__`；实际启动后再次执行 `codesign --verify --deep --strict` 仍通过。Developer ID 签名、公证和全新 Mac Gatekeeper 验收仍是正式分发门槛。
 
-本轮代码验证为：`swift format lint --recursive --strict Sources Tests` 通过；新增启动/注册表/基准测试连同其余 375 项通过。完整并发套件中的全局文件描述符计数测试会受其他测试同时开关文件影响而抖动，该项隔离复跑通过，没有将其误记为全套 376 项稳定通过。`./script/build_and_run.sh --verify` 与包级 `codesign --verify --deep --strict` 均通过，包内无 `__pycache__`。
+本轮代码验证为：`swift format lint --recursive --strict Sources Tests` 通过；完整 `swift test` 共 378 项通过，其中新增 DXMT 解帧代理安装、原运行时不变、GPTK 环境隔离和状态解析覆盖。Windows shim 交叉编译为只依赖 `KERNEL32.dll` 的 13,312-byte x86-64 PE DLL，16 个 VERSION 导出完整。`./script/build_and_run.sh --verify` 与包级 `codesign --verify --deep --strict` 均通过，打包资产 SHA-256 复验通过。
 
 ## 下一步
 

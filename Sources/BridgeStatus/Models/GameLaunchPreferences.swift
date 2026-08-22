@@ -8,7 +8,7 @@ enum LauncherPreferenceKeys {
   static let voiceLanguage = "launcher.voiceLanguage"
   static let hideAfterLaunch = "launcher.hideAfterLaunch"
   static let graphicsBackend = "launcher.graphicsBackend"
-  static let dxmtFrameLimiterEnabled = "launcher.experimental.dxmtFrameLimiterEnabled"
+  static let fpsUnlockMode = "launcher.experimental.fpsUnlockMode"
   static let detailedWineLoggingEnabled = "launcher.experimental.detailedWineLoggingEnabled"
   static let metalHUDEnabled = "launcher.experimental.metalHUDEnabled"
   static let automaticDXMTFallbackEnabled = "launcher.experimental.automaticDXMTFallbackEnabled"
@@ -24,6 +24,30 @@ enum GameGraphicsBackend: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .dxmt: "DXMT 0.80（已验证）"
     case .gptk4: "GPTK 4 / D3DMetal（实验）"
+    }
+  }
+}
+
+enum GameFPSUnlockMode: String, CaseIterable, Identifiable, Sendable {
+  case disabled
+  case fps120
+  case fps144
+
+  var id: Self { self }
+
+  var title: String {
+    switch self {
+    case .disabled: "关闭（60 FPS）"
+    case .fps120: "120 FPS（实验）"
+    case .fps144: "144 FPS（实验）"
+    }
+  }
+
+  var targetFPS: Int? {
+    switch self {
+    case .disabled: nil
+    case .fps120: 120
+    case .fps144: 144
     }
   }
 }
@@ -131,7 +155,7 @@ struct GameLaunchPreferences: Equatable, Sendable {
   let textLanguage: GameTextLanguage
   let voiceLanguage: GameVoiceLanguage
   let hideAfterLaunch: Bool
-  let dxmtFrameLimiterEnabled: Bool
+  let fpsUnlockMode: GameFPSUnlockMode
   let detailedWineLoggingEnabled: Bool
   let metalHUDEnabled: Bool
   let automaticDXMTFallbackEnabled: Bool
@@ -144,7 +168,7 @@ struct GameLaunchPreferences: Equatable, Sendable {
     textLanguage: .simplifiedChinese,
     voiceLanguage: .simplifiedChinese,
     hideAfterLaunch: true,
-    dxmtFrameLimiterEnabled: true,
+    fpsUnlockMode: .disabled,
     detailedWineLoggingEnabled: false,
     metalHUDEnabled: false,
     automaticDXMTFallbackEnabled: true
@@ -159,7 +183,7 @@ struct GameLaunchPreferences: Equatable, Sendable {
       textLanguage: textLanguage,
       voiceLanguage: voiceLanguage,
       hideAfterLaunch: hideAfterLaunch,
-      dxmtFrameLimiterEnabled: dxmtFrameLimiterEnabled,
+      fpsUnlockMode: fpsUnlockMode,
       detailedWineLoggingEnabled: detailedWineLoggingEnabled,
       metalHUDEnabled: metalHUDEnabled,
       automaticDXMTFallbackEnabled: automaticDXMTFallbackEnabled

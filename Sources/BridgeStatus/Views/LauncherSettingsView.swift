@@ -11,8 +11,8 @@ struct LauncherSettingsView: View {
   private var voiceLanguageRaw = GameVoiceLanguage.simplifiedChinese.rawValue
   @AppStorage(LauncherPreferenceKeys.hideAfterLaunch)
   private var hideAfterLaunch = true
-  @AppStorage(LauncherPreferenceKeys.dxmtFrameLimiterEnabled)
-  private var dxmtFrameLimiterEnabled = true
+  @AppStorage(LauncherPreferenceKeys.fpsUnlockMode)
+  private var fpsUnlockModeRaw = GameFPSUnlockMode.disabled.rawValue
   @AppStorage(LauncherPreferenceKeys.detailedWineLoggingEnabled)
   private var detailedWineLoggingEnabled = false
   @AppStorage(LauncherPreferenceKeys.metalHUDEnabled)
@@ -53,7 +53,11 @@ struct LauncherSettingsView: View {
       }
 
       Section {
-        Toggle("移除 DXMT 的 60 帧限制", isOn: frameLimiterRemoval)
+        Picker("解除帧率上限", selection: $fpsUnlockModeRaw) {
+          ForEach(GameFPSUnlockMode.allCases) { mode in
+            Text(mode.title).tag(mode.rawValue)
+          }
+        }
         Toggle("记录详细 Wine 诊断日志", isOn: $detailedWineLoggingEnabled)
         Toggle("显示 Metal 性能 HUD", isOn: $metalHUDEnabled)
         Toggle("GPTK 启动失败时自动回退 DXMT", isOn: $automaticDXMTFallbackEnabled)
@@ -61,15 +65,8 @@ struct LauncherSettingsView: View {
       } header: {
         Text("实验功能")
       } footer: {
-        Text("移除 DXMT 限制不等于修改游戏自身的 60 帧上限；开关会自动保存并在下次启动生效。")
+        Text("解帧会修改当次游戏进程的帧率目标，可能带来额外功耗、掉帧或账号风险；游戏更新后特征不匹配时会安全失效。")
       }
     }
-  }
-
-  private var frameLimiterRemoval: Binding<Bool> {
-    Binding(
-      get: { !dxmtFrameLimiterEnabled },
-      set: { dxmtFrameLimiterEnabled = !$0 }
-    )
   }
 }

@@ -137,6 +137,9 @@ final class GameLaunchService: ObservableObject {
         switch preferences.graphicsBackend {
         case .dxmt:
           launchPaths = paths
+          if preferences.fpsUnlockMode.targetFPS != nil {
+            try GenshinFPSUnlock.prepareDXMTPrefix(paths: launchPaths)
+          }
         case .gptk4:
           let imported = try GPTKRuntimeStore.current()
           launchPaths = try GPTKRuntimePreparer.prepare(base: paths, imported: imported)
@@ -221,10 +224,11 @@ final class GameLaunchService: ObservableObject {
     let launchRecord =
       "MGB_CONFIG backend=\(backend.rawValue) graphics=\(preferences.graphicsProfile.rawValue) resolution="
       + "\(preferences.resolution.rawValue) window=\(preferences.windowMode.rawValue) "
-      + "frame_limiter=\(preferences.dxmtFrameLimiterEnabled) "
+      + "fps_unlock=\(preferences.fpsUnlockMode.rawValue) "
       + "wine_debug=\(preferences.detailedWineLoggingEnabled) "
       + "metal_hud=\(preferences.metalHUDEnabled)\n"
     try handle.write(contentsOf: Data(launchRecord.utf8))
+    GenshinFPSUnlock.clearStatus(paths: paths)
 
     let process = Process()
     process.executableURL = paths.wine
@@ -251,6 +255,7 @@ final class GameLaunchService: ObservableObject {
     monitorTask?.cancel()
     let startedAt = runStartedAt ?? Date()
     monitorTask = Task { [weak self] in
+      var lastFPSStatus: GenshinFPSUnlockStatus?
       while !Task.isCancelled {
         if backend == .gptk4 && preferences.automaticDXMTFallbackEnabled {
           let crashedDuringStartup = await Task.detached(priority: .utility) {
@@ -266,6 +271,16 @@ final class GameLaunchService: ObservableObject {
           }
         }
         guard process.isRunning else { break }
+        if preferences.fpsUnlockMode.targetFPS != nil,
+          let fpsStatus = await Task.detached(
+            priority: .utility,
+            operation: { GenshinFPSUnlock.readStatus(paths: paths) }
+          ).value,
+          fpsStatus != lastFPSStatus
+        {
+          lastFPSStatus = fpsStatus
+          self?.recordFPSUnlockStatus(fpsStatus)
+        }
         if let sample = try? await Task.detached(
           priority: .utility,
           operation: { try GamePerformanceSampler.sample(paths: paths) }
@@ -380,6 +395,9 @@ final class GameLaunchService: ObservableObject {
       }
       let fallbackPreferences = preferences.usingGraphicsBackend(.dxmt)
       try await Task.detached(priority: .userInitiated) {
+        if fallbackPreferences.fpsUnlockMode.targetFPS != nil {
+          try GenshinFPSUnlock.prepareDXMTPrefix(paths: fallbackPaths)
+        }
         try GenshinPrefixConfigurator().prepare(
           paths: fallbackPaths,
           preferences: fallbackPreferences
@@ -427,6 +445,19 @@ final class GameLaunchService: ObservableObject {
     try? logHandle?.write(contentsOf: Data(record.utf8))
   }
 
+  private func recordFPSUnlockStatus(_ status: GenshinFPSUnlockStatus) {
+    switch status {
+    case .scanning:
+      try? logHandle?.write(contentsOf: Data("MGB_FPS_UNLOCK status=scanning\n".utf8))
+    case .active(let fps):
+      latestLaunchNotice = "\(fps) FPS 解锁已应用（实验）"
+      try? logHandle?.write(contentsOf: Data("MGB_FPS_UNLOCK status=active fps=\(fps)\n".utf8))
+    case .failed:
+      latestLaunchNotice = "当前游戏版本未匹配解帧特征，已安全保持默认帧率。"
+      try? logHandle?.write(contentsOf: Data("MGB_FPS_UNLOCK status=failed\n".utf8))
+    }
+  }
+
   private func launchArguments(
     paths: GameRuntimePaths,
     preferences: GameLaunchPreferences
@@ -456,15 +487,18 @@ final class GameLaunchService: ObservableObject {
     environment["WINE_ENABLE_TIMEOUT_FIX"] = "0"
     switch preferences.graphicsBackend {
     case .dxmt:
-      environment["WINEDLLOVERRIDES"] = ""
-      if preferences.dxmtFrameLimiterEnabled {
-        environment["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60;"
-      }
+      environment["WINEDLLOVERRIDES"] =
+        preferences.fpsUnlockMode.targetFPS == nil ? "" : "version=n;versi0n=b;"
+      environment["DXMT_CONFIG"] =
+        "d3d11.preferredMaxFrameRate=\(preferences.fpsUnlockMode.targetFPS ?? 60);"
     case .gptk4:
       environment.removeValue(forKey: "DXMT_CONFIG")
       for (key, value) in GPTKRuntimePreparer.launchEnvironmentEntries(paths: paths) {
         environment[key] = value
       }
+    }
+    if let targetFPS = preferences.fpsUnlockMode.targetFPS {
+      environment["MGB_FPS_LIMIT"] = String(targetFPS)
     }
     environment["GST_PLUGIN_FEATURE_RANK"] = "atdec:MAX,avdec_h264:MAX"
     environment["WINEDEBUG"] =

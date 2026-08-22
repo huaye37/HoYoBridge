@@ -68,3 +68,15 @@ The original provenance comments in both schema files are retained. In particula
 `DGP-Studio/Snap.Hutao/issues/2446` and records YAAGL's MIT-license assumption for that comment.
 MacGameBridge locally adds `ChunkInfo` field 7 to `manifest.proto` under an explicitly separate
 observed-CN-v2 comment; that local field name and validation policy are not attributed to YAAGL.
+
+## genshin-fps-unlock
+
+- Project: [34736384/genshin-fps-unlock](https://github.com/34736384/genshin-fps-unlock)
+- Reference branch: `netcore`
+- License: MIT.
+- License text: [`LICENSES/genshin-fps-unlock-MIT.txt`](LICENSES/genshin-fps-unlock-MIT.txt)
+- Derived work: frame-rate target discovery in
+  `RuntimeAssets/GPTKCompatibility/gptk4_msaa_version.c`.
+
+MacGameBridge reimplements the narrow in-process target-resolution approach with additional
+boundary, page-protection and unique-target checks; it does not bundle the upstream executable.

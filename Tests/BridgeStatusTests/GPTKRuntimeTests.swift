@@ -89,6 +89,7 @@ struct GPTKRuntimeTests {
       environment["DYLD_FALLBACK_FRAMEWORK_PATH"]
         == variant.runtimeRoot.appending(path: "wine/lib/external").path)
     #expect(environment["WINEDLLOVERRIDES"]?.hasPrefix("version=n;versi0n=b;") == true)
+    #expect(environment["MGB_GPTK_MSAA_SHIM"] == "1")
 
     let forwardedVersion = variant.runtimeRoot.appending(
       path: "wine/lib/wine/x86_64-windows/versi0n.dll"
@@ -133,6 +134,43 @@ struct GPTKRuntimeTests {
           path: "drive_c/windows/system32/version.dll"
         )
       ) == Data("test-compatibility-shim".utf8))
+  }
+
+  @Test("installs the FPS shim into a DXMT prefix without changing its runtime")
+  func installsFPSShimForDXMT() throws {
+    let root = try temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let paths = try makeBaseRuntime(at: root)
+    let shim = root.appending(path: "fps-version.dll")
+    try Data("fps-shim".utf8).write(to: shim)
+
+    try GenshinFPSUnlock.prepareDXMTPrefix(
+      paths: paths,
+      compatibilityShim: shim
+    )
+
+    let system32 = paths.prefix.appending(path: "drive_c/windows/system32")
+    #expect(
+      try Data(contentsOf: system32.appending(path: "version.dll"))
+        == Data("fps-shim".utf8))
+    let forwarded = try Data(contentsOf: system32.appending(path: "versi0n.dll"))
+    #expect(forwarded.range(of: Data("versi0n.dll".utf8)) != nil)
+    #expect(forwarded.range(of: Data("version.dll".utf8)) == nil)
+    #expect(
+      try Data(
+        contentsOf: paths.runtimeRoot.appending(
+          path: "wine/lib/wine/x86_64-windows/version.dll"
+        )
+      ) == Data("header-version.dll-footer".utf8))
+  }
+
+  @Test("parses only known FPS shim statuses")
+  func parsesFPSUnlockStatus() {
+    #expect(GenshinFPSUnlockStatus(contents: "scanning\n") == .scanning)
+    #expect(GenshinFPSUnlockStatus(contents: "active:120") == .active(120))
+    #expect(GenshinFPSUnlockStatus(contents: "active:144") == .active(144))
+    #expect(GenshinFPSUnlockStatus(contents: "failed:pattern") == .failed)
+    #expect(GenshinFPSUnlockStatus(contents: "active:1000") == nil)
   }
 
   @Test("rejects non GPTK 4 layouts and unsafe versions")

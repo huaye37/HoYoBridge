@@ -57,8 +57,8 @@ copy_verified_asset \
 copy_verified_asset \
   "$ROOT_DIR/RuntimeAssets/GPTKCompatibility/gptk4-msaa-version.dll" \
   "gptk4-msaa-version.dll" \
-  "178176" \
-  "52ec7b00ef07d8f7db5cfcf0431fcc702d72af0b210fd312373594e4066530de"
+  "13312" \
+  "a72a43f5623984a67b70a0c203e0229c97e5ed4e4657eec9c6ff56c6cc2c49f1"
 
 STEAM_ASSET_ROOT="$ROOT_DIR/LocalRuntimes/Tools/YAAGL-ca78abc/sidecar/protonextras"
 copy_verified_asset "$STEAM_ASSET_ROOT/steam64.exe" "steam64.exe" "111304" \

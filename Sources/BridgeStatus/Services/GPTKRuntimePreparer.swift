@@ -16,7 +16,7 @@ enum GPTKRuntimePreparer {
   private static let markerName = ".mgb-gptk4-variant"
   private static let compatibilityShimName = "gptk4-msaa-version.dll"
   private static let compatibilityShimSHA256 =
-    "52ec7b00ef07d8f7db5cfcf0431fcc702d72af0b210fd312373594e4066530de"
+    "a72a43f5623984a67b70a0c203e0229c97e5ed4e4657eec9c6ff56c6cc2c49f1"
 
   static func prepare(
     base: GameRuntimePaths,
@@ -113,6 +113,7 @@ enum GPTKRuntimePreparer {
         "version=n;versi0n=b;d3d9,d3d10,d3d10_1,d3d10core,d3d11,d3d12,d3d12core,dxgi,nvapi64,nvngx=b;winemetal=",
       "DYLD_FALLBACK_LIBRARY_PATH": external.path,
       "DYLD_FALLBACK_FRAMEWORK_PATH": external.path,
+      "MGB_GPTK_MSAA_SHIM": "1",
     ]
   }
 
@@ -329,7 +330,7 @@ enum GPTKRuntimePreparer {
     imported: ImportedGPTKRuntime,
     compatibilityShimSHA256: String
   ) -> String {
-    "schema=2\nprofile=genshin-cn-gptk4-v2\nversion=\(imported.version)\nd3d11SHA256=\(imported.d3d11SHA256)\nframeworkSHA256=\(imported.frameworkSHA256)\ncompatibilityShimSHA256=\(compatibilityShimSHA256)\n"
+    "schema=3\nprofile=genshin-cn-gptk4-v3\nversion=\(imported.version)\nd3d11SHA256=\(imported.d3d11SHA256)\nframeworkSHA256=\(imported.frameworkSHA256)\ncompatibilityShimSHA256=\(compatibilityShimSHA256)\n"
   }
 
   private static func hasMarker(_ marker: String, at root: URL) -> Bool {
