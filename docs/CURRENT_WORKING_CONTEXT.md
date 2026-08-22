@@ -79,7 +79,9 @@ GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Po
 
 真实一键回退已在 2026-08-22 验证：GPTK launcher 写入 `MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt`，约 16 秒后 DXMT launcher 自动启动；DXMT 游戏日志继续到 `LoginMainPageContext`、shader warm-up 和音频加载，证明不是只生成了一个 Wine 进程。
 
-2026-08-22 已通过原生按钮分别完成 GPTK 4.0b2 / DXMT 0.80 同配置启动/登录界面采样。两边均为窗口 `1600 × 900`、平衡档，启动 75 秒后各采 30 秒并自动关闭。DXMT 1,830 帧：平均 60.0 FPS、1% Low 60.0 FPS、P99 16.67 ms、CPU 162%、峰值 RSS 约 2.3 GB；GPTK 1,831 帧：平均 60.4 FPS、1% Low 40.0 FPS、P99 25.00 ms、CPU 253%、峰值 RSS 约 2.3 GB。这些数据不是游戏内性能证据；已从游戏内后端对比卡中排除，实际跑图和画面正确性必须另行验收。详见 `docs/PERFORMANCE_GPTK4_VS_DXMT_2026-08-22.md`。
+2026-08-22 已通过原生按钮分别完成 GPTK 4.0b2 / DXMT 0.80 同配置启动/登录界面采样。两边均为窗口 `1600 × 900`、平衡档，启动 75 秒后各采 30 秒并自动关闭。DXMT 1,830 帧：平均 60.0 FPS、1% Low 60.0 FPS、P99 16.67 ms、CPU 162%、峰值 RSS 约 2.3 GB；GPTK 1,831 帧：平均 60.4 FPS、1% Low 40.0 FPS、P99 25.00 ms、CPU 253%、峰值 RSS 约 2.3 GB。这些数据不是游戏内性能证据；已从游戏内后端对比卡中排除。
+
+随后由用户分别确认已进入同一游戏场景，启动器各采集约 60 秒真实游戏内数据。DXMT 3,567 帧：平均 57.40 FPS、P99 16.67 ms、27 个大于 33.34 ms 的慢帧、最大帧时间 516.66 ms、采样窗口平均/峰值 RSS 约 4.51/4.64 GiB；GPTK 3,164 帧：平均 53.45 FPS、P99 91.67 ms、103 个慢帧、最大帧时间 425 ms、平均/峰值 RSS 约 5.87/6.16 GiB。GPTK 慢帧数约为 DXMT 的 3.8 倍且多占约 1.2 GiB 内存，因此 DXMT 已恢复为默认。用户场景由用户口头确认，Wine 窗口未暴露 Accessibility，画面正确性仍需用户反馈。详见 `docs/PERFORMANCE_GPTK4_VS_DXMT_2026-08-22.md`。
 
 开发包现在在复制完全部资源后执行 ad-hoc 深度签名和严格校验。内置 Python 禁止写 `.pyc`，打包时移除 `__pycache__`；实际启动后再次执行 `codesign --verify --deep --strict` 仍通过。Developer ID 签名、公证和全新 Mac Gatekeeper 验收仍是正式分发门槛。
 
@@ -87,7 +89,7 @@ GPTK 4 试验路径也已接通：应用已经真实导入 Apple 官方 `Game Po
 
 ## 下一步
 
-1. 在固定实际跑图路线中分别运行 GPTK 4 与 DXMT，比较帧时间、1% Low、内存、画面正确性和 shader 卡顿，特别检查禁用 MSAA 暴露后的画面边缘质量；启动页静态基准已经完成，不再重复作为持续游玩验收。
+1. DXMT 与 GPTK 4 的首轮游戏内对比已完成，DXMT 明显更稳且更省内存；下一轮只需补充同一路线视频/截图和用户画面正确性反馈，特别检查 GPTK shim 禁用 MSAA 后的边缘质量。
 2. 通用游戏 profile r1 已能自动准备独立 Prefix 并直接启动 `.exe`；下一步是按游戏积累专用参数和可修订 profile。
 3. 用下一次真实游戏更新验收 APFS 回滚点的创建耗时、增量空间和一键回滚，但不要在当前下载过程中强行切换目录。
 4. 在一台没有源码目录和开发 Python 的全新 Mac 上验收应用内下载、续传、运行环境准备与启动全链。
