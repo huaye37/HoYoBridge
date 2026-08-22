@@ -75,6 +75,14 @@ struct GameDetailView: View {
   private var hideAfterLaunch = true
   @AppStorage(LauncherPreferenceKeys.graphicsBackend)
   private var graphicsBackendRaw = GameGraphicsBackend.dxmt.rawValue
+  @AppStorage(LauncherPreferenceKeys.dxmtFrameLimiterEnabled)
+  private var dxmtFrameLimiterEnabled = true
+  @AppStorage(LauncherPreferenceKeys.detailedWineLoggingEnabled)
+  private var detailedWineLoggingEnabled = false
+  @AppStorage(LauncherPreferenceKeys.metalHUDEnabled)
+  private var metalHUDEnabled = false
+  @AppStorage(LauncherPreferenceKeys.automaticDXMTFallbackEnabled)
+  private var automaticDXMTFallbackEnabled = true
 
   private let columns = [GridItem(.adaptive(minimum: 260), spacing: 14)]
 
@@ -284,6 +292,42 @@ struct GameDetailView: View {
       }
 
       Toggle("游戏启动后隐藏 MacGameBridge", isOn: $hideAfterLaunch)
+
+      DisclosureGroup {
+        VStack(alignment: .leading, spacing: 12) {
+          experimentalToggle(
+            "移除 DXMT 的 60 帧限制",
+            detail: "让游戏接管提交节奏；不修改游戏自身的 60 帧上限",
+            isOn: frameLimiterRemoval
+          )
+          .disabled(selectedBackend != .dxmt)
+          experimentalToggle(
+            "记录详细 Wine 诊断日志",
+            detail: "仅排查问题时开启；正常游玩关闭可减少日志开销",
+            isOn: $detailedWineLoggingEnabled
+          )
+          experimentalToggle(
+            "显示 Metal 性能 HUD",
+            detail: "在游戏画面上显示 Metal 指标，可能轻微影响性能",
+            isOn: $metalHUDEnabled
+          )
+          experimentalToggle(
+            "GPTK 失败时自动回退 DXMT",
+            detail: "检测到已知的 GPTK 启动崩溃后自动恢复已验证后端",
+            isOn: $automaticDXMTFallbackEnabled
+          )
+          LabeledContent("Steam 兼容入口", value: "已启用（当前必需）")
+            .font(.callout)
+          Text("所有开关自动保存，并在下次启动时生效。")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } label: {
+        Label("实验功能", systemImage: "testtube.2")
+          .font(.headline)
+      }
 
       if let notice = launcher.latestLaunchNotice {
         Label(notice, systemImage: "arrow.triangle.2.circlepath.circle.fill")
@@ -521,7 +565,31 @@ struct GameDetailView: View {
       graphicsProfile: GameGraphicsProfile(rawValue: graphicsProfileRaw) ?? .balanced,
       textLanguage: GameTextLanguage(rawValue: textLanguageRaw) ?? .simplifiedChinese,
       voiceLanguage: GameVoiceLanguage(rawValue: voiceLanguageRaw) ?? .simplifiedChinese,
-      hideAfterLaunch: hideAfterLaunch
+      hideAfterLaunch: hideAfterLaunch,
+      dxmtFrameLimiterEnabled: dxmtFrameLimiterEnabled,
+      detailedWineLoggingEnabled: detailedWineLoggingEnabled,
+      metalHUDEnabled: metalHUDEnabled,
+      automaticDXMTFallbackEnabled: automaticDXMTFallbackEnabled
+    )
+  }
+
+  private func experimentalToggle(
+    _ title: String,
+    detail: String,
+    isOn: Binding<Bool>
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Toggle(title, isOn: isOn)
+      Text(detail)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+  }
+
+  private var frameLimiterRemoval: Binding<Bool> {
+    Binding(
+      get: { !dxmtFrameLimiterEnabled },
+      set: { dxmtFrameLimiterEnabled = !$0 }
     )
   }
 

@@ -183,6 +183,10 @@ struct BridgeStatusTests {
     #expect(preferences.textLanguage.gameValue == 2)
     #expect(preferences.voiceLanguage == .simplifiedChinese)
     #expect(preferences.voiceLanguage.gameValue == 0)
+    #expect(preferences.dxmtFrameLimiterEnabled)
+    #expect(!preferences.detailedWineLoggingEnabled)
+    #expect(!preferences.metalHUDEnabled)
+    #expect(preferences.automaticDXMTFallbackEnabled)
   }
 
   @Test("general data editor preserves fields while changing text and voice")

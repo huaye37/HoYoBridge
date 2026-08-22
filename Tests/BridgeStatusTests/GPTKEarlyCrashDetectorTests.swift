@@ -46,7 +46,11 @@ struct GPTKEarlyCrashDetectorTests {
       graphicsProfile: .preserve,
       textLanguage: .english,
       voiceLanguage: .japanese,
-      hideAfterLaunch: false
+      hideAfterLaunch: false,
+      dxmtFrameLimiterEnabled: false,
+      detailedWineLoggingEnabled: true,
+      metalHUDEnabled: true,
+      automaticDXMTFallbackEnabled: false
     )
 
     let fallback = original.usingGraphicsBackend(.dxmt)
@@ -58,5 +62,9 @@ struct GPTKEarlyCrashDetectorTests {
     #expect(fallback.textLanguage == original.textLanguage)
     #expect(fallback.voiceLanguage == original.voiceLanguage)
     #expect(fallback.hideAfterLaunch == original.hideAfterLaunch)
+    #expect(fallback.dxmtFrameLimiterEnabled == original.dxmtFrameLimiterEnabled)
+    #expect(fallback.detailedWineLoggingEnabled == original.detailedWineLoggingEnabled)
+    #expect(fallback.metalHUDEnabled == original.metalHUDEnabled)
+    #expect(fallback.automaticDXMTFallbackEnabled == original.automaticDXMTFallbackEnabled)
   }
 }

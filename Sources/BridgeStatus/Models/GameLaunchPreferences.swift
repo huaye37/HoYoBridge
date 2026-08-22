@@ -8,6 +8,10 @@ enum LauncherPreferenceKeys {
   static let voiceLanguage = "launcher.voiceLanguage"
   static let hideAfterLaunch = "launcher.hideAfterLaunch"
   static let graphicsBackend = "launcher.graphicsBackend"
+  static let dxmtFrameLimiterEnabled = "launcher.experimental.dxmtFrameLimiterEnabled"
+  static let detailedWineLoggingEnabled = "launcher.experimental.detailedWineLoggingEnabled"
+  static let metalHUDEnabled = "launcher.experimental.metalHUDEnabled"
+  static let automaticDXMTFallbackEnabled = "launcher.experimental.automaticDXMTFallbackEnabled"
 }
 
 enum GameGraphicsBackend: String, CaseIterable, Identifiable, Sendable {
@@ -127,6 +131,10 @@ struct GameLaunchPreferences: Equatable, Sendable {
   let textLanguage: GameTextLanguage
   let voiceLanguage: GameVoiceLanguage
   let hideAfterLaunch: Bool
+  let dxmtFrameLimiterEnabled: Bool
+  let detailedWineLoggingEnabled: Bool
+  let metalHUDEnabled: Bool
+  let automaticDXMTFallbackEnabled: Bool
 
   static let recommended = Self(
     graphicsBackend: .dxmt,
@@ -135,7 +143,11 @@ struct GameLaunchPreferences: Equatable, Sendable {
     graphicsProfile: .balanced,
     textLanguage: .simplifiedChinese,
     voiceLanguage: .simplifiedChinese,
-    hideAfterLaunch: true
+    hideAfterLaunch: true,
+    dxmtFrameLimiterEnabled: true,
+    detailedWineLoggingEnabled: false,
+    metalHUDEnabled: false,
+    automaticDXMTFallbackEnabled: true
   )
 
   func usingGraphicsBackend(_ backend: GameGraphicsBackend) -> Self {
@@ -146,7 +158,11 @@ struct GameLaunchPreferences: Equatable, Sendable {
       graphicsProfile: graphicsProfile,
       textLanguage: textLanguage,
       voiceLanguage: voiceLanguage,
-      hideAfterLaunch: hideAfterLaunch
+      hideAfterLaunch: hideAfterLaunch,
+      dxmtFrameLimiterEnabled: dxmtFrameLimiterEnabled,
+      detailedWineLoggingEnabled: detailedWineLoggingEnabled,
+      metalHUDEnabled: metalHUDEnabled,
+      automaticDXMTFallbackEnabled: automaticDXMTFallbackEnabled
     )
   }
 }

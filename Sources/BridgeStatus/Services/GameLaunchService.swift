@@ -220,13 +220,20 @@ final class GameLaunchService: ObservableObject {
     let handle = try FileHandle(forWritingTo: logURL)
     let launchRecord =
       "MGB_CONFIG backend=\(backend.rawValue) graphics=\(preferences.graphicsProfile.rawValue) resolution="
-      + "\(preferences.resolution.rawValue) window=\(preferences.windowMode.rawValue)\n"
+      + "\(preferences.resolution.rawValue) window=\(preferences.windowMode.rawValue) "
+      + "frame_limiter=\(preferences.dxmtFrameLimiterEnabled) "
+      + "wine_debug=\(preferences.detailedWineLoggingEnabled) "
+      + "metal_hud=\(preferences.metalHUDEnabled)\n"
     try handle.write(contentsOf: Data(launchRecord.utf8))
 
     let process = Process()
     process.executableURL = paths.wine
     process.arguments = launchArguments(paths: paths, preferences: preferences)
-    process.environment = launchEnvironment(paths: paths, backend: backend, benchmark: benchmark)
+    process.environment = launchEnvironment(
+      paths: paths,
+      preferences: preferences,
+      benchmark: benchmark
+    )
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = handle
     process.standardError = handle
@@ -245,7 +252,7 @@ final class GameLaunchService: ObservableObject {
     let startedAt = runStartedAt ?? Date()
     monitorTask = Task { [weak self] in
       while !Task.isCancelled {
-        if backend == .gptk4 {
+        if backend == .gptk4 && preferences.automaticDXMTFallbackEnabled {
           let crashedDuringStartup = await Task.detached(priority: .utility) {
             GPTKEarlyCrashDetector.detect(paths: paths, runStartedAt: startedAt)
           }.value
@@ -436,7 +443,7 @@ final class GameLaunchService: ObservableObject {
 
   private func launchEnvironment(
     paths: GameRuntimePaths,
-    backend: GameGraphicsBackend,
+    preferences: GameLaunchPreferences,
     benchmark: Bool
   ) -> [String: String] {
     let inherited = ProcessInfo.processInfo.environment
@@ -447,10 +454,12 @@ final class GameLaunchService: ObservableObject {
     environment["WINEPREFIX"] = paths.prefix.path
     environment["WINEESYNC"] = "1"
     environment["WINE_ENABLE_TIMEOUT_FIX"] = "0"
-    switch backend {
+    switch preferences.graphicsBackend {
     case .dxmt:
       environment["WINEDLLOVERRIDES"] = ""
-      environment["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60;"
+      if preferences.dxmtFrameLimiterEnabled {
+        environment["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60;"
+      }
     case .gptk4:
       environment.removeValue(forKey: "DXMT_CONFIG")
       for (key, value) in GPTKRuntimePreparer.launchEnvironmentEntries(paths: paths) {
@@ -458,11 +467,14 @@ final class GameLaunchService: ObservableObject {
       }
     }
     environment["GST_PLUGIN_FEATURE_RANK"] = "atdec:MAX,avdec_h264:MAX"
-    environment["WINEDEBUG"] = "fixme-all,err-unwind,+timestamp"
+    environment["WINEDEBUG"] =
+      preferences.detailedWineLoggingEnabled ? "fixme-all,err-unwind,+timestamp" : "-all"
     environment["LANG"] = "zh_CN.UTF-8"
     environment["LC_ALL"] = "zh_CN.UTF-8"
-    if benchmark {
+    if benchmark || preferences.metalHUDEnabled {
       environment["MTL_HUD_ENABLED"] = "1"
+    }
+    if benchmark {
       environment["MTL_HUD_LOG_ENABLED"] = "1"
       environment["MTL_HUD_OPACITY"] = "0.0"
     }
