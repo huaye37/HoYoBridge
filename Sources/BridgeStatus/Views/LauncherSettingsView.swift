@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LauncherSettingsView: View {
+  @State private var resolutionOptions = GameResolutionCatalog.available
   @AppStorage(LauncherPreferenceKeys.windowMode)
   private var windowModeRaw = GameWindowMode.windowed.rawValue
   @AppStorage(LauncherPreferenceKeys.resolution)
@@ -29,8 +30,8 @@ struct LauncherSettingsView: View {
           }
         }
         Picker("分辨率", selection: $resolutionRaw) {
-          ForEach(GameResolution.allCases) { resolution in
-            Text(resolution.title).tag(resolution.rawValue)
+          ForEach(resolutionOptions) { option in
+            Text(option.title).tag(option.resolution.rawValue)
           }
         }
         Picker("界面语言", selection: $textLanguageRaw) {

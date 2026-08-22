@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 enum LauncherPreferenceKeys {
@@ -80,23 +81,166 @@ enum GameWindowMode: String, CaseIterable, Identifiable, Sendable {
   }
 }
 
-enum GameResolution: String, CaseIterable, Identifiable, Sendable {
-  case compact = "1280x720"
-  case balanced = "1600x900"
-  case large = "1920x1080"
-  case native = "2560x1440"
+struct GameResolution: RawRepresentable, Hashable, Identifiable, Sendable {
+  let rawValue: String
+  let width: Int
+  let height: Int
 
-  var id: Self { self }
+  var id: String { rawValue }
+  var title: String { "\(width) × \(height)" }
 
-  var width: Int {
-    Int(rawValue.split(separator: "x")[0]) ?? 1600
+  init?(rawValue: String) {
+    let parts = rawValue.lowercased().split(separator: "x", omittingEmptySubsequences: false)
+    guard parts.count == 2,
+      let width = Int(parts[0]),
+      let height = Int(parts[1]),
+      (320...16_384).contains(width),
+      (200...16_384).contains(height)
+    else { return nil }
+    self.rawValue = "\(width)x\(height)"
+    self.width = width
+    self.height = height
   }
 
-  var height: Int {
-    Int(rawValue.split(separator: "x")[1]) ?? 900
+  init(width: Int, height: Int) {
+    self.rawValue = "\(width)x\(height)"
+    self.width = width
+    self.height = height
   }
 
-  var title: String { rawValue.replacingOccurrences(of: "x", with: " × ") }
+  static let compact = Self(width: 1280, height: 720)
+  static let balanced = Self(width: 1600, height: 900)
+  static let large = Self(width: 1920, height: 1080)
+  static let native = Self(width: 2560, height: 1440)
+}
+
+struct GameResolutionOption: Identifiable, Sendable {
+  let resolution: GameResolution
+  let isCurrentDesktop: Bool
+  let isNativePixels: Bool
+  let isCommon: Bool
+
+  var id: String { resolution.id }
+
+  var title: String {
+    var details = [aspectRatio]
+    if isCommon { details.insert("常用", at: 0) }
+    if isCurrentDesktop { details.insert("当前桌面", at: 0) }
+    if isNativePixels { details.insert("原生像素", at: 0) }
+    return "\(resolution.title)  ·  \(details.joined(separator: " · "))"
+  }
+
+  private var aspectRatio: String {
+    let divisor = greatestCommonDivisor(resolution.width, resolution.height)
+    return "\(resolution.width / divisor):\(resolution.height / divisor)"
+  }
+
+  private func greatestCommonDivisor(_ left: Int, _ right: Int) -> Int {
+    var a = left
+    var b = right
+    while b != 0 {
+      (a, b) = (b, a % b)
+    }
+    return max(a, 1)
+  }
+}
+
+enum GameResolutionCatalog {
+  static var available: [GameResolutionOption] {
+    var resolutions = Set(commonResolutions)
+    var currentDesktop = Set<GameResolution>()
+    var nativePixels = Set<GameResolution>()
+    var displayCount: UInt32 = 0
+    guard CGGetOnlineDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+      return options(
+        resolutions: resolutions,
+        currentDesktop: currentDesktop,
+        nativePixels: nativePixels
+      )
+    }
+
+    var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+    guard
+      CGGetOnlineDisplayList(displayCount, &displays, &displayCount) == .success
+    else {
+      return options(
+        resolutions: resolutions,
+        currentDesktop: currentDesktop,
+        nativePixels: nativePixels
+      )
+    }
+
+    let modeOptions = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+    for display in displays.prefix(Int(displayCount)) {
+      if let mode = CGDisplayCopyDisplayMode(display) {
+        let logical = GameResolution(width: mode.width, height: mode.height)
+        let pixels = GameResolution(width: mode.pixelWidth, height: mode.pixelHeight)
+        resolutions.formUnion([logical, pixels])
+        currentDesktop.insert(logical)
+        nativePixels.insert(pixels)
+      }
+      for mode in CGDisplayCopyAllDisplayModes(display, modeOptions) as? [CGDisplayMode] ?? [] {
+        insertUsable(mode.width, mode.height, into: &resolutions)
+        insertUsable(mode.pixelWidth, mode.pixelHeight, into: &resolutions)
+      }
+    }
+    return options(
+      resolutions: resolutions,
+      currentDesktop: currentDesktop,
+      nativePixels: nativePixels
+    )
+  }
+
+  static func options(
+    resolutions: Set<GameResolution>,
+    currentDesktop: Set<GameResolution>,
+    nativePixels: Set<GameResolution>
+  ) -> [GameResolutionOption] {
+    resolutions.map {
+      GameResolutionOption(
+        resolution: $0,
+        isCurrentDesktop: currentDesktop.contains($0),
+        isNativePixels: nativePixels.contains($0),
+        isCommon: commonResolutionSet.contains($0)
+      )
+    }.sorted { left, right in
+      if left.isCurrentDesktop != right.isCurrentDesktop { return left.isCurrentDesktop }
+      if left.isNativePixels != right.isNativePixels { return left.isNativePixels }
+      if left.isCommon != right.isCommon { return left.isCommon }
+      let leftArea = left.resolution.width * left.resolution.height
+      let rightArea = right.resolution.width * right.resolution.height
+      if leftArea != rightArea { return leftArea < rightArea }
+      return left.resolution.width < right.resolution.width
+    }
+  }
+
+  private static func insertUsable(
+    _ width: Int,
+    _ height: Int,
+    into resolutions: inout Set<GameResolution>
+  ) {
+    guard min(width, height) >= 600, max(width, height) <= 7680 else { return }
+    resolutions.insert(GameResolution(width: width, height: height))
+  }
+
+  private static let commonResolutions: [GameResolution] = [
+    GameResolution(width: 1024, height: 576),
+    GameResolution(width: 1152, height: 648),
+    .compact,
+    GameResolution(width: 1366, height: 768),
+    GameResolution(width: 1440, height: 810),
+    .balanced,
+    GameResolution(width: 1680, height: 945),
+    .large,
+    GameResolution(width: 2048, height: 1152),
+    .native,
+    GameResolution(width: 2880, height: 1620),
+    GameResolution(width: 3200, height: 1800),
+    GameResolution(width: 3840, height: 2160),
+    GameResolution(width: 5120, height: 2880),
+  ]
+
+  private static let commonResolutionSet = Set(commonResolutions)
 }
 
 enum GameTextLanguage: String, CaseIterable, Identifiable, Sendable {

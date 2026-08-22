@@ -191,6 +191,28 @@ struct BridgeStatusTests {
     #expect(preferences.automaticDXMTFallbackEnabled)
   }
 
+  @Test("resolution accepts display-specific sizes and orders current modes first")
+  func displayResolutionCatalog() throws {
+    let displaySpecific = try #require(GameResolution(rawValue: "3024x1964"))
+    #expect(displaySpecific.width == 3024)
+    #expect(displaySpecific.height == 1964)
+    #expect(displaySpecific.title == "3024 × 1964")
+    #expect(GameResolution(rawValue: "bad-value") == nil)
+
+    let current = GameResolution(width: 2560, height: 1440)
+    let native = GameResolution(width: 5120, height: 2880)
+    let options = GameResolutionCatalog.options(
+      resolutions: [.compact, current, native],
+      currentDesktop: [current],
+      nativePixels: [native]
+    )
+    #expect(options.map(\.resolution) == [current, native, .compact])
+    #expect(options[0].title.contains("当前桌面"))
+    #expect(options[1].title.contains("原生像素"))
+    #expect(options[2].title.contains("常用"))
+    #expect(options[2].title.contains("16:9"))
+  }
+
   @Test("general data editor preserves fields while changing text and voice")
   func generalDataEditor() throws {
     let source: [String: Any] = [

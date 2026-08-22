@@ -60,6 +60,7 @@ struct GameDetailView: View {
   let installLocation: InstallVolumeSelection?
   let showInstallCenter: () -> Void
   @State private var launchAfterRuntimePreparation = false
+  @State private var resolutionOptions = GameResolutionCatalog.available
 
   @AppStorage(LauncherPreferenceKeys.windowMode)
   private var windowModeRaw = GameWindowMode.windowed.rawValue
@@ -267,9 +268,11 @@ struct GameDetailView: View {
         )
         SettingPicker(
           title: "窗口分辨率",
-          detail: "窗口模式推荐 1600 × 900",
+          detail: "\(resolutionOptions.count) 个可用模式；已标出当前桌面与原生像素",
           selection: $resolutionRaw,
-          values: GameResolution.allCases.map { ($0.rawValue, $0.title) }
+          values: resolutionOptions.map {
+            ($0.resolution.rawValue, $0.title)
+          }
         )
         SettingPicker(
           title: "图形档位",

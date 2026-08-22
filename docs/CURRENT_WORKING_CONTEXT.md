@@ -24,6 +24,7 @@
 - SwiftPM 产品和 `.app` 均已改名为 `MacGameBridge`。
 - 原生游戏库默认包含《原神》国服，也可通过文件面板添加其他 Windows `.exe`。新增游戏使用 `generic-crossover11-dxmt-r1` 实验 profile，首次启动自动建立独立 Prefix；需要专用启动器、DRM 或游戏特定补丁时仍会明确报失败。
 - 原神详情页已有一键启动、停止、打开游戏目录、查看诊断日志、运行状态与自动化准备检查。
+- 分辨率不再只有 4 个写死档位；启动器现在通过 CoreGraphics 汇总所有在线显示器的可用逻辑/像素模式，去重并排除短边低于 600 的内部缩略模式。当前机器实测得到 100 个可用尺寸，包含主屏 `2560×1440 / 5120×2880`、内屏 `1512×982 / 3024×1964` 和竖屏 `1440×2560 / 2880×5120`；菜单按“当前桌面、原生像素、常用窗口、其余模式”排序并标出宽高比。
 - 原神详情页基准流程改为两阶段：先启动游戏并等待玩家进入大世界固定场景，再手动确认开始，稳定 10 秒后采集 60 秒 Metal HUD 逐帧数据并自动生成报告；普通启动不启用 HUD。旧的 75/30 秒数据只是启动/登录界面基准，不得当作游戏内性能结论。
 - 启动器直接使用 `Foundation.Process` 调用固定 Wine/Steam 路径，不再要求用户复制终端命令。
 - macOS 27 beta 上，GUI App 派生的 Rosetta Wine 从 `Documents` 开发目录启动会停在 dyld、无法生成 `wineserver`；相同命令从普通进程可成功。将 managed runtime/prefix 发布到 Application Support 后，原生 App 的 Wine 直启立即恢复。根因是开发目录/TCC 路径，不是游戏、Prefix、DXMT、环境变量或 `Process` API。
@@ -89,7 +90,7 @@ YAAGL `ca78abc / 0.3.18` 虽有“不解锁、120、144”的持久设置 UI，�
 
 开发包现在在复制完全部资源后执行 ad-hoc 深度签名和严格校验。内置 Python 禁止写 `.pyc`，打包时移除 `__pycache__`；实际启动后再次执行 `codesign --verify --deep --strict` 仍通过。Developer ID 签名、公证和全新 Mac Gatekeeper 验收仍是正式分发门槛。
 
-本轮代码验证为：`swift format lint --recursive --strict Sources Tests` 通过；完整 `swift test` 共 378 项通过，其中新增 DXMT 解帧代理安装、原运行时不变、GPTK 环境隔离和状态解析覆盖。Windows shim 交叉编译为只依赖 `KERNEL32.dll` 的 13,312-byte x86-64 PE DLL，16 个 VERSION 导出完整。`./script/build_and_run.sh --verify` 与包级 `codesign --verify --deep --strict` 均通过，打包资产 SHA-256 复验通过。
+本轮代码验证为：`swift format lint --recursive --strict Sources Tests` 通过；完整 `swift test` 共 379 项通过，其中新增 DXMT 解帧代理安装、原运行时不变、GPTK 环境隔离、状态解析和显示器特定分辨率覆盖。Windows shim 交叉编译为只依赖 `KERNEL32.dll` 的 13,312-byte x86-64 PE DLL，16 个 VERSION 导出完整。`./script/build_and_run.sh --verify` 与包级 `codesign --verify --deep --strict` 均通过，打包资产 SHA-256 复验通过；打包后的原生界面已实际展开并核对 100 个分辨率选项及其排序。
 
 ## 下一步
 
