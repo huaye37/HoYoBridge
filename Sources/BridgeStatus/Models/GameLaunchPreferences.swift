@@ -303,8 +303,7 @@ struct GameLaunchPreferences: Equatable, Sendable {
 
   static func load(defaults: UserDefaults = .standard) -> Self {
     Self(
-      graphicsBackend: GameGraphicsBackend(
-        rawValue: defaults.string(forKey: LauncherPreferenceKeys.graphicsBackend) ?? "") ?? .dxmt,
+      graphicsBackend: .dxmt,
       windowMode: GameWindowMode(
         rawValue: defaults.string(forKey: LauncherPreferenceKeys.windowMode) ?? "") ?? .windowed,
       resolution: GameResolution(

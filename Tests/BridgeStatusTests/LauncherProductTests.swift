@@ -4,6 +4,15 @@ import Testing
 @testable import BridgeStatus
 
 struct LauncherProductTests {
+  @Test("saved GPTK selection is ignored by the DXMT-only launcher")
+  func retiredBackend() throws {
+    let name = "LauncherProductTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    defaults.set("gptk4", forKey: LauncherPreferenceKeys.graphicsBackend)
+    #expect(GameLaunchPreferences.load(defaults: defaults).graphicsBackend == .dxmt)
+  }
+
   @Test("incomplete application cannot start a large game download from home")
   func missingBundledRuntime() {
     #expect(

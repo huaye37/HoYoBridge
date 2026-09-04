@@ -8,7 +8,6 @@ struct MacGameBridgeApp: App {
   @StateObject private var launcher = GameLaunchService()
   @StateObject private var installer = GameInstallationService()
   @StateObject private var runtimePreparer = RuntimePreparationService()
-  @StateObject private var gptkRuntime = GPTKRuntimeService()
 
   var body: some Scene {
     WindowGroup("原神启动器", id: "main") {
@@ -16,8 +15,7 @@ struct MacGameBridgeApp: App {
         store: store,
         launcher: launcher,
         installer: installer,
-        runtimePreparer: runtimePreparer,
-        gptkRuntime: gptkRuntime
+        runtimePreparer: runtimePreparer
       )
       .frame(minWidth: 720, minHeight: 560)
     }
@@ -37,10 +35,8 @@ struct MacGameBridgeApp: App {
     }
 
     Settings {
-      LauncherSettingsView(
-        gptkRuntime: gptkRuntime, launcher: launcher, runtimePreparer: runtimePreparer
-      )
-      .frame(width: 620, height: 560)
+      LauncherSettingsView()
+        .frame(width: 620, height: 560)
     }
   }
 }

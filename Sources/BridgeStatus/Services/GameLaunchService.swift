@@ -70,7 +70,6 @@ final class GameLaunchService: ObservableObject {
   private var reportRefreshTask: Task<Void, Never>?
   private var peakMemoryBytes: UInt64 = 0
   private var runStartedAt: Date?
-  private var attemptedAutomaticFallback = false
 
   init() {
     refreshReadiness()
@@ -120,6 +119,7 @@ final class GameLaunchService: ObservableObject {
   }
 
   private func launch(preferences: GameLaunchPreferences, benchmark: Bool) {
+    let preferences = preferences.usingGraphicsBackend(.dxmt)
     guard launchTask == nil, gameProcess?.isRunning != true else { return }
     guard let paths else {
       refreshReadiness()
@@ -128,21 +128,13 @@ final class GameLaunchService: ObservableObject {
     }
 
     latestLaunchNotice = nil
-    attemptedAutomaticFallback = false
     state = .preparing
     launchTask = Task { [weak self] in
       guard let self else { return }
       do {
-        let launchPaths: GameRuntimePaths
-        switch preferences.graphicsBackend {
-        case .dxmt:
-          launchPaths = paths
-          if preferences.fpsUnlockMode.targetFPS != nil {
-            try GenshinFPSUnlock.prepareDXMTPrefix(paths: launchPaths)
-          }
-        case .gptk4:
-          let imported = try GPTKRuntimeStore.current()
-          launchPaths = try GPTKRuntimePreparer.prepare(base: paths, imported: imported)
+        let launchPaths = paths
+        if preferences.fpsUnlockMode.targetFPS != nil {
+          try GenshinFPSUnlock.prepareDXMTPrefix(paths: launchPaths)
         }
         try GenshinPrefixConfigurator().prepare(paths: launchPaths, preferences: preferences)
         try Task.checkCancellation()
@@ -253,23 +245,9 @@ final class GameLaunchService: ObservableObject {
     state = .running
 
     monitorTask?.cancel()
-    let startedAt = runStartedAt ?? Date()
     monitorTask = Task { [weak self] in
       var lastFPSStatus: GenshinFPSUnlockStatus?
       while !Task.isCancelled {
-        if backend == .gptk4 && preferences.automaticDXMTFallbackEnabled {
-          let crashedDuringStartup = await Task.detached(priority: .utility) {
-            GPTKEarlyCrashDetector.detect(paths: paths, runStartedAt: startedAt)
-          }.value
-          if crashedDuringStartup {
-            await self?.recoverWithDXMT(
-              failedProcess: process,
-              failedPaths: paths,
-              preferences: preferences
-            )
-            return
-          }
-        }
         guard process.isRunning else { break }
         if preferences.fpsUnlockMode.targetFPS != nil,
           let fpsStatus = await Task.detached(
@@ -360,70 +338,6 @@ final class GameLaunchService: ObservableObject {
     }
   }
 
-  private func recoverWithDXMT(
-    failedProcess: Process,
-    failedPaths: GameRuntimePaths,
-    preferences: GameLaunchPreferences
-  ) async {
-    guard gameProcess === failedProcess, !attemptedAutomaticFallback else { return }
-    attemptedAutomaticFallback = true
-    if benchmarkState.isActive {
-      benchmarkTask?.cancel()
-      benchmarkTask = nil
-      benchmarkState = .failed("GPTK 图形初始化失败，本轮基准测试未采用回退数据")
-    }
-    state = .preparing
-    let record = "MGB_FALLBACK reason=gptk_early_d3d11_crash target=dxmt\n"
-    try? logHandle?.write(contentsOf: Data(record.utf8))
-
-    do {
-      try await Task.detached(priority: .userInitiated) {
-        try GenshinPrefixConfigurator().stop(paths: failedPaths)
-      }.value
-      try Task.checkCancellation()
-
-      try? logHandle?.close()
-      logHandle = nil
-      gameProcess = nil
-      activeRunPaths = nil
-      performance = nil
-      peakMemoryBytes = 0
-      runStartedAt = nil
-
-      guard let fallbackPaths = paths else {
-        throw GameRuntimePathError.runtimeNotFound
-      }
-      let fallbackPreferences = preferences.usingGraphicsBackend(.dxmt)
-      try await Task.detached(priority: .userInitiated) {
-        if fallbackPreferences.fpsUnlockMode.targetFPS != nil {
-          try GenshinFPSUnlock.prepareDXMTPrefix(paths: fallbackPaths)
-        }
-        try GenshinPrefixConfigurator().prepare(
-          paths: fallbackPaths,
-          preferences: fallbackPreferences
-        )
-      }.value
-      try Task.checkCancellation()
-
-      UserDefaults.standard.set(
-        GameGraphicsBackend.dxmt.rawValue,
-        forKey: LauncherPreferenceKeys.graphicsBackend
-      )
-      latestLaunchNotice = "GPTK 4 在图形初始化阶段崩溃，已自动切换到 DXMT。"
-      try await startGame(
-        paths: fallbackPaths,
-        preferences: fallbackPreferences,
-        backend: .dxmt,
-        benchmark: false
-      )
-    } catch is CancellationError {
-      return
-    } catch {
-      finishRun()
-      state = .failed("GPTK 4 启动失败，自动切换 DXMT 也未完成")
-    }
-  }
-
   private func record(_ sample: GamePerformanceSample) {
     guard sample.processCount > 0 else { return }
     peakMemoryBytes = max(peakMemoryBytes, sample.memoryBytes)
@@ -485,18 +399,10 @@ final class GameLaunchService: ObservableObject {
     environment["WINEPREFIX"] = paths.prefix.path
     environment["WINEESYNC"] = "1"
     environment["WINE_ENABLE_TIMEOUT_FIX"] = "0"
-    switch preferences.graphicsBackend {
-    case .dxmt:
-      environment["WINEDLLOVERRIDES"] =
-        preferences.fpsUnlockMode.targetFPS == nil ? "" : "version=n;versi0n=b;"
-      environment["DXMT_CONFIG"] =
-        "d3d11.preferredMaxFrameRate=\(preferences.fpsUnlockMode.targetFPS ?? 60);"
-    case .gptk4:
-      environment.removeValue(forKey: "DXMT_CONFIG")
-      for (key, value) in GPTKRuntimePreparer.launchEnvironmentEntries(paths: paths) {
-        environment[key] = value
-      }
-    }
+    environment["WINEDLLOVERRIDES"] =
+      preferences.fpsUnlockMode.targetFPS == nil ? "" : "version=n;versi0n=b;"
+    environment["DXMT_CONFIG"] =
+      "d3d11.preferredMaxFrameRate=\(preferences.fpsUnlockMode.targetFPS ?? 60);"
     if let targetFPS = preferences.fpsUnlockMode.targetFPS {
       environment["MGB_FPS_LIMIT"] = String(targetFPS)
     }

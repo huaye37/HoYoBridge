@@ -50,13 +50,10 @@ struct GameDetailView: View {
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
-  @ObservedObject var gptkRuntime: GPTKRuntimeService
   let installLocation: InstallVolumeSelection?
   let installLocationError: String?
   let showInstallCenter: () -> Void
   @State private var launchAfterRuntimePreparation = false
-  @AppStorage(LauncherPreferenceKeys.graphicsBackend)
-  private var graphicsBackendRaw = GameGraphicsBackend.dxmt.rawValue
 
   var body: some View {
     ScrollView {
@@ -90,7 +87,7 @@ struct GameDetailView: View {
         HStack {
           VStack(alignment: .leading, spacing: 5) {
             Text("运行环境").font(.headline)
-            Text("Wine CrossOver 11.0-1 + \(selectedBackend.title)")
+            Text("Wine CrossOver 11.0-1 + DXMT 0.80")
               .font(.callout).foregroundStyle(.secondary)
             Text("Steam 兼容组件随应用提供，自动启用，无需安装 Steam 客户端。")
               .font(.caption).foregroundStyle(.secondary)
@@ -157,9 +154,6 @@ struct GameDetailView: View {
         if launcher.state == .running {
           Button("退出游戏", role: .destructive) { launcher.stopGame() }
             .buttonStyle(.bordered)
-        } else if needsGPTKImport {
-          SettingsLink { Label("先导入 GPTK", systemImage: "shippingbox") }
-            .buttonStyle(.borderedProminent)
         } else {
           Button(action: performPrimaryAction) {
             Label(
@@ -170,7 +164,7 @@ struct GameDetailView: View {
           }
           .buttonStyle(.borderedProminent)
           .keyboardShortcut(.return, modifiers: .command)
-          .disabled(primaryAction == .disabled || gptkRuntime.state == .importing || backupIsBusy)
+          .disabled(primaryAction == .disabled || backupIsBusy)
         }
         Spacer()
         Text(launcher.state == .running ? "游戏运行中" : "Apple Silicon · 国服")
@@ -219,14 +213,6 @@ struct GameDetailView: View {
       return version.map { "国服 · \($0)" } ?? "国服 · 已安装"
     }
     return "国服 · 尚未安装"
-  }
-
-  private var selectedBackend: GameGraphicsBackend {
-    GameGraphicsBackend(rawValue: graphicsBackendRaw) ?? .dxmt
-  }
-
-  private var needsGPTKImport: Bool {
-    selectedBackend == .gptk4 && !gptkRuntime.state.isReady
   }
 
   private var backupIsBusy: Bool {

@@ -1,9 +1,6 @@
 import SwiftUI
 
 struct LauncherSettingsView: View {
-  @ObservedObject var gptkRuntime: GPTKRuntimeService
-  @ObservedObject var launcher: GameLaunchService
-  @ObservedObject var runtimePreparer: RuntimePreparationService
   @State private var resolutionOptions: [GameResolutionOption] = []
   @AppStorage(LauncherPreferenceKeys.windowMode)
   private var windowModeRaw = GameWindowMode.windowed.rawValue
@@ -63,11 +60,7 @@ struct LauncherSettingsView: View {
         .formStyle(.grouped)
       }
       Tab("运行环境", systemImage: "shippingbox") {
-        RuntimeSettingsView(
-          gptkRuntime: gptkRuntime,
-          isBusy: launcher.state.isBusy || launcher.state == .running
-            || runtimePreparer.state == .preparing
-        )
+        RuntimeSettingsView()
       }
       Tab("实验功能", systemImage: "testtube.2") {
         Form {

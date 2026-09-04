@@ -5,7 +5,6 @@ struct ContentView: View {
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
-  @ObservedObject var gptkRuntime: GPTKRuntimeService
   @State private var showInstallCenter = false
 
   var body: some View {
@@ -13,7 +12,6 @@ struct ContentView: View {
       launcher: launcher,
       installer: installer,
       runtimePreparer: runtimePreparer,
-      gptkRuntime: gptkRuntime,
       installLocation: store.installLocation,
       installLocationError: store.installLocationError,
       showInstallCenter: { showInstallCenter = true }
