@@ -32,7 +32,6 @@ enum GameGraphicsBackend: String, CaseIterable, Identifiable, Sendable {
 enum GameFPSUnlockMode: String, CaseIterable, Identifiable, Sendable {
   case disabled
   case fps120
-  case fps144
 
   var id: Self { self }
 
@@ -40,7 +39,6 @@ enum GameFPSUnlockMode: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .disabled: "关闭（60 FPS）"
     case .fps120: "120 FPS（实验）"
-    case .fps144: "144 FPS（实验）"
     }
   }
 
@@ -48,7 +46,6 @@ enum GameFPSUnlockMode: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .disabled: nil
     case .fps120: 120
-    case .fps144: 144
     }
   }
 }
@@ -303,6 +300,33 @@ struct GameLaunchPreferences: Equatable, Sendable {
   let detailedWineLoggingEnabled: Bool
   let metalHUDEnabled: Bool
   let automaticDXMTFallbackEnabled: Bool
+
+  static func load(defaults: UserDefaults = .standard) -> Self {
+    Self(
+      graphicsBackend: GameGraphicsBackend(
+        rawValue: defaults.string(forKey: LauncherPreferenceKeys.graphicsBackend) ?? "") ?? .dxmt,
+      windowMode: GameWindowMode(
+        rawValue: defaults.string(forKey: LauncherPreferenceKeys.windowMode) ?? "") ?? .windowed,
+      resolution: GameResolution(
+        rawValue: defaults.string(forKey: LauncherPreferenceKeys.resolution) ?? "") ?? .balanced,
+      graphicsProfile: GameGraphicsProfile(
+        rawValue: defaults.string(forKey: LauncherPreferenceKeys.graphicsProfile) ?? "")
+        ?? .balanced,
+      textLanguage: GameTextLanguage(
+        rawValue: defaults.string(forKey: LauncherPreferenceKeys.textLanguage) ?? "")
+        ?? .simplifiedChinese,
+      voiceLanguage: GameVoiceLanguage(
+        rawValue: defaults.string(forKey: LauncherPreferenceKeys.voiceLanguage) ?? "")
+        ?? .simplifiedChinese,
+      hideAfterLaunch: defaults.object(forKey: LauncherPreferenceKeys.hideAfterLaunch) as? Bool
+        ?? true,
+      fpsUnlockMode: GameFPSUnlockMode(
+        rawValue: defaults.string(forKey: LauncherPreferenceKeys.fpsUnlockMode) ?? "") ?? .disabled,
+      detailedWineLoggingEnabled: false,
+      metalHUDEnabled: defaults.bool(forKey: LauncherPreferenceKeys.metalHUDEnabled),
+      automaticDXMTFallbackEnabled: true
+    )
+  }
 
   static let recommended = Self(
     graphicsBackend: .dxmt,

@@ -47,7 +47,7 @@ struct GPTKEarlyCrashDetectorTests {
       textLanguage: .english,
       voiceLanguage: .japanese,
       hideAfterLaunch: false,
-      fpsUnlockMode: .fps144,
+      fpsUnlockMode: .fps120,
       detailedWineLoggingEnabled: true,
       metalHUDEnabled: true,
       automaticDXMTFallbackEnabled: false

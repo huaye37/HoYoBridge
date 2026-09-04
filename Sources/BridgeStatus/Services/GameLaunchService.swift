@@ -156,7 +156,7 @@ final class GameLaunchService: ObservableObject {
         self.state = .ready
         if benchmark { self.benchmarkState = .failed("基准测试已取消") }
       } catch {
-        self.state = .failed("启动准备失败，请打开诊断日志查看")
+        self.state = .failed(LauncherFailureDescription.describe(error))
         if benchmark {
           self.benchmarkState = .failed("基准测试启动失败：\(String(describing: error))")
         }
@@ -290,7 +290,7 @@ final class GameLaunchService: ObservableObject {
         try? await Task.sleep(for: .seconds(2))
       }
       guard !Task.isCancelled else { return }
-      self?.finishRun()
+      self?.finishRun(exitStatus: process.terminationStatus)
     }
 
     if benchmark {
@@ -515,7 +515,8 @@ final class GameLaunchService: ObservableObject {
     return environment
   }
 
-  private func finishRun() {
+  private func finishRun(exitStatus: Int32? = nil) {
+    let failedExit = exitStatus.map { $0 != 0 } == true && state != .stopping
     benchmarkTask?.cancel()
     benchmarkTask = nil
     monitorTask?.cancel()
@@ -532,7 +533,12 @@ final class GameLaunchService: ObservableObject {
     }
     activeRunPaths = nil
     runStartedAt = nil
-    state = paths == nil ? .checking : .ready
+    if failedExit, let exitStatus {
+      state = .failed("游戏兼容进程异常退出（退出码 \(exitStatus)），请查看启动日志。")
+      NSApp.unhide(nil)
+    } else {
+      state = paths == nil ? .checking : .ready
+    }
   }
 
   private func refreshReports(

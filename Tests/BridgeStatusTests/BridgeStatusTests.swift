@@ -185,7 +185,7 @@ struct BridgeStatusTests {
     #expect(preferences.voiceLanguage.gameValue == 0)
     #expect(preferences.fpsUnlockMode == .disabled)
     #expect(GameFPSUnlockMode.fps120.targetFPS == 120)
-    #expect(GameFPSUnlockMode.fps144.targetFPS == 144)
+    #expect(GameFPSUnlockMode.allCases.compactMap(\.targetFPS).max() == 120)
     #expect(!preferences.detailedWineLoggingEnabled)
     #expect(!preferences.metalHUDEnabled)
     #expect(preferences.automaticDXMTFallbackEnabled)

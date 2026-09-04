@@ -152,7 +152,7 @@ final class RuntimePreparationService: ObservableObject {
       } catch is CancellationError {
         state = .available
       } catch {
-        state = .failed("运行环境准备失败，可以重新尝试")
+        state = .failed(LauncherFailureDescription.describe(error))
       }
       task = nil
     }
@@ -353,15 +353,26 @@ enum RuntimeAssetInstaller {
     try process.run()
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
-      throw RuntimeAssetInstallerError.commandFailed
+      throw RuntimeAssetInstallerError.commandFailed(
+        URL(fileURLWithPath: executable).lastPathComponent, process.terminationStatus)
     }
     try Task.checkCancellation()
   }
 }
 
-private enum RuntimeAssetInstallerError: Error {
+enum RuntimeAssetInstallerError: Error, LocalizedError {
   case assetMismatch
   case invalidArchive
   case unmanagedDestination
-  case commandFailed
+  case commandFailed(String, Int32)
+
+  var errorDescription: String? {
+    switch self {
+    case .assetMismatch: "运行组件的大小或 SHA-256 校验失败，请重新下载完整启动器。"
+    case .invalidArchive: "Wine 安装包缺少必需的可执行文件，请重新下载完整启动器。"
+    case .unmanagedDestination: "目标目录不是启动器管理的运行环境，未覆盖原文件。"
+    case .commandFailed(let command, let status):
+      "运行环境准备在 \(command) 步骤失败（退出码 \(status)）；请检查磁盘空间和 Rosetta 是否可用。"
+    }
+  }
 }

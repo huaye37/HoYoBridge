@@ -7,7 +7,6 @@ struct DownloadPlanView: View {
   @ObservedObject var runtimePreparer: RuntimePreparationService
   @State private var showRollbackConfirmation = false
 
-  private let snapshot = ObservedManifestSnapshot.genshinOfficialCN
   private let plan = DownloadSpacePlan.genshinOfficialCNInitialInstall
 
   var body: some View {
@@ -16,12 +15,8 @@ struct DownloadPlanView: View {
         header
         runtimePreparationCard
         installationCard
-        VerifiedChunkProbeCard()
         installLocationCard
-        readinessCard
-        breakdownCard
-        contentCard
-        safetyNote
+        if !gameIsInstalled { readinessCard }
       }
       .padding(28)
       .frame(maxWidth: 900, alignment: .leading)
@@ -130,6 +125,7 @@ struct DownloadPlanView: View {
 
       HStack {
         installationAction
+          .disabled(gameIsActive || runtimeAssetsMissing)
         if installer.latestLogURL != nil {
           Button("查看安装日志") {
             installer.openLatestLog()
@@ -213,6 +209,7 @@ struct DownloadPlanView: View {
       } label: {
         Label("选择位置…", systemImage: "folder.badge.plus")
       }
+      .disabled(gameIsActive || backupIsBusy || installationIsBusy)
     }
     .padding(16)
     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -275,86 +272,6 @@ struct DownloadPlanView: View {
     }
   }
 
-  private var breakdownCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("空间预算明细")
-        .font(.title2.bold())
-
-      VStack(spacing: 0) {
-        PlanRow(
-          title: "唯一压缩资源对象",
-          detail: "首次下载缓存基线",
-          bytes: plan.resourceCacheBytes,
-          systemImage: "shippingbox"
-        )
-        Divider()
-        PlanRow(
-          title: "目标安装目录",
-          detail: "清单声明的解包后文件总量",
-          bytes: plan.installedGameBytes,
-          systemImage: "folder"
-        )
-        Divider()
-        PlanRow(
-          title: "安全余量",
-          detail: "为临时文件、元数据和系统波动预留",
-          bytes: plan.safetyReserveBytes,
-          systemImage: "shield"
-        )
-        Divider()
-        HStack {
-          Text("保守峰值预算")
-            .font(.headline)
-          Spacer()
-          Text(plan.requiredPeakBytes.map(StatusFormatting.bytes) ?? "无法计算")
-            .font(.title3.bold().monospacedDigit())
-        }
-        .padding(.vertical, 15)
-      }
-      .padding(.horizontal, 16)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-    }
-  }
-
-  private var contentCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("计划内容")
-        .font(.title2.bold())
-
-      HStack(spacing: 12) {
-        ContentMetric(
-          title: "目标文件",
-          value: StatusFormatting.count(snapshot.fileCount),
-          systemImage: "doc.on.doc"
-        )
-        ContentMetric(
-          title: "唯一资源对象",
-          value: StatusFormatting.count(snapshot.uniqueChunkObjectCount),
-          systemImage: "cube.transparent"
-        )
-        ContentMetric(
-          title: "分块引用",
-          value: StatusFormatting.count(snapshot.chunkReferenceCount),
-          systemImage: "link"
-        )
-      }
-
-      Text("清单内的对象去重只是资源规划证据；真实网络流量会受缓存、续传、CDN 和未审核字段语义影响。")
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-    }
-  }
-
-  private var safetyNote: some View {
-    Label(
-      "已安装游戏在更新或校验前会先创建 APFS 写时复制安全备份；异常时可一键原子回滚，不需要重新下载整包。",
-      systemImage: "lock.shield"
-    )
-    .font(.callout)
-    .padding(16)
-    .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
-  }
-
   @ViewBuilder
   private var installationAction: some View {
     switch installer.state {
@@ -369,12 +286,12 @@ struct DownloadPlanView: View {
             startInstallation()
           }
           .buttonStyle(.borderedProminent)
-          .disabled(backupIsBusy || launcher.state == .running)
+          .disabled(backupIsBusy || gameIsActive)
         case .current:
           Button("校验并修复") {
             startInstallation()
           }
-          .disabled(backupIsBusy || launcher.state == .running)
+          .disabled(backupIsBusy || gameIsActive)
         case .checking:
           ProgressView("正在检查版本…")
             .controlSize(.small)
@@ -419,6 +336,27 @@ struct DownloadPlanView: View {
     return true
   }
 
+  private var gameIsActive: Bool {
+    launcher.state.isBusy || launcher.state == .running
+  }
+
+  private var runtimeAssetsMissing: Bool {
+    if case .unavailable = runtimePreparer.state { return true }
+    return false
+  }
+
+  private var gameIsInstalled: Bool {
+    if case .installed = installer.state { return true }
+    return false
+  }
+
+  private var installationIsBusy: Bool {
+    switch installer.state {
+    case .installing, .cancelling: true
+    default: false
+    }
+  }
+
   private var backupIsBusy: Bool {
     switch installer.backupState {
     case .creating, .restoring: true
@@ -444,12 +382,12 @@ struct DownloadPlanView: View {
         Button("创建安全备份") {
           installer.createSafetyBackup()
         }
-        .disabled(launcher.state == .running)
+        .disabled(gameIsActive)
       case .available(let snapshot):
         Button(snapshot.version.map { "回滚到 \($0)" } ?? "回滚") {
           showRollbackConfirmation = true
         }
-        .disabled(launcher.state == .running)
+        .disabled(gameIsActive)
       case .creating, .restoring:
         ProgressView()
           .controlSize(.small)
@@ -580,6 +518,8 @@ struct DownloadPlanView: View {
   }
 
   private func startInstallation() {
+    guard !gameIsActive, !backupIsBusy else { return }
+    if case .unavailable = runtimePreparer.state { return }
     switch runtimePreparer.state {
     case .available, .failed:
       runtimePreparer.prepare()
@@ -652,50 +592,5 @@ struct DownloadPlanView: View {
     case .insufficient: .orange
     case .unknown: .secondary
     }
-  }
-}
-
-private struct PlanRow: View {
-  let title: String
-  let detail: String
-  let bytes: UInt64
-  let systemImage: String
-
-  var body: some View {
-    HStack(spacing: 12) {
-      Image(systemName: systemImage)
-        .foregroundStyle(.secondary)
-        .frame(width: 22)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(title)
-          .font(.headline)
-        Text(detail)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
-      Spacer()
-      Text(StatusFormatting.bytes(bytes))
-        .font(.headline.monospacedDigit())
-    }
-    .padding(.vertical, 13)
-  }
-}
-
-private struct ContentMetric: View {
-  let title: String
-  let value: String
-  let systemImage: String
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(title, systemImage: systemImage)
-        .font(.caption)
-        .foregroundStyle(.secondary)
-      Text(value)
-        .font(.title2.bold().monospacedDigit())
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(16)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
   }
 }

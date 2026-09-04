@@ -38,7 +38,7 @@ final class GPTKRuntimeService: ObservableObject {
           state = .missing
         }
       } catch {
-        state = .failed("GPTK 4 导入失败，请确认选择了 Apple 官方 DMG")
+        state = .failed(LauncherFailureDescription.describe(error))
       }
     }
   }
