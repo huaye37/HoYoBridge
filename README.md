@@ -1,117 +1,269 @@
-# MacGameBridge
+# 星桥 HoYoBridge
 
-MacGameBridge 当前专注做 macOS《原神》国服启动器，面向 Apple Silicon 和 macOS 26/27。用户流程是：下载应用 → 一键安装游戏与兼容环境 → 启动游戏。暂不提供其他游戏入口。
+**让米哈游游戏在 Mac 上，拥有一个熟悉的入口。**
 
-已有国服 7.0.0 在 `CrossOver 11.0-1 + DXMT 0.80 + Steam 兼容入口` 下的用户进场验证记录；这不代表所有系统和后续游戏版本均已验证。首页显示安装、启动和具体错误，开发工具、性能基准和路线图不再面向普通用户展示。
+星桥是面向 Apple Silicon Mac 的非官方游戏启动器，围绕原神、崩坏：星穹铁道、绝区零和崩坏 3，提供独立安装、游戏管理和兼容环境准备。
 
-公开发行尚未完成：当前是本地开发包，Developer ID 签名、公证、GitHub Release 和全新 Mac 从零安装验收仍需完成。不要把本机启动记录理解为“从 GitHub 下载后无需任何系统确认即可游玩”。
+选择想玩的游戏，确认安装位置，再从同一个界面启动。不必为了玩一款游戏，把另外三款也装进电脑。
 
-底层已包含签名兼容目录、严格 HTTPS 下载/续传、内容寻址缓存、安全归档/runtime 事务和受控 manifest 结构解析。固定 YAAGL `ca78abc` 后端已把国服 7.0.0 的 2,673 个清单文件完整下载并逐文件校验到用户管理目录；实际目录占用 119 GiB，清单声明安装体积 124,827,264,431 bytes。
+[下载最新版本](https://github.com/huaye37/HoYoBridge/releases/latest) · [版本更新日志](https://github.com/huaye37/HoYoBridge/releases)
 
-## 当前能力
+![星桥 HoYoBridge 启动器首页预览](docs/images/launcher-preview.png)
 
-- 原生原神启动器：首页只有安装、续传、启动、更新入口、进度和错误说明。
-- 原神一键启动/停止：自动使用已验证的 CrossOver/DXMT/Steam 路径，诊断输出写入本地忽略目录。
-- 运行环境自动准备：开发 `.app` 内置并校验 CrossOver 11.0-1、DXMT 0.80 与 32/64 位 Steam 兼容资产，首次使用可自动解包到用户应用支持目录并创建独立 Prefix。
-- 启动设置：窗口/全屏、连接屏幕的分辨率、图形档位、界面语言、语音语言与启动后隐藏。
-- 实验功能仅有手动开启的 120 FPS 解锁和 Metal HUD，首次使用默认关闭；旧 144 FPS 设置不再生效。120 是目标上限，不是帧率保证，且存在兼容性与账号风险。
-- 运行环境固定为 CrossOver 11.0-1 + DXMT 0.80，显示组件版本。Steam 兼容组件自动提供，不需要 Steam 客户端；Wine / DXMT 目前随固定应用包更新，不支持任意 Wine 替换。
-- 安装与更新中心：选择安装卷、计算保守空间预算，并启动/继续固定国服下载，显示进度、速度、预计时间，支持取消、查看日志、更新前 APFS 安全备份和一键原子回滚。
-- 检测 macOS、CPU 架构、硬件型号和内存。
-- 检测 Metal GPU 能力。
-- GPTK 已从产品中移除：不再提供导入、组合选择或启动路径；旧的 GPTK 选择按 DXMT 处理。已有本地 GPTK 文件不自动删除。
-- 报告 Gatekeeper 状态和可用磁盘空间。
-- 输出适合人工阅读或自动化处理的 JSON 报告。
-- 校验版本固定、来源、大小、SHA-256、许可证和再分发边界。
-- 验证 Ed25519 签名目录，并拒绝过期、回退和不兼容客户端版本。
-- 标准模式只选择有完整验证记录的配置。
-- 实验配置必须明确选择，并确认绑定目录版本、原始签名 payload SHA-256、配置版本和风险声明的凭据。
-- 流式验证运行时产物的实际字节数和 SHA-256，不把整个大文件读入内存。
-- 在私有 staging 中验证后，用独占原子 rename 提交到 SHA-256 内容寻址缓存。
-- 缓存目录严格限制为当前用户的 `0700`，复制、校验和提交前阶段支持任务取消与 staging 清理。
-- 已有缓存损坏、类型异常或符号链接时失败关闭，不覆盖现场。
-- 只向显式允许的公开 HTTPS host 发起托管产物 fresh GET 或严格校验的 Range/If-Range 续传，限制重定向并拒绝压缩响应、大小漂移和本地目标。
-- 下载支持在途取消和唯一 partial 清理，完整大小与 SHA-256 通过后才进入内容寻址缓存。
-- 下载前按同卷或跨卷分别检查 partial 增量、完整 CAS staging 和安全余量，容量不足时不会启动网络请求。
-- 过期 partial 只能通过显式 GC 清理；GC 必须先取得对应持久 lease，busy 或异常文件失败关闭，lease 文件不会被删除。
-- 解压前先拒绝路径逃逸、链接/设备条目、特殊权限、Unicode/大小写碰撞、文件祖先冲突和超过单项/总量/膨胀比限制的归档计划。
-- 安全计划生成与 JSON encoder 和输入顺序无关的 canonical SHA-256，绑定策略版本、归档大小和全部规范条目字段。
-- 按安全计划把受控 source 写入全新私有 staging tree；逐文件计算写入时 SHA-256，并在最终目录 FD 扫描中重新打开、重哈希和复验类型、权限、大小、device/inode 及完整目录清单。
-- 返回确定性的 tree seal，以及 artifact/plan 摘要、seal 版本和最终 root device/inode；`SafeStagingExtractor.reverify` 可重新检查 candidate 自洽性、root 身份、精确清单和逐文件内容。
-- `reverify` 只是调用期间的瞬时快照，不是持久启动授权。`VersionedRuntimeStore` 在持久非阻塞发布锁下把 store-owned extraction、二次复验、receipt 校验和独占 rename 保持在同一调用链。
-- `RuntimeInstallIdentityBuilder` 生成 domain-separated 的 `MGBINSTALL` v1 安装身份，绑定 runtime definition、artifact、plan、tree、条目/文件数量和展开字节；store 会把其 sorted-key receipt 与 payload 一起发布。
-- 安装身份要求 `runtime.byteSize == plan.archiveByteSize`，确保解压膨胀比使用的压缩包大小分母就是目录中绑定并验证的产物大小，拒绝通过放大计划分母绕过限制。
-- store 使用同卷 `RENAME_EXCL` 发布到 `versions/<prefix>/<installID>`。目标已存在时，只有预期 sorted-key receipt 逐字节一致、existing payload 完整重哈希复验且 target/root inode 终检通过才返回 `reusedExisting`；不 decode、不修复也不修改已有版本。
-- 损坏或异常的已有版本失败关闭并保留现场，只清理本次本地 wrapper。rename 前取消会清理唯一 staging，rename 后取消不会删除已可见版本。
-- `RuntimeActivationIdentityBuilder` 内部重新运行 `CompatibilitySelector`，再以 `MGBCURRENT` v1 绑定 catalog revision/payload/channel、选择模式、标准/实验确认、profile/game、runtime/install/artifact/plan/tree、tier 和 generation。
-- 标准 profile 在 activation digest 中写入 acknowledgement tag `0`；实验 profile 必须提交与 catalog payload、profile revision 和 disclosure 精确匹配的确认，并绑定其 `MGBACK` 摘要。
-- `activateFirst` 固定 generation `1`，与 install 共用 `.publish.lock`；它完整复验已安装版本，把 sorted-key activation 精确写入 `0600` 临时文件，并仅在 `current.json` 严格不存在时以 `RENAME_EXCL` 首次发布。
-- 任意类型的已有 `current.json` 都保留且不覆盖。后续激活必须持有 trusted expected `RuntimeActivationRecord`；store 在锁内逐字节匹配 current，并以 checked `generation + 1` 构建新记录。
-- CAS 替换只使用 `RENAME_SWAP`，不做非原子 fallback。交换后同时复验新/旧 bytes 与 inode，安全删除旧 temp并再次同步 root；stale expected、同大小篡改或异常类型均失败关闭。
-- `rollbackCurrent` 是同一 CAS 的薄包装：调用方选择旧 installed/profile，提供当前最新可信 catalog/request 和 trusted expected，store 重新 selector/full verify 并发布 `generation + 1`。A→B→A 对应 1→2→3，第三个 activation ID 是新身份而非恢复旧记录。
-- 内部 `RuntimeRecordDecoder` 先以 untrusted DTO 解析，限制 install 128 MiB、activation 64 KiB 和 JSON depth 64；它重算 tree/install/activation identity，并要求 sorted-key canonical bytes 与输入逐字节一致，从而拒绝 unknown、duplicate 和额外 whitespace。
-- decoder 只证明 record 自洽，不执行 selector、不验证磁盘安装或赋予启动权限；公开 trusted record 类型仍保持 `Encodable` 而非 `Decodable`。
-- `reopenInstalled(installID:in:)` 只接受小写 install ID 和 `VerifiedCatalog`，不接受裸 runtime/URL；它在发布锁和安全 dirfd 下限长读取 canonical receipt，要求 catalog 中唯一 managed、未 blocked/撤销的 runtime definition/artifact 精确匹配，再完整重哈希 payload 并终检 target/root，成功返回 `reopenedExisting`。
-- reopen 不是对同 uid 篡改的密码学来源证明，也不授权启动；启动仍须使用最新可信 catalog/request 重新运行 selector。
-- `resolveCurrent` 在单一发布锁内限长 64 KiB 读取并 canonical decode current，两次 locked reopen installed，使用最新 `VerifiedCatalog`/request 重新 selector 与同 generation builder，并要求重建 record 精确相等；结束前再次核对 current bytes/inode 和 root。
-- resolve 支持新 store 实例的 current 重启恢复，并区分 missing/invalid/notAuthorized；其 capabilities 已验证可驱动 generation 2 CAS 后再次 resolve。返回值仍只是锁内瞬时快照，启动前须紧邻复验 selected runtime。
-- ManifestAdapter 首批公开 opaque `GameVersion`、仅 `.game` 的 validated request、四种显式 availability、build/selected-ldiff summary、cache origin、过期时间和逐项 SHA-256 evidence；输出只能由 internal coherence factory 构造且不含敏感字段。
-- internal `ChunkManifestValidator` 已能校验纯 semantic candidate：安全归档路径/NFC case-fold、文件祖先、10 万 entry/100 万 reference、连续无洞且完整覆盖的文件范围、同 object ID 元数据一致，以及 checked target/referenced/unique 聚合；public `ChunkManifest` 仍只有 summary，不暴露 path/object/hash leaf。
-- public `ManifestInspection.selectedLdiff` / `LdiffSelectionSummary` 只描述 source-filtered ldiff 选择：manifest records、selected files、without-selected files、deletions、unique objects 和 selected object bytes；empty selection 合法，不包含整体 update transfer 字段。
-- internal `LdiffSelectionValidator` 接收已分成 selected/unselected/deletion 的 semantic plan；unselected reason 仅为 `.noPatchRecords` / `.noPatchForRequestedSource`，不会推导“新文件/未修改”。`directLdiffUnavailable` 仅表示 patch response 无 ldiff descriptor，只保留 patch-response evidence；任何非 nil selection 必须同时有 patch-response + diff-manifest evidence。
-- internal `ManifestReplayMaterializer` 的唯一链路是 schema v3 descriptor → owned byte bundle → 显式 internal decoder → actual-driven branch/build/chunk/patch/ldiff → semantic validators → `ManifestInspectionFactory`/`ManifestReplayCandidate` → `fileprivate` materialized capability。它要求 artifact identity、版本、build→chunk/patch→ldiff reference 和 actual-derived observations 与 descriptor 精确一致，并严格区分 direct unavailable 与合法 empty selection。
-- `ManifestReplayRegistry` 只接受 `MaterializedManifestReplayFixture`，没有 raw candidate/descriptor/bundle 旁路；materializer/adapter 在阶段边界检查取消，decoder 或 identity/summary mismatch 立即失败，相关 semantic/capability surface 固定脱敏。内存 replay 覆盖 full/update/pre-download、empty selection 和 direct unavailable，并支持确定性并发读取。
-- internal `ManifestReplayDescriptorDecoder` 已升级 schema v3；v2/v1 和旧 `patch` shape 均拒绝。它要求 `externalArtifactBindings` 按派生顺序精确声明 kind、小写 SHA-256、非零 byte size 和默认 cap，并以 descriptor 自身 SHA-256 绑定全部 canonical 声明。
-- chunk/diff binding 必须携带 domain-separated `ManifestReferenceDigest`，response binding 则必须省略该字段。materializer 要求显式 decoder 从 actual build/patch response 产出的 reference 与对应 owned manifest artifact 精确一致；byte-only bundle 本身仍不能注册或 replay。
-- internal Data-only artifact bundle 要求 actual owned snapshot 的 byte size/SHA-256 与 descriptor 声明完全相同，并继续携带 chunk/diff reference；默认 cap 为 branch/build/patch/chunk/diff `1/8/8/64/64 MiB`、总量 128 MiB。descriptor/reference/bundle/materializer 只承诺 fixture response 的 semantic/version/reference 本地自洽，不认证官方来源，也尚未绑定 branch→build request/credential 链。
-- official `facebook/zstd` `1.5.7`（revision `f8745da6ff1ad1e7bab384bd1f9d742439278e99`）由 SwiftPM 从源码构建；`BridgeCore` 不直接依赖或 import upstream module，只经过窄 `CZstdBridge` header 与解压调用点。MacGameBridge 自有 compression/dictionary helper 仅存在于 Tests；单一 upstream `libzstd` product 仍可能包含完整 compression symbols。许可与来源记录已离线保存。
-- internal `ManifestZstdDecompressor` 只接受 identity/reference 已验证的 chunk/diff artifact，拒绝非标准 magic、skippable、dictionary、trailing/concatenated frame；默认限制 windowLog `23`、每类输出 256 MiB，以及 `1 MiB + 128 × actual consumed compressed bytes` 的动态膨胀上限。known/unknown frame content size 均流式处理，输出以 owned chunks 同步计算 SHA-256，支持取消且 capability 全 surface 脱敏。
-- internal `ManifestProtobufWireBudgetScanner` 只接受 zstd capability，在 SwiftProtobuf 分配 message/string 前零拷贝扫描固定 10-message schema；它要求 known field/wire、singular 不重复、tag/length/value 最短 varint 和 int32/uint32 合法编码，并以 depth 3、file/chunk/patch/delete/node/string provisional caps 失败关闭。unknown field 或 wrong wire type 为 `schemaDrift`，回执绑定 compressed identity、decompressed SHA/size 与计数且全 surface 脱敏。
-- internal `ManifestProtobufStructuralMapper` 要求 scope 精确绑定 `yaagl-ca78abc-sophon-protobuf-structural-v1`，在 scanner 后以 SwiftProtobuf depth 4 decode、递归拒绝全部 unknown fields、映射所有 raw chunk/patch/delete records、按 requested source 精确选择 patch/deletion，并再次要求 mapper counts 与 receipt 完全一致后进入现有 validators。返回的 chunk/ldiff structural capability 脱敏且不可解码。
-- chunk field 6 只保留为 `UInt64` numeric claim；真实压缩字节与标准 seed-0 XXH64 不匹配，不再称其为已验证 compressed XXHash。单 chunk 交易改为校验压缩大小、field7 压缩 MD5、受限 zstd 解压大小和 field2 解压后 MD5。ldiff `patch_name`/`original_name` 仍只保留不猜关系。
-- internal `ManifestReplayFixtureFileLoader` 没有 unpinned load API：调用方必须提供 trusted descriptor SHA-256。flat layout v1 只允许 `fixture.json` 和按 descriptor shape 派生的五个固定 artifact 名；root/fixture 从 `/` 逐级 `O_NOFOLLOW` 打开并要求 euid owner、同卷、无 group/world write 或 special bits，文件还必须 regular、单链接、不可执行。已覆盖 `0755/0644` 与 `0700/0600`。
-- loader 在任何 artifact `Data` 分配前用 dirfd 打开全部文件并完成 size/per-kind/total cap 预检；随后 64 KiB `pread` 到 owned Data，并用同一 chunk 计算 SHA-256，终检 fd/path identity 与 mode/size/timestamps，再经过 `ManifestReplayArtifactBundleValidator` 和 final inventory/fixture/root anchors。它只返回 byte bundle，支持取消且 loader/error 全 surface 脱敏。
-- 独立、非 library product 的 `ManifestSamplingCore` 与 `bridge-manifest-sample` 已实现 A0 branch-only discovery：`plan` 只输出无 query 的固定安全策略，`sample-branches-cn` 必须同时匹配当次 policy SHA 与 exact 环境门。production 只创建一个固定 GET data task，无任意 URL/profile/path、无应用层 retry，并拒绝 redirect、非 server-trust auth、非 200/JSON/identity/final-URL 与超过 1 MiB 的响应；cookie 不发送、不存储，response `Set-Cookie` 忽略且不输出。
-- A0 的 raw response body 只在内存中用于 SHA-256 与严格 RFC 8259 value-free shape 扫描；receipt 仅含 request/policy/body identity、status/time/size、shape policy+SHA 和 branch entry count。全部自动测试使用 mock `URLProtocol`；A0 实现批完成时尚未 live，也没有产生 `ObservedEndpointProfile`、branch semantic decoder 或 adapter live capability。
-- A1 共执行两次受控 live data task：旧 policy 首次通过 HTTP 200/exact final URL 后，以合并错误 `response-type-rejected` 在 metadata gate 停止；response delegate 在允许 body 交付前取消，工具未解析/保存 body。新 policy 第二次成功返回安全 receipt 后立即硬停止，未创建后续请求：body SHA-256 `1f5d2f9a0feaa0890ec7db02bbc6f426376d5d228be4ae7c872df1eeedf54dbd`、906 bytes、1 个 branch entry、observedAt `1787126649`、request `dd86fd2a02f70a6188cdf0e471455617ecdfc5c359f1b198168468b4a896ee5d`、policy `4b78e4fb1fb711010a90799c145bc08d607f4ad53f4cb70d32438f5ee062cec3`、shape policy 1 / SHA-256 `a45e5b73aa00286cd3b054b11902a21db83b003f6f360ddb5446c82a82c22633`。未保存 raw body、query、credential 或 fixture；该 receipt 不是官方真实性证明、semantic branch 或 `ObservedEndpointProfile`。
-- A1b safe shape report 已接入独立 `plan-branches-shape-cn` / `sample-branches-shape-cn` 与 `ALLOW_BRANCH_CN_SHAPE_V1` gate；policy SHA `e7ebc929ac6a6d25dc16c0d58bbaa67cfd15d7dda394b30bd150fd819cf220e4` 绑定 known-key allowlist、prior A1 shape、报告 caps 与 receipt-only 硬停止。一次受控 A1b live 返回 `matchesPriorShape=true` 后立即结束：body SHA/size 仍为 `1f5d…54dbd` / 906 bytes，report SHA `bb82a7b942898063b3d5abc09d9e7e62a372dfba5c7e30181658aab683de6b25`、canonical report 2,178 bytes、observedAt `1787129607`。安全树确认唯一 branch 含 `game{id,biz}`、`main{tag,branch,package_id,password}`、`pre_download=null` 及只以 SHA-256 表示的附加字段；未输出任何 scalar value，也未签发 credential/getBuild capability 或发后续请求。
-- internal `StrictCNBranchSemanticDecoder` 已以 A1b shape/report pin 实现 semantic gate：先 detached-copy body，再复跑 strict scanner/report exact match，之后才由 private `Decodable` DTO 读取 `game{id,biz}` 与 main slot。game ID 必须等于固定 request，所有 opaque value 非空、无首尾空白/control、逐字段/总量受限；成功只返回全 surface 脱敏、不可编码且 binding 覆盖 request/transport/body/shape/report/全部 slot value 的 `ValidatedCNBranchCapability`。它不在 CLI 暴露，仅由受门控的 getBuild 事务在内存中消费。
-- strict JSON scanner 新增 root-data 模式：继续要求 root `retcode == 0` 与 `data` object，但不要求 `data.game_branches`，用于 getBuild response 的 value-free shape/report 发现；branches 模式及其既有 known vectors 保持不变。该 scanner 已由下层 mock transaction 消费，但自身不发请求。
-- `plan-build-main-cn` / `sample-build-main-cn` 两请求事务使用独立 gate `ALLOW_BRANCH_BUILD_MAIN_CN_V1` 与 policy SHA `dd0ab612aee8d025894e7f43269a287434844ecc29c2dbe03e70ea887844277d`，绑定 fresh branches semantic pins、exact `api-takumi` getBuild template、1/8/9 MiB branch/build/total caps、root-data report 与 `buildReceiptOnlyNoManifestNoPayload`。一次受控 live 恰好执行 branches+getBuild 两个 GET 后硬停止：build HTTP 200、4,518 bytes、body SHA `c8bae16dc79ed3430b151972dd6c091cbc00df3441a175adcb92a707b16190a0`、shape SHA `21e89e02cc735be6296f7ab41763875a8b7ff86db2e3fcefec32453e131db851`、report SHA `ab0d7df71bfd1be62d73d9414184afb58a6495c78a6470a2300283ebb9ee778f`。receipt 不含实际 build URL/request digest/credential；未访问 manifest/payload。
-- internal `StrictMainBuildSemanticDecoder` 已以 live build shape/report pins 实现 semantic gate：build `data.tag` 必须等于 fresh branch tag，`manifests` 中必须唯一命中 `matching_field=game`；manifest ID/checksum/compressed/uncompressed size 与 manifest_download password/url_prefix 只进入 bounded、non-Encodable、全 surface 脱敏 capability。binding 覆盖 branch capability、transport/body/shape/report 与全部选中 raw values。
-- `plan-manifest-origin-cn` / `sample-manifest-origin-cn` 使用独立 `ALLOW_BRANCH_BUILD_ORIGIN_CN_V1` gate；它仅执行 fresh branches + getBuild 两个 GET，由 origin-only capability 检查 manifest prefix 为 HTTPS/lowercase ASCII DNS/no IP/no port/no credential/no query/no fragment/no dot segment 的有界绝对路径。receipt 只输出 safe origin、path component count 和 path SHA-256，不输出 path/manifest ID/password。v1 在两个 GET 后以 `semantic-value-rejected` 停止，v2 进一步定位为 `build-download-reference-rejected`；两次都没有 receipt 或第三个请求。v3 改用最小权限 decoder，只消费 exact shape/report、fresh branch tag、唯一 game selection 和 url_prefix，不因本阶段无关的 password/checksum/size 拒绝；policy SHA `626daa27d87bc10a41afce9e833249d7d662157675b4cf3a7772233704e62dde`。一次受控 v3 live 成功返回 safe origin `https://autopatchcn.yuanshen.com`、path components `5`、path SHA `ea1f952ad03a4218f39f3c89567aac56d03b1bd88252f116f1781249cd7b0485`、observedAt `1787135597` 和 `requestCount=2`，然后硬停止，未访问 manifest/payload。
-- `plan-manifest-metadata-cn` / `sample-manifest-metadata-cn` 将上述 exact origin/path pin 与最小 manifest ID 组合规则绑定到独立 policy `32809f02f6843c6f8f9ea931f18c25d1bb68f3f410b286b46b79405eb64aff8b` 和 `ALLOW_BRANCH_BUILD_MANIFEST_METADATA_CN_V1` gate。事务顺序执行 fresh branches + getBuild + manifest 三个 GET，但第三个只在 200/exact final URL 后分类 Content-Type/Encoding/Length 并在 body 交付前取消。一次受控 live 观测到 `application/octet-stream`、Content-Encoding absent、Content-Length `8,521,303`、request path SHA `ce154736f9d4cd8d3355c17101f99526ccd3a67772cf04defdd362afbf6cfea8`、observedAt `1787136897`、`requestCount=3` 且 `responseBodyAccepted=false`；未读取、保存或解压 manifest body。
-- `plan-manifest-body-cn` / `sample-manifest-body-cn` 再以独立 policy `e253f675047143eb73dd4a09de22fae280a451872b3e5ed875f9ef4881677dc3` 和 `ALLOW_BRANCH_BUILD_MANIFEST_BODY_CN_V1` gate 绑定 fresh build 声明 size `8,521,303`、上述 request path SHA、exact `application/octet-stream`、absent/identity encoding 与 exact Content-Length。实现以有界 Data 流式计数/计算 SHA-256，成功只输出 body SHA/size 与 4-byte zstd magic 分类。一次受控 live 返回 body SHA `ca70fab422a2324aaece888534b9f013d4daf6e2c4430c6edf4da30a3e204c82`、size `8,521,303`、`zstdStandardFrame`、observedAt `1787137904` 与 `requestCount=3`；Data 已丢弃，不落盘、不解压、不请求 payload。
-- `plan-manifest-structure-cn` / `sample-manifest-structure-cn` 把 exact body SHA、profile revision `1`、`genshinOfficialCN/game` 与 fixed structural baseline 绑在同一 fresh transaction。`ManifestSamplingCore` 仍不依赖 `BridgeCore`；只有 CLI executable 同时依赖两者，将短暂 package 级 owned bytes capability 交给 `ManifestLiveChunkInspector`。façade 再验 SHA 后调用已有 bounded zstd → wire scanner → generated decode/unknown reject → structural mapper/validator；receipt 只含聚合 count/bytes/SHA，不含 path/object/raw Data，也不能进入 Registry。v1 live 在解压前以 `content-type-rejected` 停止，v2 确认 transport 通过但以 `manifest-decompression-rejected` 停止；两次均无 structure/payload。v3 仅将 zstd 失败细分为 frame/dictionary/window/output/ratio/truncated/trailing/decoder 无值 safe code，不改变 limits，policy `820ad945c5ce247c99f39d03169d275509aac49a5b8199446624c667997914d5`。一次受控 v3 live 返回 `manifest-zstd-window-rejected`，证明当前 CN frame 需要超过 8 MiB 的解压窗口；未进入 wire/mapper 或 payload。v4 仅将 live inspector maximum window 提高到 16 MiB (`windowLog=24`)，fixture/replay default 仍为 8 MiB，C bridge 仍拒绝 log 25；policy `0fd87d77b4e30bcb6b9157fd02f5cc95084eb316f8a10deea627e5cfb23aea2e`。
-- v4 live 在 manifest response 门以 `structure-manifest-response-rejected` 停止，未到 zstd。v5 进一步定位为 `structure-manifest-content-type-rejected`；同时 metadata-only gate 仍将 media type 分类为 `applicationOctetStream`，因此差异只能来自 `;` parameters。v6 只在 structure gate 允许最多 4 个、每个最多 128 bytes 的 printable ASCII parameter，旧 body gate 仍要求无参数 exact type；policy `b0a99e73e2cbc49f211f7eb23a3068edccf04b5586a1008c3a47f9e5c8a04fc9`。
-- v6 live 已通过 response 与 zstd/log24，随后以 `manifest-wire-rejected` 停止，未进入 generated decode/mapper。v7 仅将 wire 原因细分为 `schema-drift / invalid-wire / resource-limit`，不改 fixed schema 或任何 budget；policy `28ef671cdbaa67bb91242d8d7699e5158c031ce0326f04d6e2498355307d8332`。
-- v7 live 确认为 `manifest-wire-schema-drift`。v8 只增加首个 drift 的 fixed message kind + field number + wire type 无值诊断，不跳过未知字段、不运行 generated decoder；policy `70f8ab8689c1af6c2a1ba6319c9f16632c81149637c27f9ce57101d322db134b`。
-- v8 live 定位到 `chunkInfo` field `7` / wire type `2`。pinned YAAGL main 与另一个活跃 MIT Sophon 实现均未定义该字段，因此 v9 仍不接受它；仅在失败路径统计该 field 的 occurrence count、min/max byte length 和 `lowerHex/upperHex/printableASCII/binary/mixed` 分类，不输出值或哈希；policy `9acae25d3980ee16e67ae6cf2bbbe773c7706a7129da641b80ba34d87b5ee701`。
-- v9 live 观测到 field 7 共 `107,480` 次、全部为 32-byte lowercase hex，且容忍该字段后无其他 schema drift。v10 将 profile revision 升为 `2`、baseline 升为 `mgb-observed-cn-sophon-protobuf-structural-v2`，在本地 proto 中以 `opaque_hash` field 7 保留该 claim；v1 要求字段缺失，v2 要求每个 chunk 有严格 32 位小写 hex。该值参与 object metadata conflict 检查，但不命名为 MD5/XXHash、不执行 integrity verdict；policy `7ede9ed410cda836ac9ec2a43e2a5c33e7cf82e3d071bb8885dbf3ccccc5d382`。
-- 一次受控 v10 live 完整通过 zstd → wire scanner → generated decode/unknown reject → structural mapper/validator：compressed `8,521,303` bytes / SHA `ca70fab4…04c82`，decompressed `15,913,977` bytes / SHA `e5b3a018cf7db0901bdf4d85c3aabfec10612e0d5d9da77c9a9505c05eb96fea`；2,673 files、0 directories、107,480 references、107,325 unique objects。target installed bytes `124,827,264,431`，referenced compressed bytes `121,314,849,412`，unique object bytes `121,185,381,917`。receipt 不含 path/object/field7 value，Data 已释放，未进 Registry、未请求 payload。
-- `plan-chunk-origin-cn` 先以 policy `56b6b2f1…73ca` 确认 chunk CDN safe origin 为 `https://autopatchcn.yuanshen.com`、5 层路径与 path SHA `50e6250f…d2eb`。随后 `sample-one-chunk-payload-cn` 以 policy `36e23a25…5f6d0` 只选压缩体积最小的唯一 object，严格执行 branches→getBuild→manifest→one chunk 四个 GET。成功对 21-byte chunk 验证压缩 MD5、zstd 大小和解压后 MD5，再以 SHA-256 `8a1c5ac944823490b4879b551f5862fe3718e96738f7f4e29490c280391b5391` 提交到私有 CAS。未解包成游戏文件、未请求第二个 chunk。
-- descriptor pin 只证明调用方预先信任的精确 bytes，不是官方签名；same-uid mutation、ACL 与当前二次 snapshot 的峰值内存仍是后续加固项。zstd、wire receipt、structural mapper 和 file loader 都不是已验证国服 profile，也不能单独进入 Registry。production endpoint JSON/branch-build-patch full decoder、`ObservedEndpointProfile`、cache/live 接线尚未实现；`EvidenceGatedManifestAdapter` 继续失败关闭且不会触网。
-- SwiftProtobuf `1.38.1` 通过唯一的 `SwiftProtobufPlugin` 构建门生成 internal chunk/ldiff wire 类型；目前只验证 synthetic binary round-trip、unknown field 保留和 depth limit，不声称已实现 production semantic mapper 或 endpoint materialization。
-- staging 调用方必须提供当前用户拥有、严格 `0700`、绝对规范且所有祖先均非 symlink 的可信私有 parent；macOS 的 `/var` 别名需先经 `realpath` 解析为 `/private/var`。
+> **尚未完成 Apple 公证**
+>
+> 首次打开前，请核对 [Release](https://github.com/huaye37/HoYoBridge/releases) 来源和对应 ZIP 的 SHA-256。若尝试打开后仅提示开发者无法验证，且你信任该版本，可在「系统设置 → 隐私与安全性」中仅对星桥选择「仍要打开」。如果摘要不符，或系统提示文件已损坏、会损害电脑，请不要放行，重新获取安装包。无需移除隔离属性或全局关闭安全保护。[Apple 的说明](https://support.apple.com/zh-cn/102445)
+>
+> **管理国服与国际服官服，不支持 B 服等渠道服。国际服的官方下载信息已验证，完整安装、启动与登录仍待逐款实测；崩坏 3 此轮国际版为欧美客户端。**
 
-## 运行
+## 特点
 
-```bash
-./script/build_and_run.sh
-env -u PROTOC_PATH swift build
-env -u PROTOC_PATH swift test
-env -u PROTOC_PATH swift build --product bridge-manifest-sample
-.build/debug/bridge-manifest-sample plan
-swift run bridge-probe
-swift run bridge-probe --json
-swift run bridge-catalog validate Catalogs/development-catalog.json
+- **按游戏独立安装：** 四款游戏分别管理目录与任务，不捆绑下载。
+- **以游戏为主的界面：** 独立封面、明确的主操作按钮、任务进度和错误说明。
+- **减少环境配置：** 启动器按需下载并准备固定兼容组件，不要求玩家安装 Docker、Python 或 Steam 客户端。
+- **安装位置可控：** 提供本地推荐路径，也可选择其他目录或外置硬盘。
+- **实验功能自选：** 120 FPS 目标与 Metal HUD 默认关闭。
+- **启动器内更新：** 在「设置 → 应用更新」检查新版本、阅读中文更新日志，由你确认下载安装。可在游戏运行或下载暂停时检查、下载启动器更新；安装阶段等待游戏退出和下载暂停，保留游戏文件与续传记录。
+- **国服／国际服分开管理：** 同一游戏的不同客户端分别保存目录、任务和运行环境，可同时安装。
+- **下载与游玩互不占用入口：** 下载其他客户端时，可启动已经安装好的游戏；正在安装、更新或修复的客户端不能同时启动。
+- **占用与清理：** 显示当前客户端的游戏／已下载文件大小；下错且未完成的首次下载可取消并清理。
+
+星桥与米哈游、HoYoverse、Apple 或 CodeWeavers 无官方隶属或合作关系。
+
+## 游戏支持情况
+
+“曾经进入游戏”与“当前安装、更新、恢复流程全部验收”是不同状态。
+
+| 游戏（国服） | 安装方式 | 当前验证范围 |
+| --- | --- | --- |
+| 原神 | 后台官方引擎适配器 | 用户已确认国服 7.2.0 可正常游玩；全新安装与后续版本更新仍分别验收 |
+| 崩坏：星穹铁道 | 后台官方引擎适配器 | 用户已确认国服 4.7.0 可正常游玩，并有 PS5 蓝牙手柄反馈；全新安装与后续版本更新仍分别验收 |
+| 绝区零 | 后台官方引擎适配器 | 已有用户测试反馈；新适配器的完整安装与更新链路仍待单独验收 |
+| 崩坏 3 | 后台官方引擎适配器 | 新适配器已完成完整下载、独立文件校验及暂停／重启续传测试；后续版本维护仍需验证 |
+
+四款游戏统一接入后台官方引擎，提供检查更新、更新、校验修复、目录关联与卸载入口。崩坏 3 已通过真实卸载测试，其他游戏尚未逐款卸载验收。窗口、手柄和性能表现不能在四款游戏间相互推定。
+
+上述可游玩版本由用户于 2026 年 11 月 15 日确认；本轮环境为 Apple M5 Pro、macOS 27.3、CrossOver Wine 11.0-1 + DXMT 0.80。国际服已接入官方下载信息与独立管理，尚不列为已验证可玩；崩坏 3 国际服目前指欧美客户端。
+
+每款游戏标题旁可选择「国服／国际服」，分别保存目录、下载进度、更新状态和运行环境。已有国服路径保持原位，新国际服默认使用带 `Global` 后缀的独立目录；不能把两套客户端关联到同一个或相互包含的目录。全屏／窗口与启动分辨率仍为启动器共用设置，游戏内画质、语言和登录状态由各客户端独立保存。
+
+主页显示当前客户端的游戏占用，首次下载未完成时显示已下载文件占用；下载中数值为扫描时快照，可从菜单重新统计。未完成的首次下载可在「… → 取消下载并清理文件」中确认清理，更新／修复任务不会进入这个入口。官方服务删除的下载文件无法恢复，遗留文件可移入废纸篓时会保留恢复机会；清空废纸篓后才能释放对应空间。
+
+## 系统要求
+
+- **芯片：** Apple Silicon，当前不面向 Intel Mac。
+- **系统：** 应用要求 macOS 26 或更新版本，项目适配范围为 macOS 26/27；测试版系统可能出现额外兼容问题。
+- **Rosetta：** 兼容环境运行所需；应用会检查，缺失时提供安装指引。
+- **空间：** 按所选游戏资源大小预检，另外需要运行环境、下载缓存和更新临时空间，不能只预留游戏最终占用。
+- **网络：** 首次安装和更新需要访问官方资源服务。
+
+当前固定组合为 **CrossOver Wine 11.0-1 + DXMT 0.80 + Steam 兼容组件**。兼容组件不是 Steam 客户端，不要求 Steam 账号。目前不支持任意替换 Wine；GPTK 不在产品提供的运行路线中。
+
+## 安装与使用
+
+### 获取应用
+
+前往 [最新 Release](https://github.com/huaye37/HoYoBridge/releases/latest)，在页面底部 **Assets** 选择发行说明中推荐的安装包，解压后将 `HoYoBridge.app` 拖入「应用程序」。**当前使用 `HoYoBridge-macOS-arm64.zip` 轻量包**；启动器内更新自动下载对应包。普通用户无需克隆源码或自行编译。
+
+每个新版本都直接发布到 **GitHub Releases**，提供安装包、SHA-256 校验文件和中文版本日志，不再标记 Pre-release。发布日志列出新增功能、改进与修复、升级方式及已知问题；历史版本保留在 [全部 Releases](https://github.com/huaye37/HoYoBridge/releases)。Release 分类不改变签名状态：当前应用仍未完成 Apple 公证。
+
+附件文件名如下（`Source code` 是源码，不是应用安装包）：
+
+```text
+HoYoBridge-macOS-arm64.zip
+HoYoBridge-macOS-arm64.zip.sha256
 ```
 
-Codex 桌面端的 `Run` 操作也已绑定同一脚本；脚本会构建并启动
-`dist/MacGameBridge.app`。当前已安装的国服客户端可从应用内启动；兼容运行时资产已随开发 `.app` 打包并可自动准备。游戏安装任务也已接入界面，并从 `.app` Resources 内调用固定 Python 3.11、YAAGL `ca78abc`、Protobuf/Zstandard/PycURL/psutil 组件，执行容量预检、续传和逐文件校验；离开源码目录后不再要求用户安装 Python 或 YAAGL。正式签名分发、这些运行时二进制的完整第三方许可审计和全新 Mac 实机验收尚未完成，因此开发构建仍不能直接当成公开发行成品。
+取得可信发行包后，在两个文件所在目录检查下载完整性：
 
-主游戏页会根据当前状态把同一个主按钮切换为“安装游戏”“继续安装”“准备并启动”或“启动游戏”。开始安装时会同时准备 CrossOver/DXMT Prefix；用户选择的游戏目录会持久保存并由启动器继续使用，不再要求安装完后手工重新定位。已安装游戏执行更新或校验前会先在同一 APFS 卷创建 clone-on-write 备份；界面可以把当前目录与备份原子交换，回滚后仍保留刚替换下来的版本。
+```bash
+shasum -a 256 -c HoYoBridge-macOS-arm64.zip.sha256
+```
 
-产品待办见 [docs/PRODUCT_TODO.md](docs/PRODUCT_TODO.md)，项目需求边界见 [docs/PRODUCT_BOUNDARIES.md](docs/PRODUCT_BOUNDARIES.md)，架构方向见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，当前进度见 [docs/STATUS.md](docs/STATUS.md)。网络下载边界见 [docs/NETWORK_DOWNLOADS.md](docs/NETWORK_DOWNLOADS.md)，安全解压策略见 [docs/SAFE_EXTRACTION.md](docs/SAFE_EXTRACTION.md)，staging 写入事务见 [docs/STAGING_EXTRACTION.md](docs/STAGING_EXTRACTION.md)，版本化 runtime store 见 [docs/RUNTIME_STORE.md](docs/RUNTIME_STORE.md)，激活身份见 [docs/RUNTIME_ACTIVATION.md](docs/RUNTIME_ACTIVATION.md)，归档后端决策见 [docs/ARCHIVE_BACKEND.md](docs/ARCHIVE_BACKEND.md)，国服只读资源协议契约见 [docs/MANIFEST_ADAPTER.md](docs/MANIFEST_ADAPTER.md)。
+旧版本若提供多种附件，校验文件名必须与实际下载的 ZIP 完全对应，不要混用不同版本或不同包的摘要。
 
-`Catalogs/development-catalog.json` 是未签名开发样例，故意不包含任何游戏版本配置。它通过结构校验不代表受信任，也不会让启动器宣称当前版本可运行。
+当前应用使用 ad-hoc 完整性签名，尚未完成 Apple 公证。首次打开被系统拦截时，确认来源与文件完整性后，按「系统设置 → 隐私与安全性」提示打开；无需全局关闭系统安全功能。
+
+### 更新启动器
+
+打开「设置 → 应用更新 → 检查更新」，阅读中文日志后确认安装。更新只替换启动器，不重新安装游戏，也不迁移游戏目录或账号环境。自动检查可自行开启，安装仍由你确认。
+
+0.1.12 起，游戏运行时也能检查和下载启动器更新；安装时等待游戏退出及下载暂停，已暂停任务会保留文件和续传记录。仅 v0.1.0 等尚未内置更新源的早期版本需要手动安装一次新版，之后即可在启动器内更新。
+
+### 安装游戏
+
+1. 打开星桥，选择想玩的游戏。
+2. 点击安装，确认推荐位置或选择其他磁盘。
+3. 等待资源下载、校验和兼容环境准备完成。
+4. 点击启动，在游戏内使用自己的账号登录。
+
+四款游戏均提供“使用推荐位置”和“更改位置”选项。下载由后台官方引擎执行，不提供 YAAGL 下载入口或失败回退，应用包不再附带旧 YAAGL/Python 下载器。官方引擎窗口和 Dock 入口由后台模式隐藏；干净机器的完整无感流程仍在验证。
+
+### 推荐安装目录
+
+`~` 表示当前用户的个人文件夹，例如 `/Users/你的用户名`。
+
+```text
+~/Games/HoYoBridge/
+├── Genshin Impact/
+├── StarRail/
+├── ZenlessZoneZero/
+└── HonkaiImpact3/
+```
+
+只下载玩家选择的游戏。兼容环境和应用设置另存于本机应用支持目录。
+
+- 已有安装路径不变，不因项目改名自动搬动文件。
+- 外置硬盘需在安装、更新和运行期间保持连接。
+- NAS 暂不推荐作为默认位置；直接运行、更新和断连恢复需要分别验收。
+- 0.1.14 起，已安装游戏可以从「… → 迁移游戏位置」选择新位置，复制并逐文件校验后，自动切换启动路径并关联官方更新服务。四款游戏的国服／国际服分别处理，原副本不自动删除；确认新位置正常后再自行清理原副本。
+- 迁移要求游戏和维护任务停止、目标能容纳完整游戏及 1 GiB 余量。支持取消复制；如果复制完成但更新服务关联失败，可点击「完成迁移关联」重试，不必重新复制。迁移期间启动器更新安装会等待。通用缓存清理尚未提供。
+- 0.1.16 修复 SMB 网络盘在复制校验完成后仍迁移失败的问题：兼容不支持独占重命名的磁盘，且不覆盖已有同名目录。最后一步失败会保留已校验副本，可用「完成迁移关联」重试。网络盘逐文件校验需要读取整个副本，耗时取决于网络及磁盘速度；完整大体积游戏迁移和迁移后游玩仍需实机确认。
+- 卸载位于游戏管理菜单，会确认实际目录并永久移除游戏安装内容，无法从废纸篓恢复；请先备份目录中的个人文件。兼容环境与其他游戏保留。
+
+## 窗口、分辨率与运行环境
+
+启动器的窗口模式与启动分辨率应用于四款游戏；画质、语言等游戏内设置由各游戏独立管理。实际显示效果取决于游戏及兼容配置。
+
+0.1.12 增加显示器模式、16:10／超宽屏／MacBook 常用尺寸与自定义分辨率。启动先进入可缩放的普通窗口，左上角绿钮负责 macOS 全屏；星铁独立的已保存全屏记录也会按启动器显示设置处理。游戏内部的分辨率菜单仍由游戏自身枚举。
+
+0.1.13 增加「游戏显示器」：内建屏幕与外接显示器分别列出，竖屏标注为不用于游戏，所选屏幕断开时临时回退到其他横屏。分辨率列表按目标屏幕整理，窗口首次居中到该屏；后续拖动与缩放不被重复覆盖。HiDPI 的「当前渲染像素」不等于面板物理分辨率。以上设置在下次启动生效，并非游戏内实时分辨率控制；各游戏自己的可选菜单仍可能不同。
+
+绝区零 3.3 的保护初始化崩溃在 0.1.17 修正了一个已复现的启动顺序问题：先等待本客户端的窗口设置进程及其 Wine 会话正常退出，再由 Steam 兼容入口启动游戏，32 秒后才启动 Win32 窗口辅助程序。原生窗口适配仍立即启用，不更换 Wine、不修改游戏文件或网络。国际服在原配置和隔离环境完成了启动观察；国服及登录后持续游玩仍待确认，不能宣称解决所有闪退。0.1.15 的超时参数本身不足以解决这次故障；此前仅检查包装进程存活的 40 秒观察不能算启动成功。详见[新调查记录](docs/ZZZ_STARTUP_DIAGNOSIS_2026-11-17.md)。
+
+运行环境页列出玩家已确认可正常游玩的原神国服 7.2.0、星穹铁道国服 4.7.0（2026-11-15），不将安装成功视作可玩确认。星铁国服的专用辅助程序改为首次安装或自身升级时授权，后续复用；用途和回滚说明见 [启动辅助程序](docs/STARTUP_HELPER.md)。
+
+### 绝区零存储建议
+
+- **优先安装在 Mac 本机磁盘。** 2026-11-17，用户确认绝区零国际服 3.3.0 迁到本机后可以正常打开；本机读回的启动器为 0.1.17，安装位置也已切换到本机。
+- **不推荐从网络盘游玩绝区零。** 用户反馈当前网络盘环境基本无法正常游玩；这是当前设备与网络组合的实际反馈，不代表所有网络盘必然无法运行。
+- 外置硬盘不能只看容量：建议优先 SSD，并确认接口、线材及实际读写稳定；仅有“外置 SSD”标识不等于体验已经验证。
+- 游戏主页、安装位置选择和迁移窗口均显示该建议，但不禁止选择其他位置。不将“动作游戏所以必然更吃读写”写成已验证的技术原因；本次也未完成磁盘性能对照或登录后持续游玩验收。
+
+新窗口行为和首次系统级辅助程序安装仍待新版实际游玩验收；自动化测试通过不代表所有游戏、显示器和系统组合均已实测。
+
+实验功能需要手动开启：
+
+- **120 FPS 目标：** 默认关闭；为四款游戏设置 DXMT 渲染上限，原神额外尝试解锁。其他游戏仍受自身帧率限制，120 是目标而非保证。
+- **Metal HUD：** 显示图形运行指标，不会自动提高性能。
+
+游戏更新可能改变资源格式和启动条件，不能保证每次更新后无需适配即可启动。出现异常应保留现有目录和日志，不建议首先删除游戏。
+
+## 已知限制
+
+尚待完成的验证与能力：
+
+- 四款游戏经过真实版本更新验收的统一预下载流程。
+- 启动器已开放签名更新源；真实 0.1.4 临时副本的公开包下载、验签、替换和探针重启验证通过，正式设置窗口中的用户升级验收单独记录。
+- 所有运行组件与美术素材的公开分发许可核对。
+- Developer ID 签名、公证和干净 Mac 完整安装验收。
+
+## 问题反馈
+
+**本地排障（开发版）：** 打开「设置 → 本地诊断 → 导出诊断信息…」，选择保存位置。导出的是可直接查看的 JSON，只含软件与系统版本、目录可写状态、固定兼容组件的检查结果，以及最近可识别的后台事件类型；不导出实际文件路径、日志原文、账号或令牌。没有事件会如实留空，不会推断发生了什么。不会自动上传、复制到剪贴板、启动游戏或更改系统设置。是否附到 Issue 由你决定。
+
+**如何读组件结果：** 启动前检查目录、固定版本标记、权限、架构与文件大小；诊断导出还会复算 Wine、DXMT 和 Steam 兼容组件清单内文件的 SHA-256。「带隔离标记」只是文件属性，不等于 macOS 已拒绝启动；摘要通过也不能证明游戏能登录或稳定运行。
+
+若提示已有基础运行环境不完整，启动器不会自动覆盖它。请先看具体组件与诊断结果：权限问题先恢复当前用户的读写或执行权限；文件缺失或摘要不符可从已知正常备份恢复。若没有备份且决定重建，请先退出游戏和星桥，把 `~/Library/Application Support/MacGameBridge/Runtimes/genshin-cn-crossover11-steam` 与 `~/Library/Application Support/MacGameBridge/Prefixes/genshin-cn-crossover11-steam` 中**实际存在的目录**一并移至备份位置，再重新打开并准备环境。此操作会创建新的基础配置；保留备份，不要删除游戏或移动其他客户端的配置。
+
+先查看应用的错误说明和日志入口。反馈请附上：
+
+- Mac 芯片、内存、macOS 版本及是否为测试版系统。
+- 星桥版本、游戏名称与版本、兼容组件版本。
+- 问题阶段：下载、校验、环境准备、启动、登录或游戏内。
+- 复现步骤、错误截图和脱敏后的相关日志片段。
+
+**不要上传密码、验证码、登录令牌、完整账号环境或未经检查的整个日志目录。** 请通过 [Issues](https://github.com/huaye37/HoYoBridge/issues) 反馈。
+
+## 开发与构建
+
+项目使用 SwiftPM，要求 Swift 6.2 工具链及相应 Xcode。应用运行要求与核心包的最低编译平台声明不同。
+
+获取源码并验证：
+
+```bash
+git clone https://github.com/huaye37/HoYoBridge.git
+cd HoYoBridge
+env -u PROTOC_PATH swift build
+env -u PROTOC_PATH swift test
+```
+
+完整离线回归入口：`bash script/check_offline.sh`。它清除真下载、真实卸载、挂载盘和截图等 opt-in 开关，依次构建、校验未签名的开发目录并运行所有测试；首次获取 SwiftPM 构建依赖仍可能需要网络。目录语义通过不等于已签名，也不等于八个客户端均可玩。
+
+`SwiftProtobufPlugin` 是固定代码生成入口，请保留 `env -u PROTOC_PATH`，不要替换为未固定的系统 `protoc`。[CI 参考配置](.github/ci-reference.yml) 暂未启用：当前发布凭证没有工作流写入权限。该配置仅构建与测试，不执行发行打包，也不证明游戏可玩。
+
+准备好打包脚本要求的固定 `LocalRuntimes` 资产后：
+
+```bash
+# 开发构建并打开应用
+bash script/build_and_run.sh
+
+# 本地优化构建，生成测试 ZIP 和 SHA-256（不是 GitHub Release，不上传）
+MGB_BUILD_CONFIGURATION=release bash script/build_and_run.sh --package
+
+# 检查 ZIP 内应用的标识、架构、签名和下载完整性
+bash script/verify_release.sh --local
+
+# 正式分发前额外检查 Gatekeeper 与公证票据
+bash script/verify_release.sh --public
+```
+
+产物为 `dist/HoYoBridge.app` 和 `dist/HoYoBridge-macOS-arm64.zip`。`--public` 不会自动签名或公证，当前 ad-hoc 包不满足正式分发验收。
+
+命令中的 `release` 只是编译优化配置，不代表已上传。当前 GitHub CI 尚未启用，本机执行构建和测试。每个交付版本都发布为普通 GitHub Release，附安装包、SHA-256 和中文日志，并同步经过签名的启动器更新目录；未公证状态与实测范围如实写明。具体步骤见 [自更新发布说明](docs/LAUNCHER_SELF_UPDATE.md)。
+
+功能变更时同步更新本 README 的功能、使用方式和限制；每版细节另外记录在 `docs/releases/v版本号.md`，用于 Release 正文和启动器更新弹窗。
+
+**仅克隆源码不能重现完整发行包：** `LocalRuntimes` 不入库，组件获取来源和可再分发范围仍需完善。打包脚本会关闭正在运行的星桥启动器，不会借此结束游戏进程。
+
+对外名称为「星桥 HoYoBridge」。为兼容已有安装，Swift 包名、可执行文件、内部标识和历史数据目录仍保留 `MacGameBridge`，请勿全局替换。
+
+## 文档与贡献
+
+提交改动前请阅读 [项目规则](AGENTS.md)，说明影响的游戏、复现步骤及验证范围，不提交本机游戏文件、账号环境或日志。
+
+- [当前工作上下文](docs/CURRENT_WORKING_CONTEXT.md)：最近实现和验证记录。
+- [首次发行验收](docs/FIRST_RELEASE_GAPS.md)：发行前缺口与证据。
+- [架构说明](docs/ARCHITECTURE.md)：模块与技术方向。
+- [下载边界](docs/NETWORK_DOWNLOADS.md)、[安全解压](docs/SAFE_EXTRACTION.md)、[运行时存储](docs/RUNTIME_STORE.md)：底层实现。
+- [历史开发说明](docs/README_DEVELOPMENT_HISTORY.md)：旧 README 技术记录，不作为当前兼容性承诺。
+
+## 技术结构
+
+- `Sources/BridgeStatus`：macOS 界面、四游戏状态、安装维护适配、兼容启动和启动器自更新。
+- `Sources/BridgeCore`：资源清单、校验、存储、命令执行及底层能力；保留的清单研究代码不等于当前产品仍使用旧下载器。
+- `script`：本机打包、验证及实验辅助脚本；部分脚本依赖未入库的固定本地资产。
+- `Tests`：自动化测试；测试通过与游戏真实登录、游玩、版本更新验收分别记录。
+- `LICENSES`、`THIRD_PARTY_NOTICES.md`：第三方许可原文及用途、来源说明。
+
+## 借鉴项目与第三方组件
+
+本项目不是下列项目的官方发行版。区分直接依赖、代码／资源复用和历史参考，不将第三方成果声明为本项目原创。
+
+| 项目或来源 | 本项目中的用途 | 许可与说明 |
+| --- | --- | --- |
+| [YAAGL](https://github.com/yaagl/yet-another-anime-game-launcher) | 兼容启动参考、清单 schema、固定 sidecar 中的兼容资产 | 固定提交 `ca78abc29c2fc236261d088c6907d28cab6e9476`；YAAGL 自有代码为 MIT，sidecar 各组件须独立核对；已退出游戏下载主流程 |
+| [anime-game-wine](https://github.com/yaagl/anime-game-wine)、[Wine](https://gitlab.winehq.org/wine/wine) / CodeWeavers | Wine 兼容环境来源与基础 | 固定 Wine CrossOver 11.0-1；不能将 Wine 源码许可等同于整个预编译包或商业 CrossOver 产品的授权 |
+| [DXMT](https://github.com/3Shain/dxmt) | 图形转换，固定 0.80 | 完整预编译组件及其依赖的分发清单仍待核对 |
+| [Jadeite](https://github.com/mkrsym1/jadeite) | 特定游戏启动兼容配置 | 4.1.0，MIT；不保证后续游戏版本兼容 |
+| [genshin-fps-unlock](https://github.com/34736384/genshin-fps-unlock) | 原神帧率目标定位思路及衍生实现 | 参考 `netcore` 分支，MIT；不捆绑上游启动程序 |
+| [Sparkle](https://github.com/sparkle-project/Sparkle) | 启动器自更新 | 2.9.6，MIT |
+| [SwiftProtobuf](https://github.com/apple/swift-protobuf) | Protocol Buffers 编解码和固定代码生成 | 1.38.1，Apache-2.0 及其运行时例外；构建依赖另有许可 |
+| [Zstandard](https://github.com/facebook/zstd) | 底层解压能力 | 1.5.7，采用仓库 BSD 许可文本 |
+| [7-Zip](https://www.7-zip.org/) | 官方安装器解包 | 7zz 21.07，LGPL / unRAR 限制 / BSD，保留完整原文 |
+| [Snap.Hutao 相关讨论](https://github.com/DGP-Studio/Snap.Hutao/issues/2446) / Lightczx | YAAGL 差分清单文件中记录的更早来源 | 间接来源，不是本项目对 Snap.Hutao 整体代码的直接依赖；原始归属注释保留，具体贡献授权仍需核对 |
+
+具体版本、复用位置、许可原文和待核对项见 [第三方声明](THIRD_PARTY_NOTICES.md)。本表不代表所有二进制分发义务已完成。
+
+## 非官方声明、版权与许可
+
+项目自有代码采用 [MIT License](LICENSE)。第三方代码与运行组件遵循各自许可证，详见 [第三方声明](THIRD_PARTY_NOTICES.md)和 [许可文本](LICENSES)。MIT 不授予游戏资源、角色形象、商标或第三方二进制的额外使用权。
+
+1. **独立、非官方项目。** 本项目与米哈游、HoYoverse、Apple、CodeWeavers 及上述开源项目不存在官方隶属、认可、赞助或合作关系；名称仅用于识别支持对象和技术来源。
+2. **游戏权利不转移。** 游戏名称、角色、商标、客户端、图片、音频和其他资源归各自权利人所有。本项目的 MIT 许可证不覆盖这些内容，不提供游戏授权、账号或付费内容。
+3. **美术素材单独处理。** 动态封面来自官方展示接口；仓库还含官方回退图片和以游戏角色为参考生成的图标。公开可下载、经过 AI 生成或附上致谢均不等于取得再分发授权。来源见 [背景记录](docs/LAUNCHER_ARTWORK.md) 和 [图标记录](docs/APP_ICON.md)；授权未确认的素材在公开分发前必须取得适用授权、替换或移除。
+4. **官方服务并非官方集成授权。** 下载由后台官方引擎执行，使用未公开承诺稳定的本地接口；安装器按需从官方 CDN 获取，不捆绑游戏整包。这不意味着米哈游为本项目提供技术支持或批准该集成。
+5. **兼容性和账号后果。** 项目按现状提供，不保证所有版本可用、性能达到特定水平或账号不会受限制。用户仍需遵守相应游戏服务条款；本项目不修改服务器数据、不篡改联机结果、不提供角色能力提升。
+6. **尊重上游许可。** 复制或修改的第三方代码保留归属及许可，依赖按各自许可证处理。尤其不能以 YAAGL 的 MIT 许可替代 Wine、Steam 兼容资产和其他附带组件的各自义务。
+
+权利人如发现归属、素材使用或许可记录有误，可通过 [Issues](https://github.com/huaye37/HoYoBridge/issues) 联系维护者并提供具体文件、权利依据和诉求；维护者核实后更正、替换或移除。**免责声明不能替代授权，也不能消除应承担的责任。**

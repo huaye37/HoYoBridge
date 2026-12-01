@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 enum GameInstallationState: Equatable {
@@ -6,6 +7,7 @@ enum GameInstallationState: Equatable {
   case installed(version: String?)
   case notInstalled
   case resumable
+  case recoveryRequired
   case installing(GameInstallationProgress)
   case cancelling
   case unavailable(String)
@@ -89,50 +91,77 @@ final class GameInstallationService: ObservableObject {
   @Published private(set) var backupState: GameBackupState = .none
   @Published private(set) var targetURL: URL
   @Published private(set) var latestLogURL: URL?
+  @Published private(set) var storageProgress: GameMigrationProgress?
+  @Published private(set) var storageMessage: String?
+  @Published private(set) var retainedGameURL: URL?
+
+  var isStorageBusy: Bool { storageProgress != nil }
+  var canChangeStorage: Bool {
+    installationTask == nil && backupOperationTask == nil && !isStorageBusy
+  }
 
   private var installationTask: Task<Void, Never>?
   private var updateCheckTask: Task<Void, Never>?
   private var backupOperationTask: Task<Void, Never>?
   private var backupWorker: Task<GameBackupSnapshot, Error>?
   private var process: Process?
+  private var processStopTask: Task<Void, Never>?
   private var checkedInstallationIdentity: String?
+  private var migrationWorker: Task<URL, Error>?
+  private var operationLock: GameDownloadLock?
+  private var updateCheckID: UUID?
+  private let defaults: UserDefaults
+  private let automaticallyChecksForUpdates: Bool
+  private let installerToolchain: GameInstallerToolchain?
+  private let logDirectory: URL?
 
-  init() {
-    targetURL = GameInstallLocationPreference.load() ?? Self.defaultTargetURL
+  init(
+    defaults: UserDefaults = .standard, automaticallyChecksForUpdates: Bool = true,
+    installerToolchain: GameInstallerToolchain? = nil, logDirectory: URL? = nil
+  ) {
+    self.defaults = defaults
+    self.automaticallyChecksForUpdates = automaticallyChecksForUpdates
+    self.installerToolchain = installerToolchain
+    self.logDirectory = logDirectory
+    targetURL = GameInstallLocationPreference.load(defaults: defaults) ?? Self.defaultTargetURL
     refresh()
   }
 
   func refresh(selectedLocation: InstallVolumeSelection? = nil) {
-    guard installationTask == nil else { return }
-    targetURL = Self.targetURL(for: selectedLocation)
-    let executable = targetURL.appending(path: "YuanShen.exe")
-    let marker = targetURL.appending(path: ".mgb-managed-cn-download")
-
-    if FileManager.default.fileExists(atPath: executable.path) {
-      GameInstallLocationPreference.save(targetURL)
-      let version = Self.installedVersion(at: marker) ?? Self.configuredVersion(at: targetURL)
-      state = .installed(version: version)
-      if backupOperationTask == nil, backupWorker == nil {
-        backupState =
-          GameAPFSBackupManager.loadBackup(for: targetURL)
-          .map(GameBackupState.available) ?? .none
-      }
-      if let version {
+    guard canChangeStorage else { return }
+    targetURL = Self.targetURL(
+      for: selectedLocation, savedRoot: GameInstallLocationPreference.load(defaults: defaults))
+    if GameDownloadLock.isBusy(game: targetURL) {
+      cancelUpdateCheck()
+      state = .unavailable(GameDownloadLockError.busy.localizedDescription)
+      return
+    }
+    backupState =
+      GameAPFSBackupManager.loadBackup(for: targetURL)
+      .map(GameBackupState.available) ?? .none
+    let recordedState = GameInstallationRecord.state(at: targetURL)
+    if case .installed(let version) = recordedState {
+      GameInstallLocationPreference.save(targetURL, defaults: defaults)
+      state = recordedState
+      if let version, automaticallyChecksForUpdates {
         checkForUpdates(installedVersion: version)
       }
       return
     }
-    updateCheckTask?.cancel()
-    updateCheckTask = nil
-    checkedInstallationIdentity = nil
-    updateState = .idle
-    backupState = .none
-    if Self.markerState(at: marker) == "downloading" {
-      state = .resumable
+    cancelUpdateCheck()
+    if targetURL.path.hasPrefix("/Volumes/"),
+      (try? InstallVolumeProbe.inspect(
+        targetURL.deletingLastPathComponent(), isDefaultPreview: false)) == nil
+    {
+      state = .failed("安装磁盘未连接或目录不可访问。请重新连接磁盘；原安装路径已保留，不会改装到内置磁盘。")
+      return
+    }
+    if recordedState == .resumable || recordedState == .recoveryRequired {
+      state = recordedState
       return
     }
     do {
-      _ = try Self.resolveToolchain()
+      _ = try installerToolchain ?? Self.resolveToolchain()
       state = .notInstalled
     } catch {
       state = .unavailable("此构建尚未包含可独立分发的下载组件")
@@ -140,20 +169,33 @@ final class GameInstallationService: ObservableObject {
   }
 
   func startOrResume(selectedLocation: InstallVolumeSelection?) {
-    guard installationTask == nil, backupOperationTask == nil else { return }
-    updateCheckTask?.cancel()
-    updateCheckTask = nil
-    checkedInstallationIdentity = nil
-    targetURL = Self.targetURL(for: selectedLocation)
-    let previouslyInstalledVersion =
-      Self.installedVersion(
-        at: targetURL.appending(path: ".mgb-managed-cn-download")
-      ) ?? Self.configuredVersion(at: targetURL)
-    let hadInstalledGame = FileManager.default.fileExists(
-      atPath: targetURL.appending(path: "YuanShen.exe").path)
-    let markerState = Self.markerState(
-      at: targetURL.appending(path: ".mgb-managed-cn-download"))
-    if !hadInstalledGame, markerState != "downloading" {
+    guard canChangeStorage else { return }
+    cancelUpdateCheck()
+    storageMessage = nil
+    targetURL = Self.targetURL(
+      for: selectedLocation, savedRoot: GameInstallLocationPreference.load(defaults: defaults))
+    let previousState = GameInstallationRecord.state(at: targetURL)
+    let hadInstalledGame = GameInstallationRecord.isInstalled(at: targetURL)
+    if targetURL.path.hasPrefix("/Volumes/"),
+      (try? InstallVolumeProbe.inspect(
+        targetURL.deletingLastPathComponent(), isDefaultPreview: false)) == nil
+    {
+      state = .failed("安装磁盘不可访问，请先重新连接；没有创建或修改游戏文件。")
+      return
+    }
+    if hadInstalledGame {
+      do {
+        let volume = try InstallVolumeProbe.inspect(targetURL, isDefaultPreview: false)
+        guard volume.isWritable, volume.supportsCloning, !volume.isNetwork else {
+          storageMessage = volume.storageAdvice
+          return
+        }
+      } catch {
+        storageMessage = "游戏目录不可访问，请检查磁盘连接。"
+        return
+      }
+    }
+    if previousState == .notInstalled {
       do {
         let container = selectedLocation?.url ?? targetURL.deletingLastPathComponent()
         switch try Self.liveInitialInstallReadiness(at: container) {
@@ -172,7 +214,8 @@ final class GameInstallationService: ObservableObject {
         return
       }
     }
-    GameInstallLocationPreference.save(targetURL)
+    guard acquireOperationLock() else { return }
+    GameInstallLocationPreference.save(targetURL, defaults: defaults)
     state = .installing(
       GameInstallationProgress(
         fraction: 0,
@@ -184,7 +227,13 @@ final class GameInstallationService: ObservableObject {
 
     installationTask = Task { [weak self] in
       guard let self else { return }
+      defer {
+        processStopTask = nil
+        operationLock = nil
+        installationTask = nil
+      }
       do {
+        try Task.checkCancellation()
         if hadInstalledGame {
           backupState = .creating
           let gameURL = targetURL
@@ -206,10 +255,17 @@ final class GameInstallationService: ObservableObject {
             backupState = .failed("无法创建更新前安全备份")
             throw GameInstallationServiceError.backupFailed
           }
+          try GameStorageManager.prepareManagedMarker(at: targetURL)
+        } else {
+          // Resuming must never replace the last good rollback point with partial files.
+          backupState =
+            GameAPFSBackupManager.loadBackup(for: targetURL)
+            .map(GameBackupState.available) ?? .none
         }
 
-        let toolchain = try Self.resolveToolchain()
-        let logURL = try Self.makeLogURL()
+        try Task.checkCancellation()
+        let toolchain = try installerToolchain ?? Self.resolveToolchain()
+        let logURL = try Self.makeLogURL(directory: logDirectory)
         latestLogURL = logURL
         let logHandle = try FileHandle(forWritingTo: logURL)
         defer { try? logHandle.close() }
@@ -221,10 +277,21 @@ final class GameInstallationService: ObservableObject {
           toolchain.script.path,
           "--target", targetURL.path,
           "--workers", "4",
+          "--operation-lock-stdin",
         ]
         child.environment = Self.toolchainEnvironment(toolchain)
         child.standardOutput = pipe
         child.standardError = pipe
+        child.standardInput = operationLock?.handle
+        try Task.checkCancellation()
+        // Persist before launching any writer, including a process that later crashes.
+        if previousState == .notInstalled,
+          FileManager.default.fileExists(atPath: targetURL.path),
+          try !FileManager.default.contentsOfDirectory(atPath: targetURL.path).isEmpty
+        {
+          throw GameInstallationServiceError.installerFailed
+        }
+        try GameInstallationRecord.begin(at: targetURL)
         try child.run()
         process = child
 
@@ -241,43 +308,32 @@ final class GameInstallationService: ObservableObject {
             completedVersion = version
           }
         }
-        child.waitUntilExit()
+        await Self.waitForExit(child)
         process = nil
         try Task.checkCancellation()
 
-        guard child.terminationStatus == 0,
-          FileManager.default.fileExists(
-            atPath: targetURL.appending(path: "YuanShen.exe").path)
+        guard child.terminationStatus == 0, let completedVersion,
+          completedVersion == GameInstallationRecord.completedVersion(at: targetURL)
         else {
           throw GameInstallationServiceError.installerFailed
         }
         state = .installed(version: completedVersion)
-        if let completedVersion {
-          updateState = .current(version: completedVersion)
-          checkedInstallationIdentity = Self.installationIdentity(
-            targetURL: targetURL,
-            version: completedVersion
-          )
-        }
+        updateState = .current(version: completedVersion)
+        checkedInstallationIdentity = Self.installationIdentity(
+          targetURL: targetURL, version: completedVersion)
       } catch is CancellationError {
-        process?.interrupt()
-        process = nil
-        state = hadInstalledGame ? .installed(version: previouslyInstalledVersion) : .resumable
+        await stopInstaller()
+        state = GameInstallationRecord.state(at: targetURL)
+        storageMessage = "任务已停止，没有删除已有文件或安全备份。继续时会重新核对文件。"
       } catch {
-        process?.interrupt()
-        process = nil
-        if hadInstalledGame {
-          state = .installed(version: previouslyInstalledVersion)
-          if case .failed = backupState {
-            updateState = .failed("安全备份创建失败，更新尚未开始")
-          } else {
-            updateState = .failed("更新或校验没有完成，现有版本仍可启动")
-          }
+        await stopInstaller()
+        state = GameInstallationRecord.state(at: targetURL)
+        if case .installed = state {
+          storageMessage = "更新任务未完成；磁盘记录仍为完整版本。请查看安装日志后重试。"
         } else {
-          state = .failed("安装没有完成，可以稍后继续")
+          storageMessage = "更新或校验未完成，暂不能启动。可以继续修复，或在“备份与回滚”恢复旧版本；详情见安装日志。"
         }
       }
-      installationTask = nil
     }
   }
 
@@ -296,16 +352,57 @@ final class GameInstallationService: ObservableObject {
     if installationTask != nil {
       state = .cancelling
     }
-    process?.interrupt()
+    requestProcessStop()
     backupWorker?.cancel()
     backupOperationTask?.cancel()
     installationTask?.cancel()
   }
 
+  private func acquireOperationLock() -> Bool {
+    do {
+      operationLock = try GameDownloadLock(game: targetURL)
+      return true
+    } catch {
+      storageMessage = error.localizedDescription
+      return false
+    }
+  }
+
+  private func stopInstaller() async {
+    requestProcessStop()
+    await processStopTask?.value
+    process = nil
+    processStopTask = nil
+  }
+
+  private func requestProcessStop() {
+    guard let child = process, processStopTask == nil else { return }
+    if child.isRunning { child.interrupt() }
+    // Start independently of stdout reads: a silent/stalled writer must also stop.
+    processStopTask = Task { await Self.waitForExit(child, stopping: true) }
+  }
+
+  nonisolated static func waitForExit(_ child: Process, stopping: Bool = false) async {
+    // A cancelled UI task must still reap its own writer before enabling rollback.
+    await Task.detached(priority: .utility) {
+      let deadline = Date().addingTimeInterval(10)
+      var forced = false
+      while child.isRunning {
+        if stopping, !forced, Date() >= deadline {
+          kill(child.processIdentifier, SIGKILL)
+          forced = true
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      child.waitUntilExit()
+    }.value
+  }
+
   func createSafetyBackup() {
-    guard installationTask == nil, backupOperationTask == nil,
+    guard canChangeStorage,
       case .installed = state
     else { return }
+    guard acquireOperationLock() else { return }
     let gameURL = targetURL
     backupState = .creating
     backupOperationTask = Task { [weak self] in
@@ -325,14 +422,16 @@ final class GameInstallationService: ObservableObject {
       }
       backupWorker = nil
       backupOperationTask = nil
+      operationLock = nil
     }
   }
 
   func rollbackToBackup() {
-    guard installationTask == nil, backupOperationTask == nil,
-      case .installed = state,
-      case .available = backupState
+    guard canChangeStorage,
+      case .available(let snapshot) = backupState, snapshot.isRestorable
     else { return }
+    guard acquireOperationLock() else { return }
+    cancelUpdateCheck()
     let gameURL = targetURL
     backupState = .restoring
     backupOperationTask = Task { [weak self] in
@@ -343,20 +442,22 @@ final class GameInstallationService: ObservableObject {
       backupWorker = worker
       do {
         let snapshot = try await worker.value
-        let version =
-          Self.installedVersion(at: gameURL.appending(path: ".mgb-managed-cn-download"))
-          ?? Self.configuredVersion(at: gameURL)
-        state = .installed(version: version)
+        state = GameInstallationRecord.state(at: gameURL)
         updateState = .idle
         checkedInstallationIdentity = nil
         backupState = .available(snapshot)
+        storageMessage = "已恢复备份。替换下来的目录仍保留；未完成的更新不能作为可启动回滚点。旧版本能否登录仍取决于服务器要求。"
       } catch is CancellationError {
-        refresh()
+        state = GameInstallationRecord.state(at: gameURL)
+        backupState =
+          GameAPFSBackupManager.loadBackup(for: gameURL)
+          .map(GameBackupState.available) ?? .none
       } catch {
         backupState = .failed("回滚没有完成，当前游戏目录未切换")
       }
       backupWorker = nil
       backupOperationTask = nil
+      operationLock = nil
     }
   }
 
@@ -369,64 +470,130 @@ final class GameInstallationService: ObservableObject {
     NSWorkspace.shared.open(latestLogURL)
   }
 
-  private static let defaultTargetURL = FileManager.default.homeDirectoryForCurrentUser
-    .appending(path: "Games/MacGameBridge/Genshin Impact", directoryHint: .isDirectory)
+  private static let defaultTargetURL = MiHoYoGame.genshin.defaultDirectory
 
-  private static func targetURL(for selection: InstallVolumeSelection?) -> URL {
+  static func targetURL(
+    for selection: InstallVolumeSelection?, savedRoot: URL? = GameInstallLocationPreference.load()
+  ) -> URL {
     guard let selection else {
-      return GameInstallLocationPreference.load() ?? defaultTargetURL
+      return savedRoot ?? defaultTargetURL
     }
-    guard !selection.isDefaultPreview else { return defaultTargetURL }
+    guard !selection.isDefaultPreview else { return savedRoot ?? defaultTargetURL }
+    if let saved = savedRoot,
+      saved.deletingLastPathComponent().standardizedFileURL == selection.url.standardizedFileURL
+    {
+      return saved
+    }
     return selection.url.appending(path: "Genshin Impact", directoryHint: .isDirectory)
   }
 
-  private static func markerState(at url: URL) -> String? {
-    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-    return text.split(separator: "\n").first(where: { $0.hasPrefix("state=") })
-      .map { String($0.dropFirst("state=".count)) }
+  func chooseNewLocation(_ container: URL) {
+    guard canChangeStorage else { return }
+    do {
+      let volume = try InstallVolumeProbe.inspect(container, isDefaultPreview: false)
+      guard volume.isWritable else { throw GameStorageError.readOnly }
+      let target = container.appending(path: "Genshin Impact", directoryHint: .isDirectory)
+      GameInstallLocationPreference.save(target, defaults: defaults)
+      storageMessage = nil
+      refresh()
+    } catch {
+      storageMessage = error.localizedDescription
+    }
   }
 
-  private static func installedVersion(at url: URL) -> String? {
-    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-    return text.split(separator: "\n").first(where: { $0.hasPrefix("version=") })
-      .map { String($0.dropFirst("version=".count)) }
+  func locateExistingGame(_ url: URL) {
+    guard canChangeStorage else { return }
+    do {
+      let game = try GameStorageManager.recognize(url)
+      GameInstallLocationPreference.save(game, defaults: defaults)
+      storageMessage = "已关联游戏目录，不会重新下载。目录识别不代表文件完整；可在支持备份的磁盘上执行校验修复。"
+      refresh()
+    } catch {
+      storageMessage = "无法识别此目录。请选择包含 YuanShen.exe 和 YuanShen_Data 的国服游戏文件夹。"
+    }
   }
 
-  private static func configuredVersion(at targetURL: URL) -> String? {
-    let config = targetURL.appending(path: "config.ini")
-    guard let text = try? String(contentsOf: config, encoding: .utf8) else { return nil }
-    return text.split(separator: "\n")
-      .first(where: { $0.hasPrefix("game_version=") })
-      .map { String($0.dropFirst("game_version=".count)) }
+  func migrateGame(to container: URL) {
+    guard canChangeStorage, case .installed = state else { return }
+    guard acquireOperationLock() else { return }
+    let source = targetURL
+    storageMessage = nil
+    storageProgress = .init(completedBytes: 0, totalBytes: 0, phase: "准备迁移")
+    cancelUpdateCheck()
+    let worker = Task.detached(priority: .utility) { [self] in
+      try await GameStorageManager.migrate(source: source, to: container) { progress in
+        await self.setStorageProgress(progress)
+      }
+    }
+    migrationWorker = worker
+    Task {
+      do {
+        let destination = try await worker.value
+        GameInstallLocationPreference.save(destination, defaults: defaults)
+        retainedGameURL = source
+        storageMessage =
+          "复制与逐文件 SHA-256 校验完成，启动路径已切换。原游戏、旧下载缓存和旧备份仍保留；确认新位置可玩后，可在 Finder 中清理原副本以释放空间。"
+      } catch is CancellationError {
+        storageMessage = "迁移已取消，启动路径和原游戏未改变。"
+      } catch {
+        storageMessage = "迁移未完成，启动路径和原游戏未改变。\(error.localizedDescription)"
+      }
+      migrationWorker = nil
+      storageProgress = nil
+      operationLock = nil
+      refresh()
+    }
+  }
+
+  func cancelMigration() {
+    migrationWorker?.cancel()
+  }
+
+  private func setStorageProgress(_ progress: GameMigrationProgress) {
+    storageProgress = progress
+  }
+
+  private func cancelUpdateCheck() {
+    updateCheckID = nil
+    updateCheckTask?.cancel()
+    updateCheckTask = nil
+    checkedInstallationIdentity = nil
+    updateState = .idle
   }
 
   private func checkForUpdates(installedVersion: String) {
     let identity = Self.installationIdentity(targetURL: targetURL, version: installedVersion)
     guard updateCheckTask == nil, checkedInstallationIdentity != identity else { return }
     checkedInstallationIdentity = identity
+    let requestID = UUID()
+    updateCheckID = requestID
     updateState = .checking
     let checkedTarget = targetURL
     updateCheckTask = Task { [weak self] in
       guard let self else { return }
-      defer { updateCheckTask = nil }
+      defer {
+        if updateCheckID == requestID { updateCheckTask = nil }
+      }
       do {
         let toolchain = try Self.resolveToolchain()
         let availableVersion = try await Task.detached(priority: .utility) {
           try Self.fetchAvailableVersion(toolchain: toolchain, targetURL: checkedTarget)
         }.value
         try Task.checkCancellation()
-        guard targetURL == checkedTarget else { return }
+        guard targetURL == checkedTarget, updateCheckID == requestID,
+          case .installed = state
+        else { return }
         if availableVersion == installedVersion {
           updateState = .current(version: installedVersion)
         } else {
           updateState = .available(installed: installedVersion, target: availableVersion)
         }
       } catch is CancellationError {
-        if targetURL == checkedTarget {
+        if targetURL == checkedTarget, updateCheckID == requestID {
           updateState = .idle
         }
       } catch {
-        if targetURL == checkedTarget {
+        if targetURL == checkedTarget, updateCheckID == requestID {
           updateState = .failed("暂时无法检查新版本，现有游戏不受影响")
         }
       }
@@ -489,7 +656,7 @@ final class GameInstallationService: ObservableObject {
     var existingDirectory = containerURL.standardizedFileURL
     while !FileManager.default.fileExists(atPath: existingDirectory.path) {
       let parent = existingDirectory.deletingLastPathComponent()
-      guard parent.path != existingDirectory.path else {
+      guard parent.path != existingDirectory.path, parent.path != "/Volumes" else {
         throw InstallVolumeProbeError.unavailable
       }
       existingDirectory = parent
@@ -570,16 +737,18 @@ final class GameInstallationService: ObservableObject {
     throw GameInstallationServiceError.toolchainUnavailable
   }
 
-  private static func makeLogURL() throws -> URL {
-    let directory = FileManager.default.homeDirectoryForCurrentUser.appending(
-      path: "Library/Logs/MacGameBridge",
-      directoryHint: .isDirectory
-    )
+  private static func makeLogURL(directory: URL? = nil) throws -> URL {
+    let directory =
+      directory
+      ?? FileManager.default.homeDirectoryForCurrentUser.appending(
+        path: "Library/Logs/MacGameBridge",
+        directoryHint: .isDirectory
+      )
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyyMMdd-HHmmss"
     let url = directory.appending(
-      path: "installer-\(formatter.string(from: Date())).log"
+      path: "installer-\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8)).log"
     )
     guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
       throw GameInstallationServiceError.logUnavailable

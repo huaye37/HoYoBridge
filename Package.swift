@@ -15,6 +15,7 @@ let package = Package(
     .executable(name: "MacGameBridge", targets: ["BridgeStatus"]),
   ],
   dependencies: [
+    .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6"),
     .package(
       url: "https://github.com/apple/swift-protobuf.git",
       exact: "1.38.1"
@@ -47,7 +48,11 @@ let package = Package(
       name: "BridgeManifestSample",
       dependencies: ["ManifestSamplingCore", "BridgeCore"]
     ),
-    .executableTarget(name: "BridgeStatus", dependencies: ["BridgeCore"]),
+    .executableTarget(
+      name: "BridgeStatus", dependencies: ["BridgeCore", .product(name: "Sparkle", package: "Sparkle")],
+      resources: [.process("Resources")],
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+    ),
     .target(
       name: "CZstdTestSupport",
       dependencies: [.product(name: "libzstd", package: "zstd")],

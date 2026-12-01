@@ -62,6 +62,7 @@ final class GameLaunchService: ObservableObject {
   @Published private(set) var benchmarkReports: [GameGraphicsBackend: GamePerformanceReport] = [:]
 
   private var gameProcess: Process?
+  private var windowHelperProcess: Process?
   private var activeRunPaths: GameRuntimePaths?
   private var logHandle: FileHandle?
   private var launchTask: Task<Void, Never>?
@@ -75,33 +76,48 @@ final class GameLaunchService: ObservableObject {
     refreshReadiness()
   }
 
-  func refreshReadiness() {
+  func refreshReadiness(gameDirectory: URL? = nil) {
     guard gameProcess?.isRunning != true else {
       state = .running
       return
     }
     do {
-      let resolved = try GameRuntimePaths.resolve()
+      var environment = ProcessInfo.processInfo.environment
+      if gameDirectory != nil { environment.removeValue(forKey: "MGB_GENSHIN_CN_HOME") }
+      let resolved = try GameRuntimePaths.resolve(environment: environment,
+        configuredGameRoot: gameDirectory ?? GameInstallLocationPreference.load())
       paths = resolved
       state = .ready
       refreshReports(paths: resolved)
+    } catch GameRuntimePathError.installationIncomplete {
+      paths = nil
+      state = .unavailable("游戏安装或更新尚未完成，请继续修复或恢复安全备份")
     } catch GameRuntimePathError.gameNotFound {
       paths = nil
       state = .unavailable("未找到国服游戏文件")
     } catch GameRuntimePathError.runtimeNotFound {
       paths = nil
       state = .unavailable("兼容运行时尚未准备完成")
+    } catch let issue as RuntimePreflightFailure {
+      paths = nil
+      state = .unavailable(issue.localizedDescription)
+    } catch let issue as GameLaunchLocationError {
+      paths = nil
+      state = .unavailable(issue.localizedDescription)
+    } catch let issue as GameStorageError {
+      paths = nil
+      state = .unavailable(issue.localizedDescription)
     } catch {
       paths = nil
       state = .unavailable("无法定位 MacGameBridge 运行目录")
     }
   }
 
-  func launchGenshin(preferences: GameLaunchPreferences) {
+  func launchGenshin(preferences: GameLaunchPreferences, gameDirectory: URL? = nil) {
     benchmarkTask?.cancel()
     benchmarkTask = nil
     benchmarkState = .idle
-    launch(preferences: preferences, benchmark: false)
+    launch(preferences: preferences, benchmark: false, gameDirectory: gameDirectory)
   }
 
   func launchBenchmark(preferences: GameLaunchPreferences) {
@@ -118,11 +134,11 @@ final class GameLaunchService: ObservableObject {
     startBenchmarkCapture(process: process)
   }
 
-  private func launch(preferences: GameLaunchPreferences, benchmark: Bool) {
+  private func launch(preferences: GameLaunchPreferences, benchmark: Bool, gameDirectory: URL? = nil) {
     let preferences = preferences.usingGraphicsBackend(.dxmt)
     guard launchTask == nil, gameProcess?.isRunning != true else { return }
+    refreshReadiness(gameDirectory: gameDirectory)
     guard let paths else {
-      refreshReadiness()
       if benchmark { benchmarkState = .failed("基准测试环境尚未准备完成") }
       return
     }
@@ -133,15 +149,20 @@ final class GameLaunchService: ObservableObject {
       guard let self else { return }
       do {
         let launchPaths = paths
-        if preferences.fpsUnlockMode.targetFPS != nil {
+        let fps = GenshinFPSUnlock.effectivePreferences(preferences) {
           try GenshinFPSUnlock.prepareDXMTPrefix(paths: launchPaths)
         }
-        try GenshinPrefixConfigurator().prepare(paths: launchPaths, preferences: preferences)
+        self.latestLaunchNotice = fps.notice
+        let effectivePreferences = fps.preferences
+        try GenshinPrefixConfigurator().prepare(paths: launchPaths, preferences: effectivePreferences)
+        try GameWindowPreferences.apply(game: .genshin, wine: launchPaths.wine,
+          environment: ["PATH": "/usr/bin:/bin", "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+            "WINEPREFIX": launchPaths.prefix.path], resolution: effectivePreferences.resolution)
         try Task.checkCancellation()
         try await self.startGame(
           paths: launchPaths,
-          preferences: preferences,
-          backend: preferences.graphicsBackend,
+          preferences: effectivePreferences,
+          backend: effectivePreferences.graphicsBackend,
           benchmark: benchmark
         )
       } catch is CancellationError {
@@ -150,7 +171,7 @@ final class GameLaunchService: ObservableObject {
       } catch {
         self.state = .failed(LauncherFailureDescription.describe(error))
         if benchmark {
-          self.benchmarkState = .failed("基准测试启动失败：\(String(describing: error))")
+          self.benchmarkState = .failed("基准测试启动失败：\(LauncherFailureDescription.describe(error))")
         }
       }
       self.launchTask = nil
@@ -200,6 +221,9 @@ final class GameLaunchService: ObservableObject {
     backend: GameGraphicsBackend,
     benchmark: Bool
   ) async throws {
+    guard let window = NativeGameWindowSupport.resolve() else {
+      throw GenshinPrefixConfigurationError.commandFailed("原生窗口组件缺失，请重新下载完整应用包")
+    }
     try FileManager.default.createDirectory(
       at: paths.diagnosticsDirectory,
       withIntermediateDirectories: true
@@ -214,16 +238,20 @@ final class GameLaunchService: ObservableObject {
     }
     let handle = try FileHandle(forWritingTo: logURL)
     let launchRecord =
-      "MGB_CONFIG backend=\(backend.rawValue) graphics=\(preferences.graphicsProfile.rawValue) resolution="
+      "MGB_CONFIG backend=\(backend.rawValue) graphics=game-managed resolution="
       + "\(preferences.resolution.rawValue) window=\(preferences.windowMode.rawValue) "
       + "fps_unlock=\(preferences.fpsUnlockMode.rawValue) "
       + "wine_debug=\(preferences.detailedWineLoggingEnabled) "
       + "metal_hud=\(preferences.metalHUDEnabled)\n"
     try handle.write(contentsOf: Data(launchRecord.utf8))
+    if latestLaunchNotice != nil && preferences.fpsUnlockMode.targetFPS == nil {
+      try handle.write(contentsOf: Data("MGB_FPS_UNLOCK status=preparation_failed_fallback\n".utf8))
+    }
     GenshinFPSUnlock.clearStatus(paths: paths)
 
     let process = Process()
     process.executableURL = paths.wine
+    process.currentDirectoryURL = paths.gameExecutable.deletingLastPathComponent()
     process.arguments = launchArguments(paths: paths, preferences: preferences)
     process.environment = launchEnvironment(
       paths: paths,
@@ -233,7 +261,16 @@ final class GameLaunchService: ObservableObject {
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = handle
     process.standardError = handle
-    try process.run()
+    let helper = Process()
+    helper.executableURL = paths.wine
+    helper.arguments = window.arguments(for: .genshin)
+    helper.environment = process.environment
+    helper.standardInput = FileHandle.nullDevice
+    helper.standardOutput = handle
+    helper.standardError = handle
+    try helper.run()
+    do { try process.run() } catch { helper.terminate(); throw error }
+    windowHelperProcess = helper
 
     gameProcess = process
     activeRunPaths = paths
@@ -376,14 +413,11 @@ final class GameLaunchService: ObservableObject {
     paths: GameRuntimePaths,
     preferences: GameLaunchPreferences
   ) -> [String] {
-    let fullScreen = preferences.windowMode == .fullScreen ? "1" : "0"
-    return [
+    return NativeGameWindowSupport.applyingResolution(preferences.resolution, to: [
       "C:\\windows\\system32\\steam.exe",
       paths.windowsGamePath,
-      "-screen-fullscreen", fullScreen,
-      "-screen-width", String(preferences.resolution.width),
-      "-screen-height", String(preferences.resolution.height),
-    ]
+      "-screen-fullscreen", "0",
+    ])
   }
 
   private func launchEnvironment(
@@ -411,6 +445,8 @@ final class GameLaunchService: ObservableObject {
       preferences.detailedWineLoggingEnabled ? "fixme-all,err-unwind,+timestamp" : "-all"
     environment["LANG"] = "zh_CN.UTF-8"
     environment["LC_ALL"] = "zh_CN.UTF-8"
+    NativeGameWindowSupport.resolve()?.apply(to: &environment, game: .genshin)
+    NativeGameWindowSupport.applyDisplayMode(preferences.windowMode, to: &environment, resolution: preferences.resolution)
     if benchmark || preferences.metalHUDEnabled {
       environment["MTL_HUD_ENABLED"] = "1"
     }
@@ -428,6 +464,8 @@ final class GameLaunchService: ObservableObject {
     monitorTask?.cancel()
     monitorTask = nil
     gameProcess = nil
+    windowHelperProcess?.terminate()
+    windowHelperProcess = nil
     try? logHandle?.close()
     logHandle = nil
     let benchmarkWasFinishing = benchmarkState == .finishing

@@ -1,0 +1,365 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import BridgeStatus
+
+@MainActor
+struct OfficialDownloadStateTests {
+  // No subprocesses, sockets, standard defaults or real game directories.
+  @MainActor private final class Fixture {
+    let client: MiHoYoGame, root: URL, directory: URL, suite: String, defaults: UserDefaults
+    var status = "need_get_game", registered = false, stopped = false
+    var free: UInt64 = .max, info: [String: Any] = ["result": "success",
+      "gamePackage": ["unzipSpace": "100"], "extraStagingSize": 20,
+      "voicePackages": [["lang": "zh-cn", "unzipSpace": "30"], ["lang": "en-us", "unzipSpace": 999]]]
+    var update: [String: Any] = ["result": "success", "status": "need_update"]
+    var calls: [String] = [], writes: [[String: Any]] = [], events: [[String: Any]] = []
+    var stopCount = 0, clearCount = 0
+    var overrideRecord: [String: Any]?
+    var onWrite: (() throws -> [String: Any]?)?
+    var onControl: ((String) -> Void)?
+    var onStop: (() throws -> Void)?
+    var onClear: (() throws -> Void)?
+    var onWait: (() -> Void)?
+    lazy var service: OfficialGameInstaller = makeService()
+    private func makeService() -> OfficialGameInstaller {
+      OfficialGameInstaller(resourceURL: nil, region: client.region, storageRoot: root, defaults: defaults,
+      commands: OfficialEngineCommands(query: { [unowned self] action, args in
+        #expect(args["gameBiz"] as? String == client.officialBiz)
+        #expect(args["package"] as? String == client.officialPackage)
+        calls.append(action)
+        switch action {
+        case "getLocalGameInfo": return overrideRecord ?? record
+        case "getGameInstallInfo": return info
+        case "checkGameUpdate": return update
+        case "startDownload", "repairGame":
+          writes.append(args)
+          return try onWrite?()
+        case "pauseDownload", "resumeDownload": onControl?(action); return nil
+        default: Issue.record("Unexpected command: \(action)"); return nil
+        }
+      }, stop: { [unowned self] in stopCount += 1; try onStop?() }, latest: { [unowned self] _ in
+        events.isEmpty ? nil : events.removeFirst()
+      }, clear: { [unowned self] _ in clearCount += 1; events.removeAll(); try onClear?() },
+      availableSpace: { [unowned self] _ in free }, wait: { [unowned self] _ in onWait?(); await Task.yield() },
+      engineWasStopped: { [unowned self] in stopped }))
+    }
+
+    init(_ client: MiHoYoGame = .starRailGlobal) throws {
+      self.client = client
+      suite = "OfficialDownloadFixture.\(UUID().uuidString)"
+      defaults = try #require(UserDefaults(suiteName: suite))
+      root = FileManager.default.temporaryDirectory.appending(path: suite).resolvingSymlinksInPath()
+      directory = root.appending(path: "Game", directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    }
+    func clean() {
+      onWrite = nil; onControl = nil; onWait = nil; onStop = nil; onClear = nil
+      defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root)
+    }
+    var windows: String { "Z:" + directory.path.replacingOccurrences(of: "/", with: "\\") }
+    var key: String { "games.\(client.rawValue)." }
+    var record: [String: Any] { ["gameBiz": client.officialBiz, "package": client.officialPackage,
+      "installPath": registered ? windows : "", "status": status] }
+    func event(_ status: String) -> [String: Any] { ["gameBiz": client.officialBiz, "package": client.officialPackage,
+      "status": status, "percent": 99.01] }
+    func remember(_ operation: String = "install") {
+      defaults.set(directory.path, forKey: key + "pendingInstall")
+      defaults.set(operation, forKey: key + "pendingOperation")
+    }
+    func writePackage(damaged: Bool = false) throws {
+      let exe = client.executableNames[0], dataDir = String(exe.dropLast(4)) + "_Data"
+      try FileManager.default.createDirectory(at: directory.appending(path: dataDir), withIntermediateDirectories: true)
+      var entries = Data([0xef, 0xbb, 0xbf])
+      for (path, good, actual) in [(exe, "exe", "exe"), (dataDir + "/resource", "abcd", damaged ? "ABCD" : "abcd")] {
+        let reference = Data(good.utf8)
+        let hash = Insecure.MD5.hash(data: reference).map { String(format: "%02x", $0) }.joined()
+        entries.append(try JSONSerialization.data(withJSONObject: ["remoteName":path, "fileSize": reference.count, "md5":hash]))
+        entries.append(Data("\r\n".utf8))
+        try Data(actual.utf8).write(to: directory.appending(path: path))
+      }
+      try entries.write(to: directory.appending(path: "pkg_version"))
+    }
+    func succeeded(damaged: Bool = false) throws -> [String: Any]? {
+      try writePackage(damaged: damaged)
+      registered = true; status = "ready"; events = [event("verifying"), event("success")]
+      return nil // HYP may start a job with an empty callback.
+    }
+    func idle() async throws {
+      let end = ContinuousClock.now + .seconds(10)
+      while !service.busy.isEmpty || !service.checking.isEmpty {
+        guard ContinuousClock.now < end else { throw CancellationError() }
+        try await Task.sleep(for: .milliseconds(2))
+      }
+    }
+  }
+
+  @Test(arguments: MiHoYoGame.allCases)
+  func allOfficialClientsFenceStaleEventsAndVerifyListedFiles(client: MiHoYoGame) async throws {
+    let f = try Fixture(client); defer { f.clean() }
+    f.events = [f.event("success")]
+    f.onWrite = { try f.succeeded() }
+    f.service.install(client, at: f.directory)
+    try await f.idle()
+    #expect(f.service.messages[client] == "安装完成")
+    #expect(f.clearCount == 1 && f.writes.count == 1)
+    #expect(f.writes.first?["voiceLangList"] as? [String] == ["zh-cn"])
+    #expect(f.defaults.string(forKey: f.key + "pendingInstall") == nil)
+    #expect(client.configuredDirectory(defaults: f.defaults)?.path == f.directory.path)
+  }
+
+  @Test func failedDownloadRetainsChunksAndRebuildsOnlyItsExactTask() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    let piece = f.directory.appending(path: "partial.bin")
+    f.onWrite = {
+      try Data("partial".utf8).write(to: piece)
+      f.registered = true; f.status = "need_install"; f.events = [f.event("failed")]; return nil
+    }
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    #expect(OfficialGameInstaller.pendingOperation(for: f.client, defaults: f.defaults) == .install)
+    f.onWrite = {
+      #expect(try String(contentsOf: piece, encoding: .utf8) == "partial")
+      return try f.succeeded()
+    }
+    f.service.resume(f.client); try await f.idle()
+    #expect(f.writes.count == 2)
+    #expect(f.writes.last?["isInterrupted"] as? Bool == true)
+    #expect(f.writes.last?["path"] == nil)
+    #expect(!f.calls.contains("pauseDownload"))
+    #expect(f.service.messages[f.client] == "安装完成")
+  }
+
+  @Test func ambiguousSubmitNeverQueuesASecondWriter() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    f.onWrite = { f.registered = true; f.status = "need_install"; throw URLError(.timedOut) }
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    f.service.resume(f.client); try await f.idle()
+    #expect(f.calls.filter { $0 == "pauseDownload" }.count == 1)
+    #expect(f.writes.count == 1 && f.defaults.string(forKey: f.key + "pendingInstall") == f.directory.path)
+    #expect(f.service.messages[f.client]?.contains("未重复提交") == true)
+  }
+
+  @Test func coldExactInterruptedRecordCanResumeWithoutAnInMemoryPauseEvent() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    try FileManager.default.createDirectory(at: f.directory, withIntermediateDirectories: false)
+    f.remember(); f.stopped = true; f.registered = true; f.status = "need_install"
+    f.info["gamePackage"] = ["unzipSpace": "120000000000"]
+    f.free = OfficialDownloadPolicy.reserve + 20 // Not enough for the full download, but enough for official staging.
+    f.onWrite = { try f.succeeded() }
+    f.service.resume(f.client); try await f.idle()
+    #expect(f.stopCount == 1 && f.writes.count == 1)
+    #expect(f.writes.last?["isInterrupted"] as? Bool == true)
+    #expect(f.service.messages[f.client] == "安装完成")
+  }
+
+  @Test func interruptedTaskStillRequiresWritableStagingAndReserve() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    try FileManager.default.createDirectory(at: f.directory, withIntermediateDirectories: false)
+    f.remember(); f.defaults.set(true, forKey: f.key + "taskDetached"); f.registered = true; f.status = "need_install"
+    f.free = OfficialDownloadPolicy.reserve + 19
+    f.service.resume(f.client); try await f.idle()
+    #expect(f.writes.isEmpty)
+    #expect(f.service.messages[f.client]?.contains("空间不足") == true)
+    #expect(f.defaults.bool(forKey: f.key + "taskDetached"))
+  }
+
+  @Test(arguments: ["detached-install","retryable-install","detached-update","retryable-update"])
+  func lateReadyVerifiesBeforeRetryWithoutSendingAnotherWrite(scenario: String) async throws {
+    let f = try Fixture(); defer { f.clean() }
+    let op = scenario.hasSuffix("install") ? "install" : "update"
+    f.remember(op); try f.writePackage()
+    f.registered = true; f.status = "ready"; f.update = ["result":"success", "status":"ready"]
+    if scenario.hasPrefix("detached") { f.defaults.set(true, forKey: f.key + "taskDetached") }
+    else { f.defaults.set(["path":f.directory.path,"operation":op], forKey: f.key + "retryableTask") }
+    f.service.resume(f.client); try await f.idle()
+    #expect(f.writes.isEmpty && !f.calls.contains("pauseDownload"))
+    #expect(f.calls.contains("checkGameUpdate") == (op == "update"))
+    #expect(f.defaults.string(forKey: f.key + "pendingInstall") == nil)
+    #expect(f.client.configuredDirectory(defaults: f.defaults)?.path == f.directory.path)
+  }
+
+  @Test func mismatchedDigestEvenAtCorrectSizeRequiresExplicitRepair() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    f.onWrite = { try f.succeeded(damaged: true) }
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    #expect(f.writes.count == 1 && !f.calls.contains("repairGame"))
+    #expect(f.client.configuredDirectory(defaults: f.defaults) == nil)
+    #expect(f.defaults.string(forKey: f.key + "pendingOperation") == "repair")
+    #expect(f.service.messages[f.client]?.contains("复核未通过") == true)
+    f.onWrite = { try f.succeeded() }
+    f.service.resume(f.client); try await f.idle()
+    #expect(f.calls.contains("repairGame"))
+    #expect(f.service.messages[f.client] == "校验修复完成")
+  }
+
+  @Test func lowSpaceDoesNotCreateTaskOrDirectory() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    f.free = OfficialDownloadPolicy.reserve + 149
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    #expect(f.writes.isEmpty && !FileManager.default.fileExists(atPath: f.directory.path))
+    #expect(f.defaults.string(forKey: f.key + "pendingInstall") == nil)
+    #expect(f.service.messages[f.client]?.contains("空间不足") == true)
+  }
+
+  @Test func invalidMetadataOrSizeCannotBecomeAZeroSpaceDownload() throws {
+    let invalid: [Any] = [true, -1, 1.25, "1e4", " 20", "18446744073709551616", NSNull()]
+    for raw in invalid {
+      #expect(OfficialDownloadPolicy.bytes(raw) == nil)
+      #expect(throws: OfficialDownloadPolicy.Failure.self) { try OfficialDownloadPolicy.requiredSpace(unzip: [100, raw], staging: 0) }
+    }
+    for raw: Any in ["0", UInt64.max] {
+      #expect(throws: OfficialDownloadPolicy.Failure.self) { try OfficialDownloadPolicy.requiredSpace(unzip: [raw], staging: nil) }
+    }
+    #expect(try OfficialDownloadPolicy.requiredSpace(unzip: ["10", 20], staging: "3") == OfficialDownloadPolicy.reserve + 33)
+  }
+
+  @Test func wrongPackageOrAmbiguousRecordCannotAuthorizeWrites() async throws {
+    let f = try Fixture(.honkaiImpact3Global); defer { f.clean() }
+    var other = f.record; other["package"] = "jp_official"; f.overrideRecord = other
+    #expect(OfficialDownloadPolicy.record(in: [f.record, f.record], client: f.client) == nil)
+    #expect(OfficialDownloadPolicy.record(in: [other, f.record], client: f.client)?["package"] as? String == "glb_official")
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    #expect(f.writes.isEmpty && f.defaults.string(forKey: f.key + "pendingInstall") == nil)
+    f.overrideRecord = nil; f.info["package"] = "jp_official"
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    #expect(f.writes.isEmpty)
+  }
+
+  @Test func crossPackageSuccessAndReadyWithoutCorrectPathCannotComplete() async throws {
+    let f = try Fixture(.honkaiImpact3Global); defer { f.clean() }
+    f.onWrite = {
+      try f.writePackage()
+      var event = f.event("success"); event["package"] = "sea_official"
+      f.events = [event]; return nil
+    }
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    #expect(f.defaults.string(forKey: f.key + "pendingInstall") == f.directory.path)
+    #expect(f.client.configuredDirectory(defaults: f.defaults) == nil)
+    var ready = f.record; ready["status"] = "ready"; ready["installPath"] = f.windows + "-other"
+    f.overrideRecord = ready; f.events = [f.event("success")]
+    f.service.resume(f.client); try await f.idle()
+    #expect(f.defaults.string(forKey: f.key + "pendingInstall") == f.directory.path)
+    #expect(f.client.configuredDirectory(defaults: f.defaults) == nil)
+  }
+
+  @Test(arguments: [false,true])
+  func existingDirectoryWithoutTaskWitnessIsNeverRemoved(evenWhenRegistered: Bool) async throws {
+    let f = try Fixture(); defer { f.clean() }
+    f.remember()
+    f.registered = evenWhenRegistered; f.status = evenWhenRegistered ? "need_install" : "need_get_game"
+    try FileManager.default.createDirectory(at: f.directory, withIntermediateDirectories: false)
+    let personal = f.directory.appending(path: "keep.txt")
+    try Data("keep".utf8).write(to: personal)
+    #expect(await !f.service.discardIncompleteDownload(f.client, expectedDirectory: f.directory))
+    #expect(!f.calls.contains("uninstallGame"))
+    #expect(try String(contentsOf: personal, encoding: .utf8) == "keep")
+  }
+
+  @Test func replacementAfterCleanupConfirmationIsNotUninstalled() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    f.remember(); f.registered = true; f.status = "need_install"
+    try FileManager.default.createDirectory(at: f.directory, withIntermediateDirectories: false)
+    let oldID = try #require(OfficialGameInstaller.directoryIdentity(f.directory))
+    f.defaults.set(["path":f.directory.path,"id":oldID], forKey: f.key + "downloadDirectoryIdentity")
+    let personal = f.directory.appending(path: "personal.txt")
+    f.onStop = {
+      try FileManager.default.moveItem(at: f.directory, to: f.root.appending(path:"old-download"))
+      try FileManager.default.createDirectory(at: f.directory, withIntermediateDirectories: false)
+      try Data("keep".utf8).write(to: personal)
+    }
+    #expect(await !f.service.discardIncompleteDownload(f.client, expectedDirectory: f.directory))
+    #expect(!f.calls.contains("uninstallGame"))
+    #expect(try String(contentsOf: personal, encoding: .utf8) == "keep")
+  }
+
+  @Test func filesAddedBeforeFirstSubmissionRemainUntouched() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    let keep = f.directory.appending(path: "new-user-file")
+    f.onClear = { try Data("keep".utf8).write(to: keep) }
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    #expect(f.writes.isEmpty && f.defaults.string(forKey:f.key+"pendingInstall") == nil)
+    #expect(try String(contentsOf: keep, encoding:.utf8) == "keep")
+  }
+
+  @Test func onlyVerifiedRegistrationCanResolveAmbiguousManualImport() async throws {
+    let f = try Fixture(.honkaiImpact3Global); defer { f.clean() }
+    try f.writePackage()
+    f.registered = true; f.status = "ready"
+    var foreign = f.record; foreign["package"] = "jp_official"; f.overrideRecord = foreign
+    await #expect(throws: (any Error).self) { try await f.service.recognizeExistingForImport(f.directory, game: f.client) }
+    f.overrideRecord = nil
+    #expect(try await f.service.recognizeExistingForImport(f.directory, game: f.client).path == f.directory.path)
+    #expect(f.calls == ["getLocalGameInfo", "getLocalGameInfo"])
+    #expect(f.client.configuredDirectory(defaults: f.defaults) == nil)
+  }
+
+  @Test func unknownOperationDoesNotBecomeAFirstInstallOrEnableDelete() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    f.remember("corrupt-record")
+    f.service.install(f.client, at: f.directory); f.service.resume(f.client); try await f.idle()
+    #expect(OfficialGameInstaller.pendingOperation(for: f.client, defaults: f.defaults) == nil)
+    #expect(!f.service.canDiscardDownload(f.client) && f.calls.isEmpty)
+  }
+
+  @Test func pauseAndResumeOnlyChangeStateOnMatchingEngineEvents() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    var stage = 0
+    f.onWrite = { f.registered = true; f.status = "need_install"; return nil }
+    f.onWait = {
+      if stage == 0 && f.service.controllableDownloads.contains(f.client) {
+        stage = 1; f.service.togglePause()
+        #expect(!f.service.paused.contains(f.client))
+      } else if stage == 1 && f.service.paused.contains(f.client) {
+        stage = 2; f.service.togglePause()
+        #expect(f.service.paused.contains(f.client))
+      }
+    }
+    f.onControl = { action in
+      if action == "pauseDownload" {
+        f.events = [f.event("cancelled")]
+      } else {
+        do { _ = try f.succeeded() } catch { Issue.record(error) }
+        f.events.insert(f.event("progressing"), at: 0)
+      }
+    }
+    f.service.install(f.client, at: f.directory); try await f.idle()
+    #expect(stage == 2 && f.writes.count == 1)
+    #expect(f.service.messages[f.client] == "安装完成")
+    #expect(!f.service.changingDownloadState && f.service.paused.isEmpty)
+  }
+
+  @Test func updateWithoutPatchBudgetUsesFullPlanInsteadOfOnlyReserve() async throws {
+    let f = try Fixture(); defer { f.clean() }
+    try f.writePackage(); f.client.saveDirectory(f.directory, defaults: f.defaults)
+    f.registered = true; f.status = "need_update"; f.free = OfficialDownloadPolicy.reserve + 50
+    f.service.install(f.client, operation: .update); try await f.idle()
+    #expect(f.calls.contains("getGameInstallInfo") && f.writes.isEmpty)
+    #expect(f.defaults.string(forKey: f.key + "pendingInstall") == nil)
+    #expect(f.service.messages[f.client]?.contains("空间不足") == true)
+  }
+
+  @Test(arguments: ["wrong-size", "missing", "duplicate", "escape", "linked-file", "linked-dir", "linked-manifest", "no-exe", "invalid-md5"])
+  func malformedAndUnsafeLocalReceiptsAreNotInstallProof(scenario: String) throws {
+    let f = try Fixture(); defer { f.clean() }
+    try f.writePackage()
+    let manager = FileManager.default, receipt = f.directory.appending(path: "pkg_version")
+    let resource = f.directory.appending(path: "StarRail_Data/resource")
+    switch scenario {
+    case "wrong-size": try Data("shorter?".utf8).write(to: resource)
+    case "missing": try manager.removeItem(at: resource)
+    case "linked-file", "linked-dir", "linked-manifest":
+      let source = scenario == "linked-file" ? resource : scenario == "linked-dir" ? resource.deletingLastPathComponent() : receipt
+      let external = f.root.appending(path: "outside")
+      try manager.moveItem(at: source, to: external); try manager.createSymbolicLink(at: source, withDestinationURL: external)
+    default:
+      let text = try String(contentsOf: receipt, encoding: .utf8)
+      switch scenario {
+      case "duplicate": try (text + text.replacingOccurrences(of: "\u{feff}", with: "")).write(to: receipt, atomically: true, encoding: .utf8)
+      case "no-exe": try ((text.components(separatedBy: "\r\n").dropFirst().joined(separator: "\n"))).write(to: receipt, atomically: true, encoding: .utf8)
+      case "escape": try text.replacingOccurrences(of: "StarRail.exe", with: "../other").write(to: receipt, atomically: true, encoding: .utf8)
+      default: try text.replacingOccurrences(of: #""md5"\s*:\s*"[A-Fa-f0-9]+""#, with: #""md5":"not-a-digest""#, options: .regularExpression).write(to: receipt, atomically: true, encoding: .utf8)
+      }
+    }
+    #expect(throws: (any Error).self) { try OfficialPackageReceipt.verify(at: f.directory, client: f.client) }
+  }
+}

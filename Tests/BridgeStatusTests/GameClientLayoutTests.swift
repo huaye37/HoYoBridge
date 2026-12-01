@@ -1,0 +1,69 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import BridgeStatus
+
+@MainActor
+struct GameClientLayoutTests {
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_MIGRATION_OUTPUT"] != nil))
+  func rendersMigrationOffscreenWhenRequested() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MGB_TEST_MIGRATION_OUTPUT"])
+    let output = URL(fileURLWithPath: path)
+    try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let view = NSHostingView(rootView: GameMigrationView(game: .zenlessZoneZeroGlobal,
+      installer: .international, launcher: MiHoYoGameLaunchService()).frame(width: 648, height: 440))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 648, height: 440),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false; window.contentView = view
+    try await Task.sleep(for: .milliseconds(200))
+    view.layoutSubtreeIfNeeded()
+    let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    try #require(bitmap.representation(using: .png, properties: [:])).write(to: output)
+    window.close()
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_SETTINGS_OUTPUT"] != nil))
+  func rendersSettingsOffscreenWhenRequested() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MGB_TEST_SETTINGS_OUTPUT"])
+    let output = URL(fileURLWithPath: path, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for (name, content) in [("game", AnyView(LauncherSettingsView())), ("runtime", AnyView(LauncherSettingsView(initialPage: "运行环境")))] {
+      let view = NSHostingView(rootView: content.frame(width: 620, height: 560))
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 560),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = view
+      try await Task.sleep(for: .milliseconds(250))
+      view.layoutSubtreeIfNeeded()
+      let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appending(path: name + ".png"))
+      window.close()
+    }
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_OUTPUT"] != nil))
+  func rendersRegionalSelectorOffscreenWhenRequested() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_OUTPUT"])
+    let output = URL(fileURLWithPath: path, isDirectory: true)
+    let game = MiHoYoGame(rawValue: ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_GAME"] ?? "") ?? .honkaiImpact3Global
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for (name, width, height) in [("regular", 960, 640), ("compact", 720, 560)] {
+      let view = NSHostingView(rootView: ContentView(miHoYoLauncher: MiHoYoGameLaunchService(), initialGame: game)
+        .frame(width: CGFloat(width), height: CGFloat(height)))
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = view
+      // Never order the test window onscreen or change the user's active application.
+      try await Task.sleep(for: .milliseconds(250))
+      view.layoutSubtreeIfNeeded()
+      let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      let data = try #require(bitmap.representation(using: .png, properties: [:]))
+      try data.write(to: output.appending(path: "\(name).png"))
+      window.close()
+    }
+  }
+}

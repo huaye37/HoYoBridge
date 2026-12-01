@@ -74,6 +74,11 @@ enum GameSetupProgressResolver {
       storageAlreadyAuthorized = true
       gameStep = .pending
       gameProgress = 0
+    case .recoveryRequired:
+      installationExists = false
+      storageAlreadyAuthorized = true
+      gameStep = .attention
+      gameProgress = 0
     }
 
     let storageStep: GameSetupStepState
@@ -97,7 +102,8 @@ enum GameSetupProgressResolver {
 
     let launchStep: GameSetupStepState
     switch launcher {
-    case .ready, .running: launchStep = .complete
+    case .ready: launchStep = installationExists ? .complete : .pending
+    case .running: launchStep = .complete
     case .preparing, .stopping: launchStep = .active
     case .checking: launchStep = installationExists && runtimeStep == .complete ? .active : .pending
     case .failed, .unavailable:

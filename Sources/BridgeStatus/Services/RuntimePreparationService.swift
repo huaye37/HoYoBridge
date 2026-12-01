@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 enum RuntimePreparationState: Equatable {
@@ -72,6 +73,40 @@ struct RuntimePreparationAssets: Equatable, Sendable {
     [wineArchive, dxmtArchive, steam64, steam32, lsteamclient64, lsteamclient32]
       .allSatisfy { FileManager.default.fileExists(atPath: $0.path) }
   }
+
+  static func resolveOrDownload() async throws -> Self {
+    if let existing = resolve() { return existing }
+    let fetcher = RuntimeAssetDownload.shared
+    let wine = try await fetcher.obtain(RuntimeDownloadCatalog.wine)
+    let dxmt = try await fetcher.obtain(RuntimeDownloadCatalog.dxmt)
+    let stubs = try await SteamStubAssets.resolveOrDownload()
+    return Self(wineArchive: wine, dxmtArchive: dxmt, steam64: stubs.steam64,
+      steam32: stubs.steam32, lsteamclient64: stubs.lsteamclient64, lsteamclient32: stubs.lsteamclient32)
+  }
+}
+
+struct SteamStubAssets: Sendable {
+  let steam64: URL
+  let steam32: URL
+  let lsteamclient64: URL
+  let lsteamclient32: URL
+
+  static func resolveOrDownload() async throws -> Self {
+    if let assets = RuntimePreparationAssets.resolve() {
+      // This path is also used to prepare non-Genshin prefixes without a full runtime install.
+      try RuntimeAssetInstaller.verify(assets.steam64, expectation: RuntimeAssetExpectations.pinned.steam64)
+      try RuntimeAssetInstaller.verify(assets.steam32, expectation: RuntimeAssetExpectations.pinned.steam32)
+      try RuntimeAssetInstaller.verify(assets.lsteamclient64, expectation: RuntimeAssetExpectations.pinned.lsteamclient64)
+      try RuntimeAssetInstaller.verify(assets.lsteamclient32, expectation: RuntimeAssetExpectations.pinned.lsteamclient32)
+      return Self(steam64: assets.steam64, steam32: assets.steam32,
+        lsteamclient64: assets.lsteamclient64, lsteamclient32: assets.lsteamclient32)
+    }
+    let fetcher = RuntimeAssetDownload.shared
+    return try await Self(steam64: fetcher.obtain(RuntimeDownloadCatalog.steam64),
+      steam32: fetcher.obtain(RuntimeDownloadCatalog.steam32),
+      lsteamclient64: fetcher.obtain(RuntimeDownloadCatalog.client64),
+      lsteamclient32: fetcher.obtain(RuntimeDownloadCatalog.client32))
+  }
 }
 
 struct RuntimeAssetExpectation: Equatable, Sendable {
@@ -127,17 +162,13 @@ final class RuntimePreparationService: ObservableObject {
 
   func refresh() {
     guard task == nil else { return }
-    if (try? GameRuntimePaths.resolveRuntime()) != nil {
-      state = .ready
-    } else if RuntimePreparationAssets.resolve() != nil {
-      state = .available
-    } else {
-      state = .unavailable("此构建没有包含 CrossOver、DXMT 与 Steam 兼容资产")
-    }
+    do { _ = try GameRuntimePaths.resolveRuntime(); state = .ready }
+    catch GameRuntimePathError.runtimeNotFound { state = .available }
+    catch { state = .unavailable(LauncherFailureDescription.describe(error)) }
   }
 
   func prepare() {
-    guard task == nil, let assets = RuntimePreparationAssets.resolve() else {
+    guard task == nil else {
       refresh()
       return
     }
@@ -145,9 +176,7 @@ final class RuntimePreparationService: ObservableObject {
     task = Task { [weak self] in
       guard let self else { return }
       do {
-        try await Task.detached(priority: .userInitiated) {
-          try RuntimeAssetInstaller.install(assets: assets)
-        }.value
+        try await SharedRuntimePreparation.ensureReady()
         state = .ready
       } catch is CancellationError {
         state = .available
@@ -168,6 +197,13 @@ enum RuntimeAssetInstaller {
     assets: RuntimePreparationAssets,
     storageRoot: URL = GameRuntimePaths.userStorageRoot
   ) throws {
+    let runtimeTarget = storageRoot.appending(path: "Runtimes/genshin-cn-crossover11-steam", directoryHint: .isDirectory)
+    let prefixTarget = storageRoot.appending(path: "Prefixes/genshin-cn-crossover11-steam", directoryHint: .isDirectory)
+    for target in [runtimeTarget, prefixTarget] {
+      guard RuntimeComponentPreflight.entry(at: target, under: storageRoot, directory: true) == .missing else {
+        throw RuntimeAssetInstallerError.unmanagedDestination
+      }
+    }
     try verifyAssets(assets)
     try Task.checkCancellation()
 
@@ -212,18 +248,8 @@ enum RuntimeAssetInstaller {
     try writeMarker(at: stagedPrefix.appending(path: markerName))
     try Task.checkCancellation()
 
-    let runtimeTarget = storageRoot.appending(
-      path: "Runtimes/genshin-cn-crossover11-steam",
-      directoryHint: .isDirectory
-    )
-    let prefixTarget = storageRoot.appending(
-      path: "Prefixes/genshin-cn-crossover11-steam",
-      directoryHint: .isDirectory
-    )
-    try requireManagedOrAbsent(runtimeTarget)
-    try requireManagedOrAbsent(prefixTarget)
-    try replaceManagedDirectory(at: runtimeTarget, with: stagedRuntime)
-    try replaceManagedDirectory(at: prefixTarget, with: stagedPrefix)
+    try publishNewEnvironment(runtime: stagedRuntime, prefix: stagedPrefix,
+      toRuntime: runtimeTarget, toPrefix: prefixTarget, under: storageRoot)
   }
 
   private static func verifyAssets(_ assets: RuntimePreparationAssets) throws {
@@ -235,7 +261,7 @@ enum RuntimeAssetInstaller {
     try verify(assets.lsteamclient32, expectation: assets.expectations.lsteamclient32)
   }
 
-  private static func verify(_ url: URL, expectation: RuntimeAssetExpectation) throws {
+  static func verify(_ url: URL, expectation: RuntimeAssetExpectation) throws {
     let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
     guard values.isRegularFile == true,
       values.fileSize.map(UInt64.init) == expectation.byteSize
@@ -256,45 +282,36 @@ enum RuntimeAssetInstaller {
   }
 
   private static func installDXMT(from sourceRoot: URL, into wineRoot: URL) throws {
-    let mappings = [
-      ("x86_64-unix/winemetal.so", "lib/wine/x86_64-unix/winemetal.so"),
-      ("x86_64-windows/d3d10core.dll", "lib/wine/x86_64-windows/d3d10core.dll"),
-      ("x86_64-windows/d3d11.dll", "lib/wine/x86_64-windows/d3d11.dll"),
-      ("x86_64-windows/dxgi.dll", "lib/wine/x86_64-windows/dxgi.dll"),
-      ("x86_64-windows/winemetal.dll", "lib/wine/x86_64-windows/winemetal.dll"),
-      ("i386-windows/d3d10core.dll", "lib/wine/i386-windows/d3d10core.dll"),
-      ("i386-windows/d3d11.dll", "lib/wine/i386-windows/d3d11.dll"),
-      ("i386-windows/dxgi.dll", "lib/wine/i386-windows/dxgi.dll"),
-      ("i386-windows/winemetal.dll", "lib/wine/i386-windows/winemetal.dll"),
-    ]
-    for (source, destination) in mappings {
-      try replaceFile(
-        from: sourceRoot.appending(path: source),
-        to: wineRoot.appending(path: destination)
-      )
+    for asset in RuntimeComponentPreflight.assets where asset.component == .dxmt {
+      let member = String(asset.path.dropFirst("wine/lib/wine/".count))
+      try replaceFile(from: sourceRoot.appending(path: member),
+        to: wineRoot.appending(path: "lib/wine/" + member))
     }
   }
 
-  private static func installSteamStubs(
+  static func installSteamStubs(
     assets: RuntimePreparationAssets,
     prefix: URL
   ) throws {
-    try replaceFile(
-      from: assets.steam64,
-      to: prefix.appending(path: "drive_c/windows/system32/steam.exe")
-    )
-    try replaceFile(
-      from: assets.lsteamclient64,
-      to: prefix.appending(path: "drive_c/windows/system32/lsteamclient.dll")
-    )
-    try replaceFile(
-      from: assets.steam32,
-      to: prefix.appending(path: "drive_c/windows/syswow64/steam.exe")
-    )
-    try replaceFile(
-      from: assets.lsteamclient32,
-      to: prefix.appending(path: "drive_c/windows/syswow64/lsteamclient.dll")
-    )
+    try installSteamStubs(stubs: SteamStubAssets(steam64: assets.steam64, steam32: assets.steam32,
+      lsteamclient64: assets.lsteamclient64, lsteamclient32: assets.lsteamclient32), prefix: prefix)
+  }
+
+  static func installSteamStubs(stubs: SteamStubAssets, prefix: URL) throws {
+    let files = [
+      (stubs.steam64, "drive_c/windows/system32/steam.exe"),
+      (stubs.lsteamclient64, "drive_c/windows/system32/lsteamclient.dll"),
+      (stubs.steam32, "drive_c/windows/syswow64/steam.exe"),
+      (stubs.lsteamclient32, "drive_c/windows/syswow64/lsteamclient.dll"),
+    ]
+    // Inspect every destination first, not after already changing the 64-bit side of a bad prefix.
+    for (_, path) in files {
+      let status = RuntimeComponentPreflight.entry(at: prefix.appending(path: path), under: prefix, directory: false)
+      if status.blocksUse && status != .missing {
+        throw RuntimePreflightFailure(check: .init(component: .steam, status: status))
+      }
+    }
+    for (source, path) in files { try replaceFile(from: source, to: prefix.appending(path: path)) }
   }
 
   private static func replaceFile(from source: URL, to destination: URL) throws {
@@ -306,31 +323,40 @@ enum RuntimeAssetInstaller {
       at: destination.deletingLastPathComponent(),
       withIntermediateDirectories: true
     )
-    if manager.fileExists(atPath: destination.path) {
-      try manager.removeItem(at: destination)
+    let temp = destination.deletingLastPathComponent().appending(path: ".mgb-component-\(UUID().uuidString)")
+    defer { try? manager.removeItem(at: temp) }
+    try manager.copyItem(at: source, to: temp)
+    guard rename(temp.path, destination.path) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
-    try manager.copyItem(at: source, to: destination)
   }
 
-  private static func replaceManagedDirectory(at destination: URL, with source: URL) throws {
+  /// Never remove a previous prefix (it can contain player settings), even if a second process races publication.
+  static func publishNewEnvironment(runtime: URL, prefix: URL, toRuntime: URL, toPrefix: URL, under root: URL) throws {
     let manager = FileManager.default
-    try manager.createDirectory(
-      at: destination.deletingLastPathComponent(),
-      withIntermediateDirectories: true
-    )
-    if manager.fileExists(atPath: destination.path) {
-      try manager.removeItem(at: destination)
+    for target in [toRuntime, toPrefix] {
+      let parent = target.deletingLastPathComponent()
+      let status = RuntimeComponentPreflight.entry(at: parent, under: root, directory: true, writable: true)
+      guard status == .missing || !status.blocksUse else { throw RuntimeAssetInstallerError.unmanagedDestination }
+      try manager.createDirectory(at: parent, withIntermediateDirectories: true)
     }
-    try manager.moveItem(at: source, to: destination)
-  }
-
-  private static func requireManagedOrAbsent(_ destination: URL) throws {
-    guard FileManager.default.fileExists(atPath: destination.path) else { return }
-    let marker = destination.appending(path: markerName)
-    guard
-      (try? String(contentsOf: marker, encoding: .utf8)) == markerContents
-    else {
-      throw RuntimeAssetInstallerError.unmanagedDestination
+    func moveNew(_ source: URL, _ destination: URL) throws {
+      guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+        if errno == EEXIST { throw RuntimeAssetInstallerError.unmanagedDestination }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      }
+    }
+    var staged = stat()
+    guard lstat(runtime.path, &staged) == 0 else { throw RuntimeAssetInstallerError.invalidArchive }
+    try moveNew(runtime, toRuntime)
+    do { try moveNew(prefix, toPrefix) }
+    catch {
+      var published = stat()
+      if lstat(toRuntime.path, &published) == 0,
+        published.st_dev == staged.st_dev, published.st_ino == staged.st_ino {
+        try moveNew(toRuntime, runtime)
+      }
+      throw error
     }
   }
 
@@ -370,7 +396,7 @@ enum RuntimeAssetInstallerError: Error, LocalizedError {
     switch self {
     case .assetMismatch: "运行组件的大小或 SHA-256 校验失败，请重新下载完整启动器。"
     case .invalidArchive: "Wine 安装包缺少必需的可执行文件，请重新下载完整启动器。"
-    case .unmanagedDestination: "目标目录不是启动器管理的运行环境，未覆盖原文件。"
+    case .unmanagedDestination: "运行环境目录已存在或路径不安全，未覆盖原文件。请先检查目录权限、备份并保留已有配置。"
     case .commandFailed(let command, let status):
       "运行环境准备在 \(command) 步骤失败（退出码 \(status)）；请检查磁盘空间和 Rosetta 是否可用。"
     }

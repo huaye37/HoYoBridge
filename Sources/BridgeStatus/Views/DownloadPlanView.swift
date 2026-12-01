@@ -5,6 +5,7 @@ struct DownloadPlanView: View {
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
+  let section: GameManagementSection
   @State private var showRollbackConfirmation = false
 
   private let plan = DownloadSpacePlan.genshinOfficialCNInitialInstall
@@ -12,11 +13,23 @@ struct DownloadPlanView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        header
-        runtimePreparationCard
-        installationCard
-        installLocationCard
-        if !gameIsInstalled { readinessCard }
+        switch section {
+        case .installation:
+          installationCard
+          if runtimePreparer.state != .ready { runtimePreparationCard }
+          if installer.state == .notInstalled { readinessCard }
+        case .storage:
+          GameStorageView(store: store, installer: installer, launcher: launcher)
+        case .recovery:
+          Text("备份与回滚").font(.title2.weight(.semibold))
+          Text("更新前自动创建安全备份；需要恢复旧版本时，可以在这里切换。")
+            .foregroundStyle(.secondary)
+          if shouldShowBackupPanel {
+            backupPanel
+          } else {
+            Text("安装游戏后可使用备份与回滚。").foregroundStyle(.secondary)
+          }
+        }
       }
       .padding(28)
       .frame(maxWidth: 900, alignment: .leading)
@@ -41,17 +54,18 @@ struct DownloadPlanView: View {
     .alert("回滚游戏版本？", isPresented: $showRollbackConfirmation) {
       Button("取消", role: .cancel) {}
       Button("原子回滚", role: .destructive) {
+        guard !gameIsActive else { return }
         installer.rollbackToBackup()
       }
     } message: {
-      Text("将当前游戏目录与 APFS 安全备份原子交换。当前版本会保留下来，因此仍可再次切换回来。")
+      Text("将当前目录与安全备份交换。替换下来的文件仍保留，但未完成的更新不能再次作为可启动版本恢复。旧版本能否登录取决于服务器要求。")
     }
   }
 
   private var runtimePreparationCard: some View {
     HStack(alignment: .center, spacing: 16) {
       Image(systemName: runtimePreparationIcon)
-        .font(.system(size: 30))
+        .font(.system(size: 21))
         .foregroundStyle(runtimePreparationColor)
         .frame(width: 44)
       VStack(alignment: .leading, spacing: 4) {
@@ -81,8 +95,7 @@ struct DownloadPlanView: View {
           .foregroundStyle(.green)
       }
     }
-    .padding(18)
-    .background(runtimePreparationColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+    .padding(.vertical, 6)
   }
 
   private var installationCard: some View {
@@ -90,7 +103,7 @@ struct DownloadPlanView: View {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
           Text(installationTitle)
-            .font(.title2.bold())
+            .font(.system(size: 20, weight: .semibold))
           Text(installationDetail)
             .foregroundStyle(.secondary)
           if case .installed = installer.state {
@@ -119,13 +132,13 @@ struct DownloadPlanView: View {
         .foregroundStyle(.secondary)
       }
 
-      if shouldShowBackupPanel {
-        backupPanel
+      if let message = installer.storageMessage {
+        Text(message).font(.callout).foregroundStyle(.secondary)
       }
 
       HStack {
         installationAction
-          .disabled(gameIsActive || runtimeAssetsMissing)
+          .disabled(gameIsActive || runtimeAssetsMissing || installer.isStorageBusy)
         if installer.latestLogURL != nil {
           Button("查看安装日志") {
             installer.openLatestLog()
@@ -140,12 +153,7 @@ struct DownloadPlanView: View {
           .truncationMode(.middle)
       }
     }
-    .padding(18)
-    .background(installationColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-    .overlay {
-      RoundedRectangle(cornerRadius: 16)
-        .stroke(installationColor.opacity(0.2), lineWidth: 1)
-    }
+    .padding(.vertical, 6)
   }
 
   private var runtimePreparationTitle: String {
@@ -182,54 +190,6 @@ struct DownloadPlanView: View {
     case .ready: .green
     case .failed, .unavailable: .orange
     default: .purple
-    }
-  }
-
-  private var installLocationCard: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "externaldrive")
-        .font(.title2)
-        .foregroundStyle(.blue)
-        .frame(width: 30)
-
-      VStack(alignment: .leading, spacing: 4) {
-        Text(locationTitle)
-          .font(.headline)
-        Text(locationDetail)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-      }
-
-      Spacer()
-
-      Button {
-        if let url = InstallFolderPicker.choose(startingAt: store.installLocation?.url) {
-          store.selectInstallLocation(url)
-        }
-      } label: {
-        Label("选择位置…", systemImage: "folder.badge.plus")
-      }
-      .disabled(gameIsActive || backupIsBusy || installationIsBusy)
-    }
-    .padding(16)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-  }
-
-  private var header: some View {
-    HStack(alignment: .top) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text("原神安装与更新中心")
-          .font(.largeTitle.bold())
-        Text("在应用内完成安装位置、空间预检、断点续传和下载进度，不需要终端命令。")
-          .foregroundStyle(.secondary)
-      }
-      Spacer()
-      Label("按需执行", systemImage: "arrow.down.circle")
-        .font(.caption.weight(.semibold))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .foregroundStyle(.blue)
-        .background(.blue.opacity(0.11), in: Capsule())
     }
   }
 
@@ -316,6 +276,10 @@ struct DownloadPlanView: View {
         startInstallation()
       }
       .buttonStyle(.borderedProminent)
+    case .recoveryRequired:
+      Button("继续更新或修复") { startInstallation() }
+        .buttonStyle(.borderedProminent)
+        .disabled(gameIsActive || !installer.canChangeStorage)
     case .installing:
       Button("取消", role: .destructive) {
         installer.cancel()
@@ -332,6 +296,7 @@ struct DownloadPlanView: View {
 
   private var shouldShowBackupPanel: Bool {
     if case .installed = installer.state { return true }
+    if case .recoveryRequired = installer.state { return true }
     if case .none = installer.backupState { return false }
     return true
   }
@@ -348,13 +313,6 @@ struct DownloadPlanView: View {
   private var gameIsInstalled: Bool {
     if case .installed = installer.state { return true }
     return false
-  }
-
-  private var installationIsBusy: Bool {
-    switch installer.state {
-    case .installing, .cancelling: true
-    default: false
-    }
   }
 
   private var backupIsBusy: Bool {
@@ -382,12 +340,17 @@ struct DownloadPlanView: View {
         Button("创建安全备份") {
           installer.createSafetyBackup()
         }
-        .disabled(gameIsActive)
+        .disabled(gameIsActive || !installer.canChangeStorage || !gameIsInstalled)
       case .available(let snapshot):
-        Button(snapshot.version.map { "回滚到 \($0)" } ?? "回滚") {
-          showRollbackConfirmation = true
+        if snapshot.isRestorable {
+          Button(snapshot.version.map { "回滚到 \($0)" } ?? "回滚") {
+            showRollbackConfirmation = true
+          }
+          .disabled(gameIsActive || !installer.canChangeStorage)
+        } else {
+          Button("创建新备份") { installer.createSafetyBackup() }
+            .disabled(gameIsActive || !installer.canChangeStorage || !gameIsInstalled)
         }
-        .disabled(gameIsActive)
       case .creating, .restoring:
         ProgressView()
           .controlSize(.small)
@@ -401,7 +364,9 @@ struct DownloadPlanView: View {
     switch installer.backupState {
     case .none: "尚未创建回滚点"
     case .creating: "正在创建 APFS 安全备份"
-    case .available(let snapshot): snapshot.version.map { "可回滚到 \($0)" } ?? "安全备份可用"
+    case .available(let snapshot):
+      snapshot.isRestorable
+        ? (snapshot.version.map { "可回滚到 \($0)" } ?? "安全备份可用") : "已保留中断文件，不可作为回滚点"
     case .restoring: "正在原子回滚游戏目录"
     case .failed: "安全备份暂不可用"
     }
@@ -409,10 +374,17 @@ struct DownloadPlanView: View {
 
   private var backupDetail: String {
     switch installer.backupState {
-    case .none: "更新前会自动创建；也可以现在手动准备。"
+    case .none:
+      installer.state == .recoveryRequired
+        ? "未找到更新前备份，请继续修复；不会为中断目录创建安全备份。"
+        : "更新前会自动创建；也可以现在手动准备。"
     case .creating: "使用 APFS 写时复制，通常不需要再复制一份完整游戏。"
     case .available(let snapshot):
-      "创建于 \(snapshot.createdAt.formatted(date: .abbreviated, time: .shortened))；回滚后当前版本仍会保留。"
+      if snapshot.isRestorable {
+        "创建于 \(snapshot.createdAt.formatted(date: .abbreviated, time: .shortened))；继续修复不会覆盖此备份。"
+      } else {
+        "这些文件来自未完成的更新。可为当前完整版本创建新备份，替换此中断副本。"
+      }
     case .restoring: "游戏必须保持关闭；目录交换完成后会重新检测版本。"
     case .failed(let message): message
     }
@@ -429,7 +401,7 @@ struct DownloadPlanView: View {
 
   private var backupColor: Color {
     switch installer.backupState {
-    case .available: .green
+    case .available(let snapshot): snapshot.isRestorable ? .green : .orange
     case .failed: .orange
     case .creating, .restoring: .blue
     case .none: .secondary
@@ -442,9 +414,10 @@ struct DownloadPlanView: View {
     case .installed(let version): version.map { "原神 \($0) 已安装" } ?? "原神已经安装"
     case .notInstalled: "可以开始自动安装"
     case .resumable: "发现未完成的安装"
+    case .recoveryRequired: "更新或校验需要恢复"
     case .installing: "正在下载并校验游戏"
     case .cancelling: "正在暂停安装"
-    case .unavailable: "自动下载组件尚未就绪"
+    case .unavailable: "安装任务暂不可用"
     case .failed: "安装暂未完成"
     }
   }
@@ -483,6 +456,7 @@ struct DownloadPlanView: View {
     case .installed: "文件已存在，启动器会继续负责语言、窗口和运行参数。"
     case .notInstalled: "点击后自动容量预检、下载、续传并逐文件校验。"
     case .resumable: "保留已经验证的内容，只补齐剩余文件。"
+    case .recoveryRequired: "暂不能启动；继续时重新校验并补齐文件，不会用中断目录覆盖原备份。"
     case .installing:
       if case .creating = installer.backupState {
         "正在创建更新前安全备份，完成后才会开始下载。"
@@ -499,7 +473,7 @@ struct DownloadPlanView: View {
     switch installer.state {
     case .installed: "checkmark.circle.fill"
     case .installing: "arrow.down.circle.fill"
-    case .failed, .unavailable: "exclamationmark.triangle.fill"
+    case .failed, .unavailable, .recoveryRequired: "exclamationmark.triangle.fill"
     default: "shippingbox"
     }
   }
@@ -507,7 +481,7 @@ struct DownloadPlanView: View {
   private var installationColor: Color {
     switch installer.state {
     case .installed: .green
-    case .failed, .unavailable: .orange
+    case .failed, .unavailable, .recoveryRequired: .orange
     default: .blue
     }
   }
@@ -541,22 +515,6 @@ struct DownloadPlanView: View {
 
   private var selectedFreeDiskBytes: UInt64? {
     store.installLocation?.freeDiskBytes ?? store.report?.freeDiskBytes
-  }
-
-  private var locationTitle: String {
-    guard let location = store.installLocation else { return "安装位置待检测" }
-    return location.isDefaultPreview ? "默认预览位置" : "已选位置"
-  }
-
-  private var locationDetail: String {
-    if let error = store.installLocationError {
-      return error
-    }
-    guard let location = store.installLocation else {
-      return "尚未获取磁盘容量。"
-    }
-    return
-      "\(location.directoryName) · \(location.volumeName) · 可用 \(StatusFormatting.bytes(location.freeDiskBytes))"
   }
 
   private var readinessTitle: String {

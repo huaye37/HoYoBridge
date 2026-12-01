@@ -21,6 +21,7 @@ public struct ProcessCommandRunner: CommandRunning {
 
   public func run(_ executable: String, arguments: [String]) throws -> CommandResult {
     let process = Process()
+    // Drain both streams concurrently: waiting first deadlocks once either pipe fills.
     let output = Pipe()
     let error = Pipe()
 
@@ -30,10 +31,21 @@ public struct ProcessCommandRunner: CommandRunning {
     process.standardError = error
 
     try process.run()
+    let streams = CommandOutputCapture()
+    let readers = DispatchGroup()
+    readers.enter()
+    DispatchQueue.global().async {
+      streams.setOutput(output.fileHandleForReading.readDataToEndOfFile())
+      readers.leave()
+    }
+    readers.enter()
+    DispatchQueue.global().async {
+      streams.setError(error.fileHandleForReading.readDataToEndOfFile())
+      readers.leave()
+    }
     process.waitUntilExit()
-
-    let outputData = output.fileHandleForReading.readDataToEndOfFile()
-    let errorData = error.fileHandleForReading.readDataToEndOfFile()
+    readers.wait()
+    let (outputData, errorData) = streams.result()
 
     return CommandResult(
       exitCode: process.terminationStatus,
@@ -43,4 +55,13 @@ public struct ProcessCommandRunner: CommandRunning {
         in: .whitespacesAndNewlines)
     )
   }
+}
+
+private final class CommandOutputCapture: @unchecked Sendable {
+  private let lock = NSLock()
+  private var output = Data()
+  private var error = Data()
+  func setOutput(_ value: Data) { lock.withLock { output = value } }
+  func setError(_ value: Data) { lock.withLock { error = value } }
+  func result() -> (Data, Data) { lock.withLock { (output, error) } }
 }

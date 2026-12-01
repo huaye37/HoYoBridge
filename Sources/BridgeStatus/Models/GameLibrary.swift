@@ -2,6 +2,9 @@ import Foundation
 
 enum GameCompatibilityProfile: String, Codable, Sendable {
   case genshinCN
+  case starRailCN
+  case zenlessZoneZeroCN
+  case honkaiImpact3CN
   case genericCrossOverDXMT
   case unconfigured
 }
@@ -54,6 +57,37 @@ struct GameLibraryItem: Identifiable, Hashable, Codable, Sendable {
     profile: .genshinCN,
     profileRevision: 1
   )
+
+  static let starRailCN = Self(
+    id: "starrail-cn",
+    title: "崩坏：星穹铁道",
+    subtitle: "国服 · CrossOver + DXMT",
+    executablePath: nil,
+    profile: .starRailCN,
+    profileRevision: 1
+  )
+
+  static let zenlessZoneZeroCN = Self(
+    id: "zzz-cn",
+    title: "绝区零",
+    subtitle: "国服 · CrossOver + DXMT",
+    executablePath: nil,
+    profile: .zenlessZoneZeroCN,
+    profileRevision: 1
+  )
+
+  static let honkaiImpact3CN = Self(
+    id: "honkai3-cn",
+    title: "崩坏 3",
+    subtitle: "国服 · CrossOver + DXMT",
+    executablePath: nil,
+    profile: .honkaiImpact3CN,
+    profileRevision: 1
+  )
+
+  static let miHoYoCN: [Self] = [
+    .genshinCN, .starRailCN, .zenlessZoneZeroCN, .honkaiImpact3CN,
+  ]
 }
 
 enum SidebarDestination: Hashable {

@@ -364,7 +364,7 @@ struct ManifestReplayFixtureFileLoaderTests {
   @Test
   func midCancellationClosesPreflightAndActiveFileDescriptors() throws {
     let fixture = try makeFixture(shape: .update, id: "loader-mid-cancel")
-    let before = openFileDescriptorCount()
+    let before = openFileDescriptorCount(under: fixture.rootURL)
     let preflightCancellation = ManifestReplayFixtureFileLoader(
       rootURL: fixture.rootURL,
       hooks: ManifestReplayFixtureFileLoaderHooks(afterArtifactPreflight: {
@@ -392,8 +392,8 @@ struct ManifestReplayFixtureFileLoaderTests {
         expectedDescriptorSHA256: fixture.descriptorSHA256
       )
     }
-    let after = openFileDescriptorCount()
-    #expect(after <= before + 8)
+    let after = openFileDescriptorCount(under: fixture.rootURL)
+    #expect(after == before)
     try FileManager.default.removeItem(at: fixture.rootURL)
     #expect(!FileManager.default.fileExists(atPath: fixture.rootURL.path))
   }
@@ -559,11 +559,14 @@ struct ManifestReplayFixtureFileLoaderTests {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 
-  private func openFileDescriptorCount() -> Int {
+  private func openFileDescriptorCount(under root: URL) -> Int {
     var count = 0
+    let prefix = root.resolvingSymlinksInPath().path
     for descriptor in 0..<getdtablesize() {
-      errno = 0
-      if fcntl(descriptor, F_GETFD) != -1 || errno != EBADF { count += 1 }
+      var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+      guard fcntl(descriptor, F_GETPATH, &path) == 0 else { continue }
+      let value = String(cString: path)
+      if value == prefix || value.hasPrefix(prefix + "/") { count += 1 }
     }
     return count
   }

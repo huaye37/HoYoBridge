@@ -1,0 +1,71 @@
+import Darwin
+import Foundation
+
+/// Local identity hints, never a replacement for an official download/repair result.
+struct GameClientConfiguration {
+  var biz: String?
+  var package: String?
+  var version: String?
+
+  enum Read { case absent, invalid, value(GameClientConfiguration) }
+  enum SmallText { case absent, invalid, value(String) }
+
+  /// Never follow a config/marker link or block on a FIFO. Bound the actual bytes read,
+  /// not just the size observed before a concurrent writer could change the file.
+  static func smallText(at url: URL) -> SmallText {
+    let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+    guard fd >= 0 else { return errno == ENOENT ? .absent : .invalid }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { try? handle.close() }
+    let limit = 65_536
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+      (0...Int64(limit)).contains(info.st_size) else { return .invalid }
+    var data = Data()
+    do {
+      while let chunk = try handle.read(upToCount: limit + 1 - data.count), !chunk.isEmpty {
+        data.append(chunk)
+        guard data.count <= limit else { return .invalid }
+      }
+    } catch { return .invalid }
+    let encoding: String.Encoding
+    if data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]) {
+      guard data.count.isMultiple(of: 2) else { return .invalid }
+      encoding = .utf16
+    } else { encoding = .utf8 }
+    guard var text = String(data: data, encoding: encoding), !text.utf8.contains(0) else { return .invalid }
+    if text.first == "\u{feff}" { text.removeFirst() }
+    return .value(text)
+  }
+
+  static func read(at directory: URL) -> Read {
+    let text: String
+    switch smallText(at: directory.appending(path: "config.ini")) {
+    case .absent: return .absent
+    case .invalid: return .invalid
+    case .value(let value): text = value
+    }
+    var result = Self()
+    var seen = Set<String>()
+    for raw in text.split(whereSeparator: \.isNewline) {
+      let line = raw.trimmingCharacters(in: .whitespaces)
+      guard !line.isEmpty, !line.hasPrefix(";"), !line.hasPrefix("#") else { continue }
+      let pair = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+      let key = pair[0].trimmingCharacters(in: .whitespaces).lowercased()
+      // Accept spelling variants for an explicitly declared package; conflicting claims
+      // (even using two spellings) cannot identify a regional package.
+      let field = ["game_package", "package_name", "package"].contains(key) ? "package" : key
+      guard ["game_biz", "game_version", "package"].contains(field) else { continue }
+      guard pair.count == 2, seen.insert(field).inserted else { return .invalid }
+      let value = pair[1].trimmingCharacters(in: .whitespaces)
+      switch field {
+      case "game_biz":
+        guard !value.isEmpty else { return .invalid }
+        result.biz = value
+      case "game_version": result.version = value.isEmpty ? nil : value
+      default: result.package = value
+      }
+    }
+    return .value(result)
+  }
+}

@@ -1,0 +1,143 @@
+import CoreFoundation
+import CryptoKit
+import Darwin
+import Foundation
+
+/// The official engine owns network retries and chunks; never promote local file lengths to
+/// verified progress. Only an exact regional record may authorize a write or completion.
+enum OfficialDownloadPolicy {
+  struct Failure: LocalizedError {
+    var errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+  }
+
+  static let reserve: UInt64 = 10_000_000_000
+
+  static func bytes(_ value: Any?) -> UInt64? {
+    let text: String
+    if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { text = number.stringValue }
+    else if let string = value as? String { text = string }
+    else { return nil }
+    guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+    return UInt64(text)
+  }
+
+  static func matches(_ record: [String: Any], client: MiHoYoGame) -> Bool {
+    guard record["gameBiz"] as? String == client.officialBiz else { return false }
+    if let package = record["package"] { return package as? String == client.officialPackage }
+    // Older single-package clients omit the empty package. HI3 Global is NOT single-package.
+    return client.officialPackage.isEmpty
+  }
+
+  static func record(in reply: Any?, client: MiHoYoGame) -> [String: Any]? {
+    let records = reply as? [[String: Any]] ?? (reply as? [String: Any]).map { [$0] } ?? []
+    let matching = records.filter { matches($0, client: client) }
+    return matching.count == 1 ? matching[0] : nil
+  }
+
+  /// Metadata is returned by a scoped query; some HYP versions omit echoed request fields.
+  static func metadataMatches(_ info: [String: Any], client: MiHoYoGame) -> Bool {
+    (info["gameBiz"] == nil || info["gameBiz"] as? String == client.officialBiz)
+      && (info["package"] == nil || info["package"] as? String == client.officialPackage)
+  }
+
+  static func requiredSpace(unzip: [Any?], staging: Any?) throws -> UInt64 {
+    var total = reserve
+    for (index, value) in (unzip + [staging ?? 0]).enumerated() {
+      guard let amount = bytes(value), index == unzip.count || amount > 0 else {
+        throw Failure("官方服务返回的安装空间无效，未开始写入。请重新检查安装信息。")
+      }
+      let (sum, overflow) = total.addingReportingOverflow(amount)
+      guard !overflow else { throw Failure("官方安装空间数值超出范围，未开始写入。请重新检查安装信息。") }
+      total = sum
+    }
+    return total
+  }
+
+  static func availableSpace(at url: URL) throws -> UInt64 {
+    let volume: InstallVolumeSelection
+    do { volume = try InstallVolumeProbe.inspect(url, isDefaultPreview: false) }
+    catch { throw Failure("无法读取游戏磁盘容量，请确认安装磁盘已挂载、目录可访问后重试。") }
+    guard volume.isWritable else { throw Failure("游戏目录不可写，请检查磁盘权限或更换安装位置。") }
+    return volume.freeDiskBytes
+  }
+}
+
+/// Read back the entries actually covered by the installed client's pkg_version. This is
+/// neither a signed remote manifest nor proof that the manifest contains every game asset.
+enum OfficialPackageReceipt {
+  enum Failure: LocalizedError { case manifest, content
+    var errorDescription: String? {
+      switch self {
+      case .manifest: "本地官方文件清单缺失、不完整或格式无效，未确认安装完成。请校验并修复。"
+      case .content: "本地游戏文件缺失、大小或摘要不符，未确认安装完成。请校验并修复。"
+      }
+    }
+  }
+  private struct Entry: Decodable { let remoteName: String; let fileSize: UInt64; let md5: String }
+
+  static func verify(at root: URL, client: MiHoYoGame) throws {
+    try Task.checkCancellation()
+    let dir = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard dir >= 0 else { throw Failure.content }
+    defer { close(dir) }
+    let manifest = try regularFile(at: ["pkg_version"], root: dir, failure: .manifest)
+    defer { try? manifest.close() }
+    let limit = 32 * 1_024 * 1_024
+    var contents = Data()
+    while let block = try manifest.read(upToCount: 256 * 1024), !block.isEmpty {
+      try Task.checkCancellation()
+      guard contents.count + block.count <= limit else { throw Failure.manifest }
+      contents.append(block)
+    }
+    if contents.starts(with: [0xef, 0xbb, 0xbf]) { contents.removeFirst(3) }
+    var seen = Set<String>()
+    let decoder = JSONDecoder()
+    let executables = Set(client.executableNames.map { $0.lowercased() })
+    for line in contents.split(separator: 10) where !line.allSatisfy({ $0 == 13 || $0 == 32 || $0 == 9 }) {
+      try Task.checkCancellation()
+      guard line.count <= 1_048_576, let entry = try? decoder.decode(Entry.self, from: line),
+        entry.md5.utf8.count == 32, entry.md5.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else { throw Failure.manifest }
+      let path = entry.remoteName.replacingOccurrences(of: "\\", with: "/")
+      let parts = path.components(separatedBy: "/")
+      guard path.utf8.count <= 4096, !path.contains(":"), !path.contains("\0"),
+        !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
+        seen.insert(path.precomposedStringWithCanonicalMapping.lowercased()).inserted else { throw Failure.manifest }
+      let file = try regularFile(at: parts, root: dir, failure: .content)
+      defer { try? file.close() }
+      var metadata = stat()
+      guard fstat(file.fileDescriptor, &metadata) == 0, metadata.st_size >= 0,
+        UInt64(metadata.st_size) == entry.fileSize else { throw Failure.content }
+      var digest = Insecure.MD5()
+      var remaining = entry.fileSize
+      while remaining > 0 {
+        try Task.checkCancellation()
+        guard let data = try file.read(upToCount: Int(min(4 * 1_024 * 1_024, remaining))),
+          !data.isEmpty else { throw Failure.content }
+        digest.update(data: data)
+        remaining -= UInt64(data.count)
+      }
+      guard (try file.read(upToCount: 1) ?? Data()).isEmpty,
+        digest.finalize().map({ String(format: "%02x", $0) }).joined() == entry.md5.lowercased() else { throw Failure.content }
+    }
+    guard !executables.isDisjoint(with: seen) else { throw Failure.manifest }
+  }
+
+  private static func regularFile(at parts: [String], root: Int32, failure: Failure) throws -> FileHandle {
+    var parent = root
+    defer { if parent != root { close(parent) } }
+    for name in parts.dropLast() {
+      let next = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+      guard next >= 0 else { throw failure }
+      if parent != root { close(parent) }
+      parent = next
+    }
+    let fd = openat(parent, parts.last!, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { throw failure }
+    var metadata = stat()
+    guard fstat(fd, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG else {
+      close(fd); throw failure
+    }
+    return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+  }
+}

@@ -54,6 +54,42 @@ def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+def write_marker(marker: Path, contents: str) -> None:
+    # Never truncate the previous state: a crash must leave either the old marker
+    # or the complete new one, not an empty file that looks like an imported game.
+    descriptor, temporary = tempfile.mkstemp(prefix=".mgb-marker-", dir=marker.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(contents)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, marker)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def acquire_download_lock(cache: Path, inherited_fd: int | None = None):
+    lock_path = cache / ".download.lock"
+    if inherited_fd is not None:
+        handle = os.fdopen(os.dup(inherited_fd), "r+b")
+    else:
+        handle = lock_path.open("a+b")
+    try:
+        inherited = os.fstat(handle.fileno())
+        expected = lock_path.stat()
+        if (inherited.st_dev, inherited.st_ino) != (expected.st_dev, expected.st_ino):
+            raise RuntimeError("invalid-inherited-download-lock")
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        handle.close()
+        raise RuntimeError("download-already-running") from error
+    except Exception:
+        handle.close()
+        raise
+    return handle
+
+
 def md5_file(path: Path) -> str:
     digest = hashlib.md5(usedforsecurity=False)
     with path.open("rb") as handle:
@@ -244,11 +280,9 @@ def run(args: argparse.Namespace) -> None:
     ensure_private_directory(cache)
     atexit.register(scrub_api_cache, cache)
 
-    lock_handle = (cache / ".download.lock").open("a+b")
-    try:
-        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as error:
-        raise RuntimeError("download-already-running") from error
+    lock_handle = acquire_download_lock(
+        cache, sys.stdin.fileno() if args.operation_lock_stdin else None
+    )
 
     stop_event = threading.Event()
 
@@ -294,8 +328,7 @@ def run(args: argparse.Namespace) -> None:
     finally:
         scrub_api_cache(cache)
 
-    marker.write_text("schema=1\nstate=downloading\n", encoding="utf-8")
-    os.chmod(marker, 0o600)
+    write_marker(marker, "schema=1\nstate=downloading\n")
 
     files = list(client.di_chunks.manifest.files)
     for file_info in files:
@@ -368,14 +401,13 @@ def run(args: argparse.Namespace) -> None:
     if stop_event.is_set():
         raise RuntimeError("cancelled")
     client.update_config_ini_version()
-    marker.write_text(
+    write_marker(
+        marker,
         "schema=1\nstate=complete\n"
         f"version={client.installed_ver}\n"
         f"files={len(files)}\n"
         f"installed_bytes={total_installed}\n",
-        encoding="utf-8",
     )
-    os.chmod(marker, 0o600)
     print(f"COMPLETE target={target} version={client.installed_ver}", flush=True)
 
 
@@ -385,6 +417,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--workers", type=int, default=4, choices=range(1, 9))
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--check-version-only", action="store_true")
+    parser.add_argument("--operation-lock-stdin", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
 
 

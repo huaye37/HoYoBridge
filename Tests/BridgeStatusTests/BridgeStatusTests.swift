@@ -208,7 +208,7 @@ struct BridgeStatusTests {
     )
     #expect(options.map(\.resolution) == [current, native, .compact])
     #expect(options[0].title.contains("当前桌面"))
-    #expect(options[1].title.contains("原生像素"))
+    #expect(options[1].title.contains("当前渲染像素"))
     #expect(options[2].title.contains("常用"))
     #expect(options[2].title.contains("16:9"))
   }
@@ -328,6 +328,7 @@ struct BridgeStatusTests {
       "Screenmanager Resolution Height_h2627697771"=dword:00000438
       "Screenmanager Resolution Width_h182942802"=dword:00000780
       "UnityGraphicsQuality_h1669003810"=dword:00000005
+      "MIHOYOSDK_CURRENT_LANGUAGE_h2559149783"=hex:65,6e,00
       """
 
     let updated = try WineUserRegistryEditor.updatedText(
@@ -338,21 +339,25 @@ struct BridgeStatusTests {
     #expect(updated.contains("\"LocaleName\"=\"zh-CN\""))
     #expect(updated.contains("\"iCountry\"=\"86\""))
     #expect(updated.contains("\"Screenmanager Is Fullscreen mode_h3981298716\"=dword:00000000"))
+    let fullscreenPreferences = GameLaunchPreferences(
+      graphicsBackend: .dxmt, windowMode: .fullScreen, resolution: .balanced,
+      graphicsProfile: .balanced, textLanguage: .simplifiedChinese,
+      voiceLanguage: .simplifiedChinese, hideAfterLaunch: true, fpsUnlockMode: .disabled,
+      detailedWineLoggingEnabled: false, metalHUDEnabled: false,
+      automaticDXMTFallbackEnabled: true
+    )
+    let nativeFullscreen = try WineUserRegistryEditor.updatedText(registry, preferences: fullscreenPreferences)
+    #expect(nativeFullscreen.contains("\"Screenmanager Is Fullscreen mode_h3981298716\"=dword:00000000"))
     #expect(updated.contains("\"Screenmanager Resolution Width_h182942802\"=dword:00000640"))
     #expect(updated.contains("\"Screenmanager Resolution Height_h2627697771\"=dword:00000384"))
-    #expect(updated.contains("\"UnityGraphicsQuality_h1669003810\"=dword:00000002"))
-    #expect(updated.contains("\"MIHOYOSDK_CURRENT_LANGUAGE_h2559149783\"=hex:7a,68,2d,63,6e,00"))
+    #expect(updated.contains("\"UnityGraphicsQuality_h1669003810\"=dword:00000005"))
+    #expect(updated.contains("\"GENERAL_DATA_h2389025596\"=hex:\(generalHex)"))
+    #expect(updated.contains("\"MIHOYOSDK_CURRENT_LANGUAGE_h2559149783\"=hex:65,6e,00"))
     let updatedLines = updated.components(separatedBy: "\n")
     let gameSectionName = "[Software\\\\miHoYo\\\\\\x539f\\x795e] 2"
     let gameSection = try #require(updatedLines.firstIndex(of: gameSectionName))
     let countryLine = try #require(updatedLines.firstIndex(of: "\"sCountry\"=\"China\""))
-    let sdkLanguage =
-      "\"MIHOYOSDK_CURRENT_LANGUAGE_h2559149783\"=hex:7a,68,2d,63,6e,00"
-    let sdkLanguageLine = try #require(
-      updatedLines.firstIndex(of: sdkLanguage)
-    )
     #expect(countryLine < gameSection)
-    #expect(sdkLanguageLine > gameSection)
   }
 
   @Test("performance sampler aggregates only the active runtime processes")
@@ -374,7 +379,7 @@ struct BridgeStatusTests {
     #expect(sample.processCount == 3)
   }
 
-  @Test("game library starts with the configured CN game")
+  @Test("game library starts with the four configured CN games")
   @MainActor
   func gameLibraryStartsWithGenshin() throws {
     let suite = "BridgeStatusTests.\(UUID().uuidString)"
@@ -383,8 +388,8 @@ struct BridgeStatusTests {
 
     let library = GameLibraryStore(defaults: defaults)
 
-    #expect(library.games == [.genshinCN])
-    #expect(library.games[0].isConfigured)
+    #expect(library.games == GameLibraryItem.miHoYoCN)
+    #expect(library.games.map(\.isConfigured) == [true, true, true, true])
   }
 
   @Test("installer parses bounded progress without exposing file names")
@@ -700,6 +705,7 @@ struct BridgeStatusTests {
       "x86_64-windows/d3d11.dll",
       "x86_64-windows/dxgi.dll",
       "x86_64-windows/winemetal.dll",
+      "x86_64-windows/nvngx.dll",
       "i386-windows/d3d10core.dll",
       "i386-windows/d3d11.dll",
       "i386-windows/dxgi.dll",
@@ -778,13 +784,10 @@ struct BridgeStatusTests {
       at: runtime.appending(path: "wine/bin"), withIntermediateDirectories: true)
     try manager.createDirectory(at: prefix, withIntermediateDirectories: true)
     try manager.createDirectory(at: game, withIntermediateDirectories: true)
-    for executable in ["wine", "wineserver"] {
-      let url = runtime.appending(path: "wine/bin/\(executable)")
-      try Data("#!/bin/sh\nexit 0\n".utf8).write(to: url)
-      try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-    }
+    try RuntimeLayoutFixture.populate(runtime: runtime, prefix: prefix)
+    try manager.createDirectory(at: game.appending(path: "YuanShen_Data"), withIntermediateDirectories: true)
     try Data().write(to: game.appending(path: "YuanShen.exe"))
-    #expect(throws: GameRuntimePathError.runtimeNotFound) {
+    #expect(throws: RuntimePreflightFailure(check: .init(component: .receipt, status: .missing))) {
       try GameRuntimePaths.resolveRuntime(
         environment: ["MGB_GENSHIN_CN_HOME": game.path],
         bundleURL: root.appending(path: "NoProject.app"),
@@ -811,7 +814,7 @@ struct BridgeStatusTests {
       bundleURL: root.appending(path: "NoProject.app"),
       currentDirectory: root.appending(path: "no-project"),
       userStorageRoot: storage,
-      configuredGameRoot: configuredGameRoot
+      configuredGameRoot: configuredGameRoot, defaults: defaults
     )
 
     #expect(paths.runtimeRoot.path == runtime.path)

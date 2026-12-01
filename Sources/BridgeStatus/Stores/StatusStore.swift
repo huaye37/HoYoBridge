@@ -24,7 +24,8 @@ final class StatusStore: ObservableObject {
       installLocation = try InstallVolumeProbe.inspect(url, isDefaultPreview: false)
       installLocationError = nil
     } catch {
-      installLocationError = "无法只读检查所选位置。"
+      installLocation = nil
+      installLocationError = "无法访问安装位置，请检查磁盘是否已连接或文件夹权限。"
     }
   }
 
@@ -41,7 +42,7 @@ final class StatusStore: ObservableObject {
       installLocationError = nil
     } catch {
       installLocation = nil
-      installLocationError = "无法只读检查当前位置。"
+      installLocationError = "无法访问安装位置，请重新连接磁盘。已保存的游戏路径不会改变。"
     }
   }
 }

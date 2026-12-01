@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "0.1.0-development",
+  "catalogVersion": "0.1.1-development",
   "channel": "development",
   "expiresAt": "2030-08-19T00:00:00Z",
   "games": [
@@ -7,27 +7,23 @@
       "displayName": "原神",
       "id": "genshin-cn",
       "region": "CN"
-    }
+    },
+    { "id": "genshin-global", "displayName": "原神 · 国际服", "region": "GLOBAL" },
+    { "id": "starrail-cn", "displayName": "崩坏：星穹铁道 · 国服", "region": "CN" },
+    { "id": "starrail-global", "displayName": "崩坏：星穹铁道 · 国际服", "region": "GLOBAL" },
+    { "id": "zzz-cn", "displayName": "绝区零 · 国服", "region": "CN" },
+    { "id": "zzz-global", "displayName": "绝区零 · 国际服", "region": "GLOBAL" },
+    { "id": "honkai3-cn", "displayName": "崩坏 3 · 国服", "region": "CN" },
+    { "id": "honkai3-global", "displayName": "崩坏 3 · 国际服（欧美）", "region": "GLOBAL-EU-US" }
   ],
-  "issuedAt": "2026-08-18T00:00:00Z",
+  "issuedAt": "2026-12-01T16:00:00Z",
   "minimumClientVersion": "0.1.0",
   "profiles": [],
-  "revision": 1,
+  "revision": 2,
   "revocations": {
     "profileIDs": [],
     "runtimeIDs": []
   },
-  "runtimes": [
-    {
-      "acquisition": "detectOnly",
-      "backend": "gptkD3DMetal",
-      "id": "apple-gptk-4-user-installed",
-      "license": "Apple Game Porting Toolkit license",
-      "redistributable": false,
-      "sourceURL": "https://developer.apple.com/games/game-porting-toolkit/",
-      "verification": "candidate",
-      "version": "4"
-    }
-  ],
+  "runtimes": [],
   "schemaVersion": 1
 }

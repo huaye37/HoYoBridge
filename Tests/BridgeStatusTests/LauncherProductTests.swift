@@ -56,7 +56,7 @@ struct LauncherProductTests {
     )
     #expect(issue?.title == "游戏安装未完成")
     #expect(issue?.detail == "空间不足")
-    #expect(issue?.recovery.contains("安装位置与更新") == true)
+    #expect(issue?.recovery.contains("游戏管理") == true)
   }
 
   @Test("ordinary first install is not shown as an error")

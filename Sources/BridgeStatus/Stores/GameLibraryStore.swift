@@ -14,7 +14,7 @@ final class GameLibraryStore: ObservableObject {
     if let data = defaults.data(forKey: storageKey),
       let decoded = try? JSONDecoder().decode([GameLibraryItem].self, from: data)
     {
-      customGames = decoded.filter { $0.profile != .genshinCN }.map { item in
+      customGames = decoded.filter { !Self.builtInProfiles.contains($0.profile) }.map { item in
         guard item.profile == .unconfigured else { return item }
         return GameLibraryItem(
           id: item.id,
@@ -28,7 +28,7 @@ final class GameLibraryStore: ObservableObject {
     } else {
       customGames = []
     }
-    games = [.genshinCN] + customGames
+    games = GameLibraryItem.miHoYoCN + customGames
   }
 
   func addGame() {
@@ -60,15 +60,19 @@ final class GameLibraryStore: ObservableObject {
   }
 
   func remove(_ game: GameLibraryItem) {
-    guard game.profile != .genshinCN else { return }
+    guard !Self.builtInProfiles.contains(game.profile) else { return }
     games.removeAll { $0.id == game.id }
     persist()
   }
 
   private func persist() {
-    let customGames = games.filter { $0.profile != .genshinCN }
+    let customGames = games.filter { !Self.builtInProfiles.contains($0.profile) }
     if let data = try? JSONEncoder().encode(customGames) {
       defaults.set(data, forKey: storageKey)
     }
   }
+
+  private static let builtInProfiles: Set<GameCompatibilityProfile> = [
+    .genshinCN, .starRailCN, .zenlessZoneZeroCN, .honkaiImpact3CN,
+  ]
 }

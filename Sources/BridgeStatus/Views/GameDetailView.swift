@@ -1,124 +1,89 @@
 import SwiftUI
 
-enum GamePrimaryAction: Equatable {
-  case disabled
-  case install
-  case resumeInstall
-  case reviewStorage
-  case showInstallation
-  case prepareAndLaunch
-  case launch
-}
-
-enum GamePrimaryActionResolver {
-  static func resolve(
-    installation: GameInstallationState,
-    runtime: RuntimePreparationState,
-    launcher: GameLaunchState,
-    storage: DownloadSpaceReadiness
-  ) -> GamePrimaryAction {
-    if launcher.isBusy { return .disabled }
-    if case .unavailable = runtime { return .showInstallation }
-    switch installation {
-    case .checking:
-      return .disabled
-    case .notInstalled:
-      switch storage {
-      case .ready: return .install
-      case .insufficient: return .reviewStorage
-      case .unknown: return .disabled
-      }
-    case .resumable:
-      return .resumeInstall
-    case .failed:
-      if case .insufficient = storage { return .reviewStorage }
-      return .resumeInstall
-    case .installing, .cancelling, .unavailable:
-      return .showInstallation
-    case .installed:
-      switch runtime {
-      case .ready: return .launch
-      case .available, .failed: return .prepareAndLaunch
-      case .checking, .preparing: return .disabled
-      case .unavailable: return .showInstallation
-      }
-    }
-  }
-}
-
 struct GameDetailView: View {
+  @ObservedObject var store: StatusStore
   @ObservedObject var launcher: GameLaunchService
   @ObservedObject var installer: GameInstallationService
   @ObservedObject var runtimePreparer: RuntimePreparationService
-  let installLocation: InstallVolumeSelection?
-  let installLocationError: String?
-  let showInstallCenter: () -> Void
+  let showManagement: (GameManagementSection) -> Void
   @State private var launchAfterRuntimePreparation = false
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 24) {
-        hero
-        if let installLocationError {
-          Label(
-            installLocationError + " 请在“安装位置与更新”中选择可访问的目录。", systemImage: "exclamationmark.triangle"
-          )
-          .foregroundStyle(.orange)
-        }
-        LauncherIssueView(
-          installation: installer.state, runtime: runtimePreparer.state,
-          launch: launcher.state, update: installer.updateState
-        )
-        if let notice = launcher.latestLaunchNotice {
-          Label(notice, systemImage: "info.circle")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        }
-        if !isInstalled || runtimePreparer.state != .ready {
-          preparation
-        }
-        if case .available(_, let version) = installer.updateState {
-          HStack {
-            Label("新版本 \(version) 可用", systemImage: "arrow.down.circle")
-            Spacer()
-            Button("更新游戏", action: showInstallCenter)
-          }
-        }
-        HStack {
-          VStack(alignment: .leading, spacing: 5) {
-            Text("运行环境").font(.headline)
-            Text("Wine CrossOver 11.0-1 + DXMT 0.80")
-              .font(.callout).foregroundStyle(.secondary)
-            Text("Steam 兼容组件随应用提供，自动启用，无需安装 Steam 客户端。")
-              .font(.caption).foregroundStyle(.secondary)
-          }
-          Spacer()
-          SettingsLink { Text("设置…") }
-        }
-        .padding(18)
-        .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 16))
-
-        HStack {
-          Button("安装位置与更新…", action: showInstallCenter)
-          Spacer()
-          if installer.latestLogURL != nil {
-            Button("安装日志") { installer.openLatestLog() }
-          }
-          if launcher.latestLogURL != nil {
-            Button("启动日志") { launcher.openLatestLog() }
-          }
-        }
-        .buttonStyle(.link)
+    VStack(spacing: 0) {
+      Spacer(minLength: 20)
+      VStack(alignment: .leading, spacing: 12) {
+        Text("原神")
+          .font(.system(size: 68, weight: .semibold, design: .serif))
+          .tracking(8)
+          .foregroundStyle(.white)
+        Text("在 Mac 上，继续你的旅途。")
+          .font(.system(size: 15))
+          .foregroundStyle(.white.opacity(0.95))
       }
-      .padding(28)
-      .frame(maxWidth: 920, alignment: .leading)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 44)
+      .allowsWindowActivationEvents(true)
+      .gesture(WindowDragGesture())
+      Spacer(minLength: 24)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          if let installLocationError = store.installLocationError {
+            Label(
+              installLocationError + " 可在“游戏管理 → 安装位置与迁移”中重新定位。",
+              systemImage: "exclamationmark.triangle"
+            )
+            .foregroundStyle(.orange)
+          } else {
+            LauncherIssueView(
+              installation: installer.state, runtime: runtimePreparer.state,
+              launch: launcher.state, update: installer.updateState
+            )
+          }
+          if let notice = launcher.latestLaunchNotice {
+            Label(notice, systemImage: "info.circle")
+              .font(.callout).foregroundStyle(.white.opacity(0.9))
+          }
+          GameOperationStatusView(
+            installation: installer.state, runtime: runtimePreparer.state,
+            backup: installer.backupState, migration: installer.storageProgress
+          )
+          if installer.state == .notInstalled, case .insufficient(let missing) = storageReadiness {
+            Text("安装位置空间不足，还需要 \(StatusFormatting.bytes(missing))。请选择其他磁盘。")
+              .font(.callout).foregroundStyle(.orange)
+          }
+        }
+        .padding(.horizontal, 32)
+        .padding(.vertical, hasStatusDetails ? 20 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .frame(maxHeight: hasStatusDetails ? 100 : 0)
+      launchBar
     }
+    .background {
+      LauncherArtworkView()
+        .overlay {
+          LinearGradient(
+            stops: [
+              .init(color: .clear, location: 0),
+              .init(color: .clear, location: 0.4),
+              .init(color: .black.opacity(0.2), location: 0.75),
+              .init(color: .black.opacity(0.65), location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom
+          )
+        }
+        .ignoresSafeArea()
+    }
+    .preferredColorScheme(.dark)
     .navigationTitle("原神启动器")
+    .toolbar(removing: .title)
+    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     .onChange(of: runtimePreparer.state) { _, state in
       guard launchAfterRuntimePreparation else { return }
       switch state {
       case .ready:
         launchAfterRuntimePreparation = false
+        guard primaryAction == .launch else { return }
         launcher.refreshReadiness()
         launcher.launchGenshin(preferences: .load())
       case .failed, .unavailable:
@@ -129,78 +94,64 @@ struct GameDetailView: View {
     .onChange(of: installer.state) { _, state in
       if case .installed = state { launcher.refreshReadiness() }
     }
-    .toolbar {
-      ToolbarItem {
-        SettingsLink { Label("设置", systemImage: "gearshape") }
-      }
-    }
+    .onChange(of: installer.targetURL) { _, _ in launcher.refreshReadiness() }
   }
 
-  private var hero: some View {
-    VStack(alignment: .leading, spacing: 20) {
-      HStack {
-        Image(systemName: "sparkles")
-          .font(.system(size: 40))
-          .foregroundStyle(.blue)
-        VStack(alignment: .leading, spacing: 5) {
-          Text("原神").font(.system(size: 36, weight: .bold))
-          Text(gameVersion).foregroundStyle(.secondary)
+  private var hasStatusDetails: Bool {
+    store.installLocationError != nil || launcher.latestLaunchNotice != nil
+      || !isInstalled || runtimePreparer.state != .ready
+      || installer.isStorageBusy || backupIsBusy
+      || LauncherIssue.resolve(
+        installation: installer.state, runtime: runtimePreparer.state,
+        launch: launcher.state, update: installer.updateState
+      ) != nil
+  }
+
+  private var launchBar: some View {
+    VStack(spacing: 18) {
+      HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 9) {
+          Text(launcher.state == .running ? "游戏运行中" : gameVersion)
+            .font(.system(size: 17, weight: .semibold))
+          Text(statusSubtitle)
+            .font(.system(size: 13))
+            .foregroundStyle(.white.opacity(0.9))
         }
-        Spacer()
-      }
-      Text("安装、更新、启动，都在这里。")
-        .font(.title3).foregroundStyle(.secondary)
-      HStack {
-        if launcher.state == .running {
-          Button("退出游戏", role: .destructive) { launcher.stopGame() }
-            .buttonStyle(.bordered)
-        } else {
-          Button(action: performPrimaryAction) {
-            Label(
-              primaryActionTitle,
-              systemImage: primaryAction == .launch ? "play.fill" : "arrow.down.circle"
-            )
-            .frame(minWidth: 150)
+        Spacer(minLength: 0)
+        Button(action: performPrimaryAction) {
+          HStack(spacing: 16) {
+            Text(primaryAction.title)
+            Image(systemName: primaryAction.symbol)
           }
-          .buttonStyle(.borderedProminent)
-          .keyboardShortcut(.return, modifiers: .command)
-          .disabled(primaryAction == .disabled || backupIsBusy)
+          .font(.system(size: 17, weight: .semibold))
+          .frame(minWidth: 178, minHeight: 40)
+          .foregroundStyle(.white)
         }
-        Spacer()
-        Text(launcher.state == .running ? "游戏运行中" : "Apple Silicon · 国服")
-          .font(.caption).foregroundStyle(.secondary)
+        .buttonStyle(.borderedProminent)
+        .tint(LauncherTheme.accent)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(!primaryAction.isEnabled)
+        GameManagementMenu(
+          installer: installer, launcher: launcher,
+          showManagement: showManagement
+        )
       }
       .controlSize(.large)
+      HStack(spacing: 18) {
+        if !isInstalled, installer.canChangeStorage {
+          Button("已有游戏？定位文件夹") { showManagement(.storage) }
+        }
+        Spacer()
+        Text("原神国服 · 非官方启动器").foregroundStyle(.white.opacity(0.85))
+      }
+      .buttonStyle(.plain)
+      .font(.system(size: 12))
+      .foregroundStyle(.white.opacity(0.9))
     }
-    .padding(24)
-    .background(.regularMaterial, in: .rect(cornerRadius: 22))
-  }
-
-  private var preparation: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("安装准备").font(.headline)
-      if case .installing(let progress) = installer.state {
-        ProgressView(value: progress.fraction)
-        Text(
-          "\(StatusFormatting.bytes(progress.downloadedBytes)) / \(StatusFormatting.bytes(progress.totalBytes))"
-        )
-        .font(.caption.monospacedDigit())
-        Button("暂停下载") { installer.cancel() }
-      } else {
-        Text(isInstalled ? "游戏文件已就绪" : "自动下载官方游戏文件，支持断点续传。")
-      }
-      switch runtimePreparer.state {
-      case .preparing: ProgressView("正在准备 Wine、图形转换与 Steam 兼容组件…")
-      case .ready: Label("运行环境已就绪", systemImage: "checkmark.circle")
-      default: Text("首次安装会自动准备兼容运行环境。").foregroundStyle(.secondary)
-      }
-      if case .insufficient(let missing) = storageReadiness, !isInstalled {
-        Text("安装位置空间不足，还需要 \(StatusFormatting.bytes(missing))。")
-          .foregroundStyle(.orange)
-      }
-      Text("完成后点击“启动游戏”；账号登录在游戏内完成。")
-        .font(.caption).foregroundStyle(.secondary)
-    }
+    .padding(.horizontal, 32)
+    .padding(.vertical, 26)
+    .foregroundStyle(.white)
+    .shadow(color: .black.opacity(0.7), radius: 8, y: 2)
   }
 
   private var isInstalled: Bool {
@@ -209,10 +160,15 @@ struct GameDetailView: View {
   }
 
   private var gameVersion: String {
-    if case .installed(let version) = installer.state {
-      return version.map { "国服 · \($0)" } ?? "国服 · 已安装"
+    switch installer.state {
+    case .installed(let version): return version.map { "国服 · \($0)" } ?? "国服 · 已安装"
+    case .installing: return "国服 · 安装任务进行中"
+    case .resumable, .failed: return "国服 · 安装尚未完成"
+    case .recoveryRequired: return "国服 · 更新或校验中断"
+    case .cancelling: return "国服 · 正在暂停"
+    case .checking: return "国服 · 正在检查"
+    case .notInstalled, .unavailable: return "国服 · 尚未安装"
     }
-    return "国服 · 尚未安装"
   }
 
   private var backupIsBusy: Bool {
@@ -224,26 +180,34 @@ struct GameDetailView: View {
 
   private var storageReadiness: DownloadSpaceReadiness {
     DownloadSpacePlan.genshinOfficialCNInitialInstall.readiness(
-      freeDiskBytes: installLocation?.freeDiskBytes)
+      freeDiskBytes: store.installLocation?.freeDiskBytes)
   }
 
   private var primaryAction: GamePrimaryAction {
     GamePrimaryActionResolver.resolve(
       installation: installer.state, runtime: runtimePreparer.state,
-      launcher: launcher.state, storage: storageReadiness
+      launcher: launcher.state, storage: storageReadiness,
+      update: installer.updateState, storageIsAccessible: store.installLocationError == nil,
+      isMigrating: installer.isStorageBusy, backup: installer.backupState
     )
   }
 
-  private var primaryActionTitle: String {
-    switch primaryAction {
-    case .disabled: "正在准备…"
-    case .install: "一键安装"
-    case .resumeInstall: "继续安装"
-    case .reviewStorage: "选择安装位置"
-    case .showInstallation: "查看安装状态"
-    case .prepareAndLaunch: "准备并启动"
-    case .launch: "启动游戏"
-    }
+  private var statusSubtitle: String {
+    if installer.isStorageBusy { return "正在迁移，原副本会保留" }
+    if backupIsBusy { return "正在处理安全备份" }
+    if store.installLocationError != nil { return "安装磁盘不可访问，已保留原路径" }
+    if launcher.state == .running { return "可在游戏管理中退出游戏" }
+    if launcher.state == .preparing { return "正在启动游戏，请稍候" }
+    if launcher.state == .stopping { return "正在退出游戏，请稍候" }
+    if case .installing = installer.state { return "可离开管理页，任务会继续" }
+    if case .cancelling = installer.state { return "正在停止任务，已下载内容会保留" }
+    if case .resumable = installer.state { return "继续时会复用已下载的内容" }
+    if case .recoveryRequired = installer.state { return "请继续修复，或在游戏管理中恢复备份" }
+    if case .preparing = runtimePreparer.state { return "正在自动准备运行环境" }
+    if case .available(_, let version) = installer.updateState { return "新版本 \(version) 已发布" }
+    if case .checking = installer.updateState { return "正在检查新版本…" }
+    if !isInstalled { return "官方游戏文件 · 自动准备运行环境" }
+    return "已安装 · 随时出发"
   }
 
   private func performPrimaryAction() {
@@ -254,14 +218,26 @@ struct GameDetailView: View {
     case .prepareAndLaunch:
       launchAfterRuntimePreparation = true
       runtimePreparer.prepare()
-    case .install, .resumeInstall:
+    case .install, .resumeInstall, .resumeRecovery, .update:
       switch runtimePreparer.state {
       case .available, .failed: runtimePreparer.prepare()
       default: break
       }
-      installer.startOrResume(selectedLocation: installLocation)
-    case .reviewStorage, .showInstallation: showInstallCenter()
-    case .disabled: break
+      installer.startOrResume(selectedLocation: store.installLocation)
+      showManagement(.installation)
+    case .pauseInstall: installer.cancel()
+    case .cancelMigration: installer.cancelMigration()
+    case .reviewStorage: showManagement(.storage)
+    case .showRecovery: showManagement(.recovery)
+    case .showInstallation: showManagement(.installation)
+    case .reconnectStorage:
+      Task {
+        await store.refresh()
+        installer.refresh(selectedLocation: store.installLocation)
+        launcher.refreshReadiness()
+        if store.installLocationError != nil { showManagement(.storage) }
+      }
+    case .disabled, .running: break
     }
   }
 }

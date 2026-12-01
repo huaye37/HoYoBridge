@@ -5,6 +5,7 @@ struct GameBackupSnapshot: Equatable, Sendable {
   let version: String?
   let createdAt: Date
   let gameURL: URL
+  let isRestorable: Bool
 }
 
 enum GameBackupManagerError: Error {
@@ -42,7 +43,8 @@ enum GameAPFSBackupManager {
     return GameBackupSnapshot(
       version: configuredVersion(at: backupGame),
       createdAt: record.createdAt,
-      gameURL: backupGame
+      gameURL: backupGame,
+      isRestorable: GameInstallationRecord.isInstalled(at: backupGame)
     )
   }
 
@@ -55,6 +57,9 @@ enum GameAPFSBackupManager {
     let sourceValues = try source.resourceValues(
       forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .volumeSupportsFileCloningKey])
     guard sourceValues.isDirectory == true, sourceValues.isSymbolicLink != true else {
+      throw GameBackupManagerError.invalidGameDirectory
+    }
+    guard GameInstallationRecord.isInstalled(at: source) else {
       throw GameBackupManagerError.invalidGameDirectory
     }
     guard sourceValues.volumeSupportsFileCloning == true else {
@@ -71,9 +76,7 @@ enum GameAPFSBackupManager {
 
     try runClone(source: source, destination: stagedGame)
     try Task.checkCancellation()
-    guard
-      FileManager.default.fileExists(
-        atPath: stagedGame.appending(path: "YuanShen.exe").path)
+    guard GameInstallationRecord.isInstalled(at: stagedGame)
     else {
       throw GameBackupManagerError.invalidBackup
     }
@@ -83,7 +86,6 @@ enum GameAPFSBackupManager {
     try encoder.encode(record).write(
       to: staging.appending(path: recordName), options: [.atomic])
     try publish(staging: staging, current: currentBackupURL(for: source))
-    try Task.checkCancellation()
     guard let snapshot = loadBackup(for: source) else {
       throw GameBackupManagerError.invalidBackup
     }
@@ -93,7 +95,7 @@ enum GameAPFSBackupManager {
   static func rollback(gameURL: URL) throws -> GameBackupSnapshot {
     try Task.checkCancellation()
     let target = gameURL.standardizedFileURL
-    guard let existing = loadBackup(for: target) else {
+    guard let existing = loadBackup(for: target), existing.isRestorable else {
       throw GameBackupManagerError.invalidBackup
     }
     let targetValues = try target.resourceValues(
@@ -116,7 +118,7 @@ enum GameAPFSBackupManager {
       }
     }
     guard result == 0 else { throw GameBackupManagerError.atomicSwapFailed }
-    try Task.checkCancellation()
+    // The atomic exchange already committed; cancellation cannot undo its outcome.
     guard let snapshot = loadBackup(for: target) else {
       throw GameBackupManagerError.invalidBackup
     }

@@ -123,7 +123,7 @@ struct GameResolutionOption: Identifiable, Sendable {
     var details = [aspectRatio]
     if isCommon { details.insert("常用", at: 0) }
     if isCurrentDesktop { details.insert("当前桌面", at: 0) }
-    if isNativePixels { details.insert("原生像素", at: 0) }
+    if isNativePixels { details.insert("当前渲染像素", at: 0) }
     return "\(resolution.title)  ·  \(details.joined(separator: " · "))"
   }
 
@@ -144,6 +144,10 @@ struct GameResolutionOption: Identifiable, Sendable {
 
 enum GameResolutionCatalog {
   static var available: [GameResolutionOption] {
+    available(on: nil)
+  }
+
+  static func available(on displayID: CGDirectDisplayID?) -> [GameResolutionOption] {
     var resolutions = Set(commonResolutions)
     var currentDesktop = Set<GameResolution>()
     var nativePixels = Set<GameResolution>()
@@ -169,10 +173,12 @@ enum GameResolutionCatalog {
 
     let modeOptions = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
     for display in displays.prefix(Int(displayCount)) {
+      if let displayID, display != displayID { continue }
       if let mode = CGDisplayCopyDisplayMode(display) {
         let logical = GameResolution(width: mode.width, height: mode.height)
         let pixels = GameResolution(width: mode.pixelWidth, height: mode.pixelHeight)
-        resolutions.formUnion([logical, pixels])
+        if logical.width >= logical.height { resolutions.insert(logical) }
+        if pixels.width >= pixels.height { resolutions.insert(pixels) }
         currentDesktop.insert(logical)
         nativePixels.insert(pixels)
       }
@@ -193,7 +199,7 @@ enum GameResolutionCatalog {
     currentDesktop: Set<GameResolution>,
     nativePixels: Set<GameResolution>
   ) -> [GameResolutionOption] {
-    resolutions.map {
+    resolutions.filter { $0.width >= $0.height }.map {
       GameResolutionOption(
         resolution: $0,
         isCurrentDesktop: currentDesktop.contains($0),
@@ -216,7 +222,7 @@ enum GameResolutionCatalog {
     _ height: Int,
     into resolutions: inout Set<GameResolution>
   ) {
-    guard min(width, height) >= 600, max(width, height) <= 7680 else { return }
+    guard width >= 320, height >= 200, max(width, height) <= 16_384 else { return }
     resolutions.insert(GameResolution(width: width, height: height))
   }
 
@@ -235,6 +241,26 @@ enum GameResolutionCatalog {
     GameResolution(width: 3200, height: 1800),
     GameResolution(width: 3840, height: 2160),
     GameResolution(width: 5120, height: 2880),
+    GameResolution(width: 1280, height: 800),
+    GameResolution(width: 1440, height: 900),
+    GameResolution(width: 1680, height: 1050),
+    GameResolution(width: 1920, height: 1200),
+    GameResolution(width: 2048, height: 1280),
+    GameResolution(width: 2560, height: 1600),
+    GameResolution(width: 2704, height: 1690),
+    GameResolution(width: 2704, height: 1756),
+    GameResolution(width: 2880, height: 1800),
+    GameResolution(width: 3024, height: 1890),
+    GameResolution(width: 3024, height: 1964),
+    GameResolution(width: 3200, height: 2000),
+    GameResolution(width: 3456, height: 2160),
+    GameResolution(width: 3456, height: 2234),
+    GameResolution(width: 3840, height: 2400),
+    GameResolution(width: 3440, height: 1440),
+    GameResolution(width: 5120, height: 1440),
+    GameResolution(width: 5120, height: 2160),
+    GameResolution(width: 6016, height: 3384),
+    GameResolution(width: 7680, height: 4320),
   ]
 
   private static let commonResolutionSet = Set(commonResolutions)
@@ -353,6 +379,16 @@ struct GameLaunchPreferences: Equatable, Sendable {
       fpsUnlockMode: fpsUnlockMode,
       detailedWineLoggingEnabled: detailedWineLoggingEnabled,
       metalHUDEnabled: metalHUDEnabled,
+      automaticDXMTFallbackEnabled: automaticDXMTFallbackEnabled
+    )
+  }
+
+  func usingFPSUnlockMode(_ mode: GameFPSUnlockMode) -> Self {
+    Self(
+      graphicsBackend: graphicsBackend, windowMode: windowMode, resolution: resolution,
+      graphicsProfile: graphicsProfile, textLanguage: textLanguage, voiceLanguage: voiceLanguage,
+      hideAfterLaunch: hideAfterLaunch, fpsUnlockMode: mode,
+      detailedWineLoggingEnabled: detailedWineLoggingEnabled, metalHUDEnabled: metalHUDEnabled,
       automaticDXMTFallbackEnabled: automaticDXMTFallbackEnabled
     )
   }

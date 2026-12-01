@@ -10,8 +10,12 @@ struct LauncherIssue: Equatable {
     launch: GameLaunchState, update: GameUpdateState
   ) -> Self? {
     switch installation {
+    case .recoveryRequired:
+      return Self(
+        title: "更新或校验尚未完成", detail: "当前目录可能混有不同版本文件，暂时不能启动。",
+        recovery: "点击“继续更新或修复”；也可在“游戏管理 → 备份与回滚”恢复旧版本。")
     case .failed(let message), .unavailable(let message):
-      return Self(title: "游戏安装未完成", detail: message, recovery: "打开“安装位置与更新”检查空间、重试，或查看安装日志。")
+      return Self(title: "游戏安装未完成", detail: message, recovery: "打开“游戏管理”检查安装位置与更新任务，或查看安装日志。")
     default: break
     }
     switch runtime {
@@ -24,12 +28,12 @@ struct LauncherIssue: Equatable {
       return Self(title: "游戏启动失败", detail: message, recovery: "关闭实验功能，选择默认 DXMT 组合后重试；仍失败时查看启动日志。")
     case .unavailable(let message):
       if case .installed = installation, runtime == .ready {
-        return Self(title: "游戏尚不能启动", detail: message, recovery: "在“安装位置与更新”中检查游戏文件。")
+        return Self(title: "游戏尚不能启动", detail: message, recovery: "在“游戏管理”中定位游戏目录或校验修复文件。")
       }
     default: break
     }
     if case .failed(let message) = update {
-      return Self(title: "暂时无法检查更新", detail: message, recovery: "检查网络后，在“安装位置与更新”中重新检查。")
+      return Self(title: "暂时无法检查更新", detail: message, recovery: "检查网络后，在“游戏管理”中重新检查。")
     }
     return nil
   }
