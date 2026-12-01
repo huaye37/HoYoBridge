@@ -1,14 +1,22 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 @testable import BridgeStatus
 
 private final class RuntimeDownloadProtocol: URLProtocol, @unchecked Sendable {
   static let bytes = Data("verified runtime asset".utf8)
+  static let requestCounts = Mutex<[String: Int]>([:])
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
-    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    let url = request.url!
+    let count = Self.requestCounts.withLock { counts in
+      counts[url.path, default: 0] += 1
+      return counts[url.path]!
+    }
+    let transient = url.path.hasPrefix("/retry/") && count == 1
+    let response = HTTPURLResponse(url: url, statusCode: transient ? 503 : 200, httpVersion: nil, headerFields: nil)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: Self.bytes)
     client?.urlProtocolDidFinishLoading(self)
@@ -17,8 +25,42 @@ private final class RuntimeDownloadProtocol: URLProtocol, @unchecked Sendable {
 }
 
 struct RuntimeAssetDownloadTests {
-  @Test func downloadsRealExtractorWhenRequested() async throws {
-    guard ProcessInfo.processInfo.environment["MGB_TEST_LIVE_RUNTIME"] == "1" else { return }
+  @Test func transientStatusRetriesOnceWithoutLeavingPartialFiles() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = URL(string: "https://fixture.invalid/retry/\(UUID())")!
+    defer { _ = RuntimeDownloadProtocol.requestCounts.withLock { $0.removeValue(forKey: url.path) } }
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [RuntimeDownloadProtocol.self]
+    let data = RuntimeDownloadProtocol.bytes
+    let asset = DownloadableRuntimeAsset(name: "component", url: url, size: UInt64(data.count),
+      sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    let downloaded = try await RuntimeAssetDownload(cache: root, session: URLSession(configuration: config)).obtain(asset)
+    #expect(try Data(contentsOf: downloaded) == data)
+    #expect(RuntimeDownloadProtocol.requestCounts.withLock { $0[url.path] } == 2)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["component"])
+  }
+
+  @Test func insufficientSpaceAndUnexpectedCacheEntriesDoNotStartDownload() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let sentinel = root.appending(path: "component/keep")
+    try FileManager.default.createDirectory(at: sentinel.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data([1]).write(to: sentinel)
+    let url = URL(string: "https://fixture.invalid/blocked/\(UUID())")!
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [RuntimeDownloadProtocol.self]
+    let downloader = RuntimeAssetDownload(cache: root, session: URLSession(configuration: config))
+    for (name, expected) in [("component", RuntimeAssetDownloadError.unsafeCache), ("../file", .unsafeCache), ("huge", .storage)] {
+      let asset = DownloadableRuntimeAsset(name: name, url: url, size: .max, sha256: "")
+      await #expect(throws: expected) { try await downloader.obtain(asset) }
+    }
+    #expect(try Data(contentsOf: sentinel) == Data([1]))
+    #expect(RuntimeDownloadProtocol.requestCounts.withLock { $0[url.path] } == nil)
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_LIVE_RUNTIME"] == "1"))
+  func downloadsRealExtractorWhenRequested() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: root) }
     let downloader = RuntimeAssetDownload(cache: root)
@@ -26,8 +68,8 @@ struct RuntimeAssetDownloadTests {
     #expect(FileManager.default.isExecutableFile(atPath: file.path))
   }
 
-  @Test func downloadsRealRuntimeAssetsWhenRequested() async throws {
-    guard ProcessInfo.processInfo.environment["MGB_TEST_FULL_RUNTIME"] == "1" else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_FULL_RUNTIME"] == "1"))
+  func downloadsRealRuntimeAssetsWhenRequested() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: root) }
     let downloader = RuntimeAssetDownload(cache: root)
@@ -38,8 +80,8 @@ struct RuntimeAssetDownloadTests {
     }
   }
 
-  @Test func preparesRuntimeInIsolatedDirectoryWhenRequested() throws {
-    guard ProcessInfo.processInfo.environment["MGB_TEST_RUNTIME_INSTALL"] == "1" else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_RUNTIME_INSTALL"] == "1"))
+  func preparesRuntimeInIsolatedDirectoryWhenRequested() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: root) }
     let assets = try #require(RuntimePreparationAssets.resolve())

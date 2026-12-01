@@ -6,8 +6,8 @@
 
 - macOS 27 beta / Apple M5 Pro；复用固定 CrossOver Wine 11.0-1 + DXMT 0.80 二进制。
 - 官方下载后台：miHoYo Launcher 1.18.0.380；独立 `Experiments/hoyoplay-20260904/prefix`；临时调试口仅监听 `127.0.0.1:19222`。这是研究控制入口，不是厂商承诺的生产 API。
-- 原 `/Users/example/Games/MacGameBridge/Genshin Impact` 曾按授权删除，未进入废纸篓，无完整备份。现已完成官方重新下载和独立完整清单校验，用排他原子 rename 从 trial 恢复到该原路径。删除前的配置、pkg_version、managed marker、应用偏好保存在 `LocalRuntimes/Experiments/install-reset-20260905/`。原神 Wine prefix 和账号环境保留；启动验证使用既有环境。
-- 新安装均使用 `/Users/example/Games/MacGameBridge/Trials/` 下指定的独立目录；不放进 Wine C 盘，不创建快捷方式，只选官方语音列表中的 zh-cn。
+- 原 `/Users/fangjialiang/Games/MacGameBridge/Genshin Impact` 曾按授权删除，未进入废纸篓，无完整备份。现已完成官方重新下载和独立完整清单校验，用排他原子 rename 从 trial 恢复到该原路径。删除前的配置、pkg_version、managed marker、应用偏好保存在 `LocalRuntimes/Experiments/install-reset-20260905/`。原神 Wine prefix 和账号环境保留；启动验证使用既有环境。
+- 新安装均使用 `/Users/fangjialiang/Games/MacGameBridge/Trials/` 下指定的独立目录；不放进 Wine C 盘，不创建快捷方式，只选官方语音列表中的 zh-cn。
 - 四款无法同时容纳在本机剩余空间中。用户已明确选择“分批测试，最终保留原神，清理其他测试安装”；星铁、原神开始前仍须检查余量，不清理范围外目录。
 
 ## 验收表（随实际结果更新）

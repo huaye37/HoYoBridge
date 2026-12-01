@@ -98,11 +98,43 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
     }
   }
 
-  var executableURL: URL? {
-    let root = configuredDirectory ?? defaultDirectory
-    guard UserDefaults.standard.string(forKey: "games.\(rawValue).pendingInstall") != root.path else { return nil }
-    return executableNames.lazy.map { root.appending(path: $0) }
-      .first { FileManager.default.isReadableFile(atPath: $0.path) }
+  var executableURL: URL? { try? launchExecutable() }
+
+  /// Presentation only. Avoid probing every client's mounted disk during SwiftUI
+  /// redraws. Call executableURL (full ownership/transaction check) for any action.
+  var displayExecutableURL: URL? {
+    guard let root = localGameRoot(defaults: .standard) else { return nil }
+    return GameStorageManager.gameExecutable(at: root, game: self)
+  }
+
+  private func localGameRoot(defaults: UserDefaults) -> URL? {
+    guard defaults.object(forKey: "games.\(rawValue).pendingInstall") == nil,
+      defaults.object(forKey: "games.\(rawValue).pendingUninstall") == nil else { return nil }
+    if let configured = configuredDirectory(defaults: defaults) { return configured }
+    return defaults.object(forKey: installationDirectoryKey) == nil ? defaultDirectory : nil
+  }
+
+  func launchExecutable(defaults: UserDefaults = .standard) throws -> URL {
+    guard defaults.object(forKey: "games.\(rawValue).pendingInstall") == nil,
+      defaults.object(forKey: "games.\(rawValue).pendingUninstall") == nil else {
+      throw GameStorageError.directoryConflict("该客户端有未完成的安装或维护任务；请先完成或清理任务再启动。")
+    }
+    let recognized: URL
+    if let configured = configuredDirectory(defaults: defaults) {
+      recognized = try GameStorageManager.recognize(configured, game: self,
+        locations: GameClientDirectoryPolicy.locations(defaults: defaults))
+    } else {
+      guard defaults.object(forKey: installationDirectoryKey) == nil else {
+        throw GameStorageError.directoryConflict("保存的安装位置无效，未改用其他目录。请重新定位当前客户端。")
+      }
+      recognized = try GameStorageManager.recognizeForImport(defaultDirectory, game: self, defaults: defaults)
+    }
+    if self == .genshin, !GameInstallationRecord.isInstalled(at: recognized) {
+      throw GameStorageError.directoryConflict("原神国服的安装记录未完成或已损坏，请先校验修复后再启动。")
+    }
+    guard let executable = GameStorageManager.gameExecutable(at: recognized, game: self)
+    else { throw GameStorageError.invalidGame }
+    return executable
   }
 
   var installationDiskOffline: Bool {
@@ -120,30 +152,33 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
 
   var configuredDirectory: URL? { configuredDirectory(defaults: .standard) }
 
-  func configuredDirectory(defaults: UserDefaults) -> URL? {
-    if self == .genshin { return GameInstallLocationPreference.load(defaults: defaults) }
-    guard
-      let path = defaults.string(forKey: "games.\(rawValue).installationRoot"),
-      path.hasPrefix("/")
-    else {
-      let legacy = FileManager.default.homeDirectoryForCurrentUser
-        .appending(path: "Games/MacGameBridge/Trials")
-        .appending(path: defaultDirectory.lastPathComponent)
-      return executableNames.contains(where: {
-        FileManager.default.isReadableFile(atPath: legacy.appending(path: $0).path)
-      }) ? legacy : nil
-    }
-    return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+  var installationDirectoryKey: String {
+    self == .genshin ? GameInstallLocationPreference.key : "games.\(rawValue).installationRoot"
   }
 
-  func saveDirectory(_ url: URL, defaults: UserDefaults = .standard) {
-    if self == .genshin {
-      GameInstallLocationPreference.save(url, defaults: defaults)
-    } else {
-      defaults.set(
-        url.standardizedFileURL.path,
-        forKey: "games.\(rawValue).installationRoot"
-      )
+  var legacyTrialDirectory: URL? {
+    guard region == .china, self != .genshin else { return nil }
+    return FileManager.default.homeDirectoryForCurrentUser
+      .appending(path: "Games/MacGameBridge/Trials")
+      .appending(path: defaultDirectory.lastPathComponent)
+  }
+
+  func configuredDirectory(defaults: UserDefaults) -> URL? {
+    if defaults.object(forKey: installationDirectoryKey) != nil {
+      return GameClientDirectoryPolicy.recordedDirectory(defaults.string(forKey: installationDirectoryKey))
     }
+    // Only the original CN installations had a legacy Trials lookup. Shared exe
+    // names are not sufficient evidence to adopt an unregistered global trial.
+    guard let legacy = legacyTrialDirectory, GameClientDirectoryPolicy.isDirectDirectoryPath(legacy),
+      GameStorageManager.gameExecutable(at: legacy, game: self) != nil else { return nil }
+    return legacy
+  }
+
+  @discardableResult
+  func saveDirectory(_ url: URL, defaults: UserDefaults = .standard) -> Bool {
+    guard GameClientDirectoryPolicy.issue(for: url, client: self,
+      locations: GameClientDirectoryPolicy.locations(defaults: defaults)) == nil else { return false }
+    defaults.set(url.standardizedFileURL.path, forKey: installationDirectoryKey)
+    return true
   }
 }

@@ -784,13 +784,10 @@ struct BridgeStatusTests {
       at: runtime.appending(path: "wine/bin"), withIntermediateDirectories: true)
     try manager.createDirectory(at: prefix, withIntermediateDirectories: true)
     try manager.createDirectory(at: game, withIntermediateDirectories: true)
-    for executable in ["wine", "wineserver"] {
-      let url = runtime.appending(path: "wine/bin/\(executable)")
-      try Data("#!/bin/sh\nexit 0\n".utf8).write(to: url)
-      try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-    }
+    try RuntimeLayoutFixture.populate(runtime: runtime, prefix: prefix)
+    try manager.createDirectory(at: game.appending(path: "YuanShen_Data"), withIntermediateDirectories: true)
     try Data().write(to: game.appending(path: "YuanShen.exe"))
-    #expect(throws: GameRuntimePathError.runtimeNotFound) {
+    #expect(throws: RuntimePreflightFailure(check: .init(component: .receipt, status: .missing))) {
       try GameRuntimePaths.resolveRuntime(
         environment: ["MGB_GENSHIN_CN_HOME": game.path],
         bundleURL: root.appending(path: "NoProject.app"),
@@ -817,7 +814,7 @@ struct BridgeStatusTests {
       bundleURL: root.appending(path: "NoProject.app"),
       currentDirectory: root.appending(path: "no-project"),
       userStorageRoot: storage,
-      configuredGameRoot: configuredGameRoot
+      configuredGameRoot: configuredGameRoot, defaults: defaults
     )
 
     #expect(paths.runtimeRoot.path == runtime.path)

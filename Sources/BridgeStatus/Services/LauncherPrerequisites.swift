@@ -1,13 +1,29 @@
 import Foundation
 
 enum LauncherPrerequisites {
+  enum Translation { case available, unavailable, probeFailed }
+
   static func issue() -> String? {
-    #if !arch(arm64)
-    return "此版本面向 Apple Silicon Mac，请使用受支持的设备。"
+    #if arch(arm64)
+    let silicon = true
     #else
-    guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 else {
-      return "需要 macOS 26 或更新系统，请先升级 macOS。"
+    let silicon = false
+    #endif
+    return issue(appleSilicon: silicon, systemMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+      translation: probeTranslation)
+  }
+
+  static func issue(appleSilicon: Bool, systemMajor: Int, translation: () -> Translation) -> String? {
+    guard appleSilicon else { return "此版本面向 Apple Silicon Mac，请使用受支持的设备和 arm64 版星桥。" }
+    guard systemMajor >= 26 else { return "需要 macOS 26 或更新系统，请先升级 macOS。" }
+    switch translation() {
+    case .available: return nil
+    case .unavailable: return "本机暂不能运行 x86_64 组件。请按 Apple 指引检查或安装 Rosetta，再重新打开星桥。"
+    case .probeFailed: return "无法执行 Rosetta 检查，请确认系统工具可用且允许执行，然后重试。"
     }
+  }
+
+  private static func probeTranslation() -> Translation {
     let probe = Process()
     probe.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
     probe.arguments = ["-x86_64", "/usr/bin/true"]
@@ -16,13 +32,7 @@ enum LauncherPrerequisites {
     do {
       try probe.run()
       probe.waitUntilExit()
-      guard probe.terminationStatus == 0 else {
-        return "尚未安装 Rosetta，游戏运行环境无法启动。请按 Apple 指引安装 Rosetta 后重新打开应用。"
-      }
-    } catch {
-      return "无法检测 Rosetta，请按 Apple 指引检查安装后重试。"
-    }
-    return nil
-    #endif
+      return probe.terminationStatus == 0 ? .available : .unavailable
+    } catch { return .probeFailed }
   }
 }

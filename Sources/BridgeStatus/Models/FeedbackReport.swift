@@ -38,22 +38,9 @@ struct FeedbackReport {
     return value
   }
 
-  static let allowedEvents: Set<String> = ["engine_reconnected", "debug_port_conflict", "engine_prepare_failed",
-    "engine_started", "engine_exited", "engine_connected", "engine_connect_timeout", "engine_stop_result", "task_stop_failed"]
-
-  static func safeEvents(_ raw: String) -> [String] {
-    raw.split(separator: "\n").suffix(30).compactMap { line in
-      let fields = line.split(separator: " ")
-      guard fields.count == 3, allowedEvents.contains(String(fields[1])) else { return nil }
-      let event = String(fields[1])
-      guard let code = Int32(fields[2].replacingOccurrences(of: "code=", with: "")) else { return nil }
-      return event == "engine_started" ? event : "\(event) code=\(code)"
-    }
-  }
-
   static func make(game: MiHoYoGame, category: FeedbackCategory, title: String, detail: String,
-    includeDiagnostics: Bool, version: String, system: String, memoryGB: UInt64, engineLog: String) -> Self {
-    let events = safeEvents(engineLog)
+    includeDiagnostics: Bool, version: String, system: String, memoryGB: UInt64, engineEvents: [DiagnosticEngineEvent]) -> Self {
+    let events = engineEvents.suffix(DiagnosticEngineLog.eventLimit).map(\.rawValue)
     let signature = [game.rawValue, category.id, version, system, events.last ?? "none"].joined(separator: "|")
     let fingerprint = SHA256.hash(data: Data(signature.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     let diagnostics = includeDiagnostics ? """

@@ -7,6 +7,7 @@ struct LauncherSettingsView: View {
     case runtime = "运行环境"
     case experiments = "实验功能"
     case application = "应用更新"
+    case diagnostics = "本地诊断"
     var id: String { rawValue }
   }
 
@@ -46,6 +47,8 @@ struct LauncherSettingsView: View {
       .padding(24)
       Divider()
       switch page {
+      case .diagnostics:
+        LocalDiagnosticSettingsView()
       case .application:
         Form {
           Section("星桥 HoYoBridge") {

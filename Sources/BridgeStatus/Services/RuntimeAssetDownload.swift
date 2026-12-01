@@ -1,12 +1,15 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 enum RuntimeAssetDownloadError: Error, LocalizedError {
-  case unavailable, integrity
+  case unavailable, integrity, unsafeCache, storage
   var errorDescription: String? {
     switch self {
     case .unavailable: "无法下载运行组件，请检查网络后重试。"
     case .integrity: "运行组件校验失败，请稍后重试。"
+    case .unsafeCache: "组件缓存不是可写的独立目录或包含异常文件；未覆盖原内容。请检查应用支持目录权限或恢复备份。"
+    case .storage: "无法为组件和临时副本预留空间。请检查本机磁盘可用空间后重试。"
     }
   }
 }
@@ -22,29 +25,40 @@ struct DownloadableRuntimeAsset: Sendable {
 actor RuntimeAssetDownload {
   static let shared = RuntimeAssetDownload()
   private let cache: URL
+  private let cacheRoot: URL
   private let session: URLSession
 
-  init(cache: URL = GameRuntimePaths.userStorageRoot.appending(path: "RuntimeDownloads/v1", directoryHint: .isDirectory),
+  init(cache: URL? = nil,
        session: URLSession = .shared) {
-    self.cache = cache
+    self.cacheRoot = cache ?? GameRuntimePaths.userStorageRoot
+    self.cache = cache ?? GameRuntimePaths.userStorageRoot.appending(path: "RuntimeDownloads/v1", directoryHint: .isDirectory)
     self.session = session
   }
 
   func obtain(_ asset: DownloadableRuntimeAsset) async throws -> URL {
     let manager = FileManager.default
+    try Task.checkCancellation()
+    guard !asset.name.isEmpty, asset.name != ".", asset.name != "..",
+      !asset.name.contains("/"), !asset.name.utf8.contains(0) else { throw RuntimeAssetDownloadError.unsafeCache }
+    let folder = RuntimeComponentPreflight.entry(at: cache, under: cacheRoot, directory: true, writable: true)
+    guard folder == .missing || !folder.blocksUse else { throw RuntimeAssetDownloadError.unsafeCache }
     try manager.createDirectory(at: cache, withIntermediateDirectories: true)
     let destination = cache.appending(path: asset.name)
-    if (try? Self.matches(destination, asset: asset)) == true {
+    func validCachedCopy() throws -> Bool {
+      let entry = RuntimeComponentPreflight.entry(at: destination, under: cacheRoot, directory: false)
+      if entry == .missing { return false }
+      guard !entry.blocksUse else { throw RuntimeAssetDownloadError.unsafeCache }
+      return try Self.matches(destination, asset: asset)
+    }
+    if try validCachedCopy() {
       if asset.executable { try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.path) }
       return destination
     }
-    let temporary: URL
-    let response: URLResponse
-    do { (temporary, response) = try await session.download(from: asset.url) }
-    catch is CancellationError { throw CancellationError() }
-    catch { throw RuntimeAssetDownloadError.unavailable }
+    let (required, overflow) = asset.size.multipliedReportingOverflow(by: 2)
+    guard !overflow, let volume = try? InstallVolumeProbe.inspect(cache, isDefaultPreview: false),
+      volume.isWritable, volume.freeDiskBytes >= required else { throw RuntimeAssetDownloadError.storage }
+    let temporary = try await download(asset.url)
     defer { try? manager.removeItem(at: temporary) }
-    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw RuntimeAssetDownloadError.unavailable }
     guard try Self.matches(temporary, asset: asset) else { throw RuntimeAssetDownloadError.integrity }
     try Task.checkCancellation()
     let staging = cache.appending(path: ".\(asset.name).\(UUID().uuidString)")
@@ -52,13 +66,35 @@ actor RuntimeAssetDownload {
     try manager.copyItem(at: temporary, to: staging)
     if asset.executable { try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path) }
     // Concurrent callers may have already published the same verified asset.
-    if (try? Self.matches(destination, asset: asset)) == true { return destination }
-    if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
-    do { try manager.moveItem(at: staging, to: destination) }
-    catch {
-      guard (try? Self.matches(destination, asset: asset)) == true else { throw error }
+    try Task.checkCancellation()
+    if try validCachedCopy() { return destination }
+    guard rename(staging.path, destination.path) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
     return destination
+  }
+
+  private func download(_ url: URL) async throws -> URL {
+    for attempt in 0...1 {
+      try Task.checkCancellation()
+      do {
+        let (file, response) = try await session.download(from: url)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 200 { return file }
+        try? FileManager.default.removeItem(at: file)
+        guard attempt == 0, let status, [502, 503, 504].contains(status) else {
+          throw RuntimeAssetDownloadError.unavailable
+        }
+      } catch let error as URLError {
+        if error.code == .cancelled || Task.isCancelled { throw CancellationError() }
+        guard attempt == 0, [.timedOut, .networkConnectionLost].contains(error.code) else {
+          throw RuntimeAssetDownloadError.unavailable
+        }
+      } catch is CancellationError { throw CancellationError() }
+      catch { throw RuntimeAssetDownloadError.unavailable }
+      try await Task.sleep(for: .milliseconds(350))
+    }
+    throw RuntimeAssetDownloadError.unavailable
   }
 
   private static func matches(_ url: URL, asset: DownloadableRuntimeAsset) throws -> Bool {
@@ -67,7 +103,10 @@ actor RuntimeAssetDownload {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     var hash = SHA256()
-    while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { hash.update(data: data) }
+    while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
+      try Task.checkCancellation()
+      hash.update(data: data)
+    }
     return hash.finalize().map { String(format: "%02x", $0) }.joined() == asset.sha256
   }
 }

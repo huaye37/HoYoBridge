@@ -21,8 +21,9 @@ struct GameMigrationTests {
     #expect(!FileManager.default.fileExists(atPath: partial.path))
   }
 
-  @Test func realSMBPublicationWhenRequested() async throws {
-    guard let path = ProcessInfo.processInfo.environment["MGB_TEST_MIGRATION_SMB_ROOT"] else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_MIGRATION_SMB_ROOT"] != nil))
+  func realSMBPublicationWhenRequested() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MGB_TEST_MIGRATION_SMB_ROOT"])
     let parent = URL(fileURLWithPath: path, isDirectory: true)
     let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil) ?? []
     #expect(!MiHoYoGame.isInstallationDiskOffline(parent, mountedVolumes: volumes))
@@ -99,7 +100,7 @@ struct GameMigrationTests {
     let destination = container.appending(path: source.lastPathComponent)
     func win(_ url: URL) -> String { "Z:" + url.path.replacingOccurrences(of: "/", with: "\\") }
     var linkedPath = win(source)
-    var fail = failFirst
+    var failurePending = failFirst
     let commands = OfficialEngineCommands(query: { action, arguments in
       switch action {
       case "getLocalGameInfo":
@@ -109,7 +110,10 @@ struct GameMigrationTests {
         return [["gameBiz": game.officialBiz, "package": "", "path": win(destination), "isFindDir": true, "pathAvailable": true, "errorCode": 0]]
       case "updateGameSettings": return ["result": "success"]
       case "linkGame":
-        if fail { throw NSError(domain: "simulated association failure", code: 1) }
+        if failurePending {
+          failurePending = false
+          throw NSError(domain: "simulated association failure", code: 1)
+        }
         linkedPath = win(destination)
         return [["gameBiz": game.officialBiz, "package": "", "isLinked": true]]
       default: Issue.record("Unexpected mutation/query: \(action)"); return nil
@@ -127,7 +131,6 @@ struct GameMigrationTests {
     if failFirst {
       #expect(game.configuredDirectory(defaults: defaults)?.path == source.path)
       #expect(service.migrationCopy(game)?.path == destination.path)
-      fail = false
       let recreated = OfficialGameInstaller(region: .global, storageRoot: root, defaults: defaults, commands: commands)
       recreated.retryMigrationAssociation(game)
       for _ in 0..<200 {

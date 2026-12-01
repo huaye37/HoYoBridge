@@ -83,6 +83,7 @@ private struct MiHoYoGameDetailView: View {
   }
   @State private var refreshID = UUID()
   @State private var locationError: String?
+  @State private var locating = false
   @State private var storagePerformanceNotice: String?
   @State private var showRepairConfirmation = false
   @State private var showAssociationConfirmation = false
@@ -237,7 +238,7 @@ private struct MiHoYoGameDetailView: View {
               showUninstallConfirmation = uninstallDirectory != nil
             }.disabled(!canManage || !isInstalled)
             Button("重新定位游戏目录") { locateGame() }
-              .disabled(officialInstaller.isOccupied || launcher.state == .running || launcher.state.isBusy)
+              .disabled(locating || officialInstaller.isOccupied || launcher.state == .running || launcher.state.isBusy)
             if launcher.latestLogURL != nil {
               Button("查看启动日志") { launcher.openLatestLog() }
             }
@@ -362,7 +363,7 @@ private struct MiHoYoGameDetailView: View {
     return "\(title)：\(diskUsage.approximate ? "约 " : "")\(StatusFormatting.bytes(diskUsage.bytes))"
   }
 
-  private var isInstalled: Bool { game.executableURL != nil }
+  private var isInstalled: Bool { game.displayExecutableURL != nil }
 
   private var issueMessage: String? {
     if let locationError { return locationError }
@@ -392,7 +393,7 @@ private struct MiHoYoGameDetailView: View {
     }
     if let root = installationDirectory { return root.path }
     return isInstalled
-      ? game.executableURL?.deletingLastPathComponent().path ?? ""
+      ? game.displayExecutableURL?.deletingLastPathComponent().path ?? ""
       : "可选择本机、外置硬盘或已挂载的网络磁盘"
   }
 
@@ -408,26 +409,32 @@ private struct MiHoYoGameDetailView: View {
   private func locateGame() {
     let panel = NSOpenPanel()
     panel.title = "定位\(game.clientTitle)"
-    panel.message = "选择包含 \(game.executableNames.joined(separator: " / ")) 的游戏目录。"
+    panel.message = "请选择\(game.clientTitle)的完整客户端目录；同名主程序不能作为区服证明。"
     panel.prompt = "使用此目录"
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = false
     panel.directoryURL = game.configuredDirectory ?? game.defaultDirectory.deletingLastPathComponent()
     guard let selected = InstallFolderPicker.runWithStorageNotice(panel) else { return }
-    if let issue = GameClientDirectoryPolicy.issue(for: selected, client: game) {
-      locationError = issue
-      return
+    locating = true
+    Task { @MainActor in
+      defer { locating = false }
+      do {
+        let directory = try await officialInstaller.recognizeExistingForImport(selected, game: game)
+        guard !officialInstaller.isOccupied, !launcher.state.isBusy, launcher.state != .running else {
+          locationError = "游戏或维护任务正在运行，原目录未更改。请在任务结束后重试。"
+          return
+        }
+        guard game.saveDirectory(directory) else {
+          locationError = "目录在校验后发生变化或与其他客户端冲突，原目录未更改。"
+          return
+        }
+        locationError = nil
+        refreshID = UUID()
+      } catch {
+        locationError = error.localizedDescription
+      }
     }
-    guard game.executableNames.contains(where: {
-      FileManager.default.isReadableFile(atPath: selected.appending(path: $0).path)
-    }) else {
-      locationError = "该目录中没有找到\(game.executableNames.joined(separator: " / "))。"
-      return
-    }
-    game.saveDirectory(selected)
-    locationError = nil
-    refreshID = UUID()
   }
 }
 

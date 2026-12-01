@@ -76,13 +76,16 @@ final class GameLaunchService: ObservableObject {
     refreshReadiness()
   }
 
-  func refreshReadiness() {
+  func refreshReadiness(gameDirectory: URL? = nil) {
     guard gameProcess?.isRunning != true else {
       state = .running
       return
     }
     do {
-      let resolved = try GameRuntimePaths.resolve()
+      var environment = ProcessInfo.processInfo.environment
+      if gameDirectory != nil { environment.removeValue(forKey: "MGB_GENSHIN_CN_HOME") }
+      let resolved = try GameRuntimePaths.resolve(environment: environment,
+        configuredGameRoot: gameDirectory ?? GameInstallLocationPreference.load())
       paths = resolved
       state = .ready
       refreshReports(paths: resolved)
@@ -95,17 +98,26 @@ final class GameLaunchService: ObservableObject {
     } catch GameRuntimePathError.runtimeNotFound {
       paths = nil
       state = .unavailable("兼容运行时尚未准备完成")
+    } catch let issue as RuntimePreflightFailure {
+      paths = nil
+      state = .unavailable(issue.localizedDescription)
+    } catch let issue as GameLaunchLocationError {
+      paths = nil
+      state = .unavailable(issue.localizedDescription)
+    } catch let issue as GameStorageError {
+      paths = nil
+      state = .unavailable(issue.localizedDescription)
     } catch {
       paths = nil
       state = .unavailable("无法定位 MacGameBridge 运行目录")
     }
   }
 
-  func launchGenshin(preferences: GameLaunchPreferences) {
+  func launchGenshin(preferences: GameLaunchPreferences, gameDirectory: URL? = nil) {
     benchmarkTask?.cancel()
     benchmarkTask = nil
     benchmarkState = .idle
-    launch(preferences: preferences, benchmark: false)
+    launch(preferences: preferences, benchmark: false, gameDirectory: gameDirectory)
   }
 
   func launchBenchmark(preferences: GameLaunchPreferences) {
@@ -122,12 +134,11 @@ final class GameLaunchService: ObservableObject {
     startBenchmarkCapture(process: process)
   }
 
-  private func launch(preferences: GameLaunchPreferences, benchmark: Bool) {
+  private func launch(preferences: GameLaunchPreferences, benchmark: Bool, gameDirectory: URL? = nil) {
     let preferences = preferences.usingGraphicsBackend(.dxmt)
     guard launchTask == nil, gameProcess?.isRunning != true else { return }
-    refreshReadiness()
+    refreshReadiness(gameDirectory: gameDirectory)
     guard let paths else {
-      refreshReadiness()
       if benchmark { benchmarkState = .failed("基准测试环境尚未准备完成") }
       return
     }

@@ -4,8 +4,8 @@ import Testing
 
 @MainActor
 struct InternationalEngineLiveTests {
-  @Test func cancelsAndCleansIsolatedRealPartialDownload() async throws {
-    guard ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_CLEANUP"] == "1" else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_CLEANUP"] == "1"))
+  func cancelsAndCleansIsolatedRealPartialDownload() async throws {
     let project = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let root = project.appending(path: "LocalRuntimes/Experiments/global-cleanup-validation-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -40,8 +40,8 @@ struct InternationalEngineLiveTests {
     }
   }
 
-  @Test func readsAllFourPackagesUsingIsolatedOfficialEngine() async throws {
-    guard ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_ENGINE"] == "1" else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_ENGINE"] == "1"))
+  func readsAllFourPackagesUsingIsolatedOfficialEngine() async throws {
     let project = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let root = project.appending(path: "LocalRuntimes/Experiments/global-engine-validation")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

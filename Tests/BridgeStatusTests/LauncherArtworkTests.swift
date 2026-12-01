@@ -48,8 +48,8 @@ struct LauncherArtworkTests {
     }
   }
 
-  @Test func loadsAllFourLiveInternationalCoversWhenRequested() async throws {
-    guard ProcessInfo.processInfo.environment["MGB_TEST_ARTWORK_LIVE"] == "1" else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_ARTWORK_LIVE"] == "1"))
+  func loadsAllFourLiveInternationalCoversWhenRequested() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: "hoyobridge-artwork-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = LauncherArtworkStore(directory: directory)

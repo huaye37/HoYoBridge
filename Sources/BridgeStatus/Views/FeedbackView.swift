@@ -58,17 +58,12 @@ struct FeedbackView: View {
   }
 
   private func generate() {
-    let logURL = GameRuntimePaths.userStorageRoot.appending(path: "Diagnostics/official-engine.log")
-    let log: String
-    if includeDiagnostics, let handle = try? FileHandle(forReadingFrom: logURL) {
-      defer { try? handle.close() }
-      log = String(decoding: (try? handle.read(upToCount: 32_768)) ?? Data(), as: UTF8.self)
-    } else { log = "" }
+    let events = includeDiagnostics ? DiagnosticEngineLog(storageRoot: GameRuntimePaths.userStorageRoot).recentEvents().1 : []
     let os = ProcessInfo.processInfo.operatingSystemVersion
     report = FeedbackReport.make(game: game, category: category, title: title, detail: detail,
       includeDiagnostics: includeDiagnostics, version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development",
       system: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
-      memoryGB: ProcessInfo.processInfo.physicalMemory / 1_073_741_824, engineLog: log)
+      memoryGB: ProcessInfo.processInfo.physicalMemory / 1_073_741_824, engineEvents: events)
     notice = "报告仅在本机生成，尚未发送。"
   }
 

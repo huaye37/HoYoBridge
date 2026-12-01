@@ -22,10 +22,13 @@ struct GameMigrationPublicationFailure: LocalizedError {
 enum GameStorageError: LocalizedError {
   case invalidGame, destinationExists, nestedDestination, unsupportedFile, insufficientSpace
   case readOnly, changedDuringCopy, verificationFailed, publishFailed
+  case directoryConflict(String), unconfirmedClient
 
   var errorDescription: String? {
     switch self {
     case .invalidGame: "请选择包含当前游戏主程序和对应 _Data 文件夹的完整客户端目录。"
+    case .directoryConflict(let reason): reason
+    case .unconfirmedClient: "这个游戏的不同区服共用同名主程序，当前目录未能证明所选区服及发行包。请用相应区服的官方服务识别该安装，不要直接关联。"
     case .destinationExists: "目标已有同名目录，未覆盖任何文件。请选择其他位置，或使用“定位已有游戏”。"
     case .nestedDestination: "目标不能是原游戏目录，也不能位于原游戏目录内部。"
     case .unsupportedFile: "目录包含符号链接或特殊文件，未迁移。请先检查游戏目录。"
@@ -46,38 +49,58 @@ enum GameStorageManager {
     let modified: Date?
   }
 
-  static func recognize(_ url: URL, game: MiHoYoGame = .genshin) throws -> URL {
-    guard url.isFileURL else { throw GameStorageError.invalidGame }
-    let root = url.standardizedFileURL
-    let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-    guard values.isDirectory == true, values.isSymbolicLink != true else {
-      throw GameStorageError.invalidGame
+  static func recognize(_ url: URL, game: MiHoYoGame = .genshin,
+    locations: [GameClientLocation] = GameClientDirectoryPolicy.locations()) throws -> URL {
+    if let issue = GameClientDirectoryPolicy.issue(for: url, client: game, locations: locations) {
+      throw GameStorageError.directoryConflict(issue)
     }
-    guard let executableName = game.executableNames.first(where: {
-      FileManager.default.fileExists(atPath: root.appending(path: $0).path)
-    }) else { throw GameStorageError.invalidGame }
-    let executable = try root.appending(path: executableName)
-      .resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-    let dataName = String(executableName.dropLast(4)) + "_Data"
-    let data = try root.appending(path: dataName)
-      .resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-    guard executable.isRegularFile == true, executable.isSymbolicLink != true,
-      data.isDirectory == true, data.isSymbolicLink != true
-    else { throw GameStorageError.invalidGame }
+    let root = url.standardizedFileURL
+    guard gameExecutable(at: root, game: game) != nil else { throw GameStorageError.invalidGame }
     return root.resolvingSymlinksInPath()
+  }
+
+  static func gameExecutable(at root: URL, game: MiHoYoGame) -> URL? {
+    for name in game.executableNames {
+      let program = root.appending(path: name)
+      let data = root.appending(path: String(name.dropLast(4)) + "_Data")
+      var exeInfo = stat(), dataInfo = stat()
+      if lstat(program.path, &exeInfo) == 0, exeInfo.st_mode & S_IFMT == S_IFREG,
+        FileManager.default.isReadableFile(atPath: program.path),
+        lstat(data.path, &dataInfo) == 0, dataInfo.st_mode & S_IFMT == S_IFDIR { return program }
+    }
+    return nil
+  }
+
+  /// Import lacks the backend identity that an officially completed download has.
+  /// Do not adopt another region or HI3 package simply because its exe is named alike.
+  static func recognizeForImport(_ url: URL, game: MiHoYoGame, defaults: UserDefaults = .standard) throws -> URL {
+    try recognizeForImport(url, game: game, locations: GameClientDirectoryPolicy.locations(defaults: defaults))
+  }
+
+  static func recognizeForImport(_ url: URL, game: MiHoYoGame, locations: [GameClientLocation]) throws -> URL {
+    let root = try recognize(url, game: game, locations: locations)
+    if game.baseGame == .genshin { return root } // YuanShen.exe vs GenshinImpact.exe
+    guard case .value(let config) = GameClientConfiguration.read(at: root), config.biz == game.officialBiz,
+      game.officialPackage.isEmpty || config.package == game.officialPackage else {
+      throw GameStorageError.unconfirmedClient
+    }
+    return root
   }
 
   static func migrate(
     source: URL, to container: URL, game: MiHoYoGame = .genshin, resuming partial: URL? = nil,
+    locations: [GameClientLocation] = GameClientDirectoryPolicy.locations(),
     progress: @Sendable (GameMigrationProgress) async -> Void = { _ in }
   ) async throws -> URL {
     try Task.checkCancellation()
-    let source = try recognize(source, game: game)
+    let source = try recognize(source, game: game, locations: locations)
+    let destination = container.appending(path: source.lastPathComponent, directoryHint: .isDirectory)
+    if let issue = GameClientDirectoryPolicy.issue(for: destination, client: game, locations: locations) {
+      throw GameStorageError.directoryConflict(issue)
+    }
     let volume = try InstallVolumeProbe.inspect(container, isDefaultPreview: false)
     guard volume.isWritable else { throw GameStorageError.readOnly }
     let container = container.resolvingSymlinksInPath().standardizedFileURL
-    let destination = container.appending(
-      path: source.lastPathComponent, directoryHint: .isDirectory)
     guard destination.path != source.path, !destination.path.hasPrefix(source.path + "/") else {
       throw GameStorageError.nestedDestination
     }
@@ -95,7 +118,13 @@ enum GameStorageManager {
 
     let staging = partial ?? container.appending(path: ".mgb-migration-\(UUID().uuidString)")
     if partial != nil {
-      guard staging.deletingLastPathComponent().standardizedFileURL.path == container.path,
+      // Partial files are not yet a valid installed client (in particular, an old
+      // hard-linked file must be replaced, not reused). Check ownership/anchors
+      // here and the entire layout and config again after copying.
+      guard GameClientDirectoryPolicy.isDirectDirectoryPath(staging),
+        GameClientDirectoryPolicy.identityIssue(at: staging, client: game) == nil,
+        !locations.contains(where: { $0.client != game && GameClientDirectoryPolicy.overlaps(staging, $0.directory) }),
+        staging.deletingLastPathComponent().standardizedFileURL.path == container.path,
         staging.lastPathComponent.hasPrefix(".mgb-migration-"),
         staging.standardizedFileURL.path == staging.resolvingSymlinksInPath().standardizedFileURL.path else { throw GameStorageError.unsupportedFile }
       let expected = Dictionary(uniqueKeysWithValues: entries.map { ($0.path, $0.directory) })
@@ -118,8 +147,10 @@ enum GameStorageManager {
         if !exists(output) { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false) }
         continue
       }
-      if partial != nil, exists(output),
-        (try output.resourceValues(forKeys: [.fileSizeKey])).fileSize == Int(entry.size),
+      var previous = stat()
+      if partial != nil, lstat(output.path, &previous) == 0,
+        previous.st_mode & S_IFMT == S_IFREG, previous.st_nlink == 1,
+        previous.st_size >= 0, UInt64(previous.st_size) == entry.size,
         try hash(input) == hash(output) {
         copied += entry.size
         await progress(.init(completedBytes: copied, totalBytes: total, phase: "正在复核并复用已复制文件"))
@@ -128,7 +159,13 @@ enum GameStorageManager {
       let descriptor = open(input.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
       guard descriptor >= 0 else { throw GameStorageError.changedDuringCopy }
       let reader = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-      let outputDescriptor = open(output.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o644)
+      // Never truncate a retained file in-place: it could be a hard link to a
+      // different installation. A private replacement cannot change that file.
+      if partial != nil, exists(output), unlink(output.path) != 0 {
+        try? reader.close()
+        throw GameStorageError.readOnly
+      }
+      let outputDescriptor = open(output.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
       guard outputDescriptor >= 0 else {
         try? reader.close()
         throw GameStorageError.readOnly
@@ -163,7 +200,7 @@ enum GameStorageManager {
       }
     }
     guard try inventory(source) == entries else { throw GameStorageError.changedDuringCopy }
-    _ = try recognize(staging, game: game)
+    _ = try recognize(staging, game: game, locations: locations)
     try Task.checkCancellation()
     verified = true
     do { try publishVerifiedCopy(staging, to: destination) }
@@ -174,7 +211,11 @@ enum GameStorageManager {
   }
 
   static func publishVerifiedCopy(_ staging: URL, to destination: URL) throws {
-    guard staging.deletingLastPathComponent().standardizedFileURL.path == destination.deletingLastPathComponent().standardizedFileURL.path,
+    var stageInfo = stat()
+    guard GameClientDirectoryPolicy.isDirectDirectoryPath(staging),
+      GameClientDirectoryPolicy.isDirectDirectoryPath(destination),
+      lstat(staging.path, &stageInfo) == 0, stageInfo.st_mode & S_IFMT == S_IFDIR,
+      staging.deletingLastPathComponent().standardizedFileURL.path == destination.deletingLastPathComponent().standardizedFileURL.path,
       staging.lastPathComponent.hasPrefix(".mgb-migration-") else { throw GameStorageError.publishFailed }
     if renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return }
     let exclusiveError = errno

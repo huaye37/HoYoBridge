@@ -5,8 +5,9 @@ import Testing
 
 @MainActor
 struct GameClientLayoutTests {
-  @Test func rendersMigrationOffscreenWhenRequested() async throws {
-    guard let path = ProcessInfo.processInfo.environment["MGB_TEST_MIGRATION_OUTPUT"] else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_MIGRATION_OUTPUT"] != nil))
+  func rendersMigrationOffscreenWhenRequested() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MGB_TEST_MIGRATION_OUTPUT"])
     let output = URL(fileURLWithPath: path)
     try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
     let view = NSHostingView(rootView: GameMigrationView(game: .zenlessZoneZeroGlobal,
@@ -22,8 +23,9 @@ struct GameClientLayoutTests {
     window.close()
   }
 
-  @Test func rendersSettingsOffscreenWhenRequested() async throws {
-    guard let path = ProcessInfo.processInfo.environment["MGB_TEST_SETTINGS_OUTPUT"] else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_SETTINGS_OUTPUT"] != nil))
+  func rendersSettingsOffscreenWhenRequested() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MGB_TEST_SETTINGS_OUTPUT"])
     let output = URL(fileURLWithPath: path, isDirectory: true)
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     for (name, content) in [("game", AnyView(LauncherSettingsView())), ("runtime", AnyView(LauncherSettingsView(initialPage: "运行环境")))] {
@@ -41,8 +43,9 @@ struct GameClientLayoutTests {
     }
   }
 
-  @Test func rendersRegionalSelectorOffscreenWhenRequested() async throws {
-    guard let path = ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_OUTPUT"] else { return }
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_OUTPUT"] != nil))
+  func rendersRegionalSelectorOffscreenWhenRequested() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_OUTPUT"])
     let output = URL(fileURLWithPath: path, isDirectory: true)
     let game = MiHoYoGame(rawValue: ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_GAME"] ?? "") ?? .honkaiImpact3Global
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

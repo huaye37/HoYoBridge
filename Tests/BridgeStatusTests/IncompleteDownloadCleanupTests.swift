@@ -17,6 +17,8 @@ struct IncompleteDownloadCleanupTests {
     try Data("keep".utf8).write(to: installed.appending(path: "ZenlessZoneZero.exe"))
     defaults.set(partial.path, forKey: "games.zenlessZoneZero-global.pendingInstall")
     defaults.set("install", forKey: "games.zenlessZoneZero-global.pendingOperation")
+    defaults.set(["path":partial.path, "id":try #require(OfficialGameInstaller.directoryIdentity(partial))],
+      forKey: "games.zenlessZoneZero-global.downloadDirectoryIdentity")
     MiHoYoGame.zenlessZoneZero.saveDirectory(installed, defaults: defaults)
     let path = "Z:" + partial.path.replacingOccurrences(of: "/", with: "\\")
     var removed = false
@@ -58,6 +60,8 @@ struct IncompleteDownloadCleanupTests {
     try Data("keep".utf8).write(to: target.appending(path: "partial"))
     defaults.set(target.path, forKey: "games.genshin-global.pendingInstall")
     defaults.set("install", forKey: "games.genshin-global.pendingOperation")
+    defaults.set(["path":target.path, "id":try #require(OfficialGameInstaller.directoryIdentity(target))],
+      forKey: "games.genshin-global.downloadDirectoryIdentity")
     var uninstallCalled = false
     let commands = OfficialEngineCommands(query: { action, _ in
       if action == "uninstallGame" { uninstallCalled = true }
@@ -70,5 +74,41 @@ struct IncompleteDownloadCleanupTests {
     #expect(!uninstallCalled)
     #expect(defaults.string(forKey: "games.genshin-global.pendingInstall") == target.path)
     #expect(try Data(contentsOf: target.appending(path: "partial")) == Data("keep".utf8))
+  }
+
+  @Test func missingDirectoryIdentityOrReplacedInodeRefusesCleanupAndPreservesFiles() async throws {
+    for scenario in ["missing-identity", "replaced-directory"] {
+      let name = "CleanupIdentity.\(scenario).\(UUID().uuidString)"
+      let defaults = try #require(UserDefaults(suiteName: name))
+      defer { defaults.removePersistentDomain(forName: name) }
+      let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).resolvingSymlinksInPath()
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let target = root.appending(path: "Game")
+      try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+      let oldIdentity = try #require(OfficialGameInstaller.directoryIdentity(target))
+      if scenario == "replaced-directory" {
+        let backup = root.appending(path: "OldGame")
+        try FileManager.default.moveItem(at: target, to: backup)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let newIdentity = try #require(OfficialGameInstaller.directoryIdentity(target))
+        #expect(newIdentity != oldIdentity)
+        defaults.set(["path": target.path, "id": oldIdentity], forKey: "games.genshin-global.downloadDirectoryIdentity")
+      }
+      try Data("user-data".utf8).write(to: target.appending(path: "keep.txt"))
+      defaults.set(target.path, forKey: "games.genshin-global.pendingInstall")
+      defaults.set("install", forKey: "games.genshin-global.pendingOperation")
+      var uninstallCalled = false
+      let commands = OfficialEngineCommands(query: { action, _ in
+        if action == "uninstallGame" { uninstallCalled = true }
+        return [["gameBiz": "hk4e_global", "package": "", "status": "need_install",
+          "installPath": "Z:" + target.path.replacingOccurrences(of: "/", with: "\\")]]
+      }, stop: {})
+      let service = OfficialGameInstaller(region: .global, storageRoot: root, defaults: defaults, commands: commands)
+      #expect(await service.discardIncompleteDownload(.genshinGlobal, expectedDirectory: target) == false)
+      #expect(!uninstallCalled)
+      #expect(try Data(contentsOf: target.appending(path: "keep.txt")) == Data("user-data".utf8))
+      #expect(service.messages[.genshinGlobal]?.contains("目录凭据") == true)
+    }
   }
 }

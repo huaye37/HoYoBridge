@@ -2,6 +2,9 @@ import Foundation
 
 enum LauncherFailureDescription {
   static func describe(_ error: Error) -> String {
+    if let error = error as? RuntimePreflightFailure { return error.localizedDescription }
+    if let error = error as? SharedRuntimePreparation.HostIssue { return error.localizedDescription }
+    if let error = error as? GameLaunchLocationError { return error.localizedDescription }
     if let download = error as? RuntimeAssetDownloadError { return download.localizedDescription }
     if let fpsError = error as? GenshinFPSUnlockError {
       return switch fpsError {

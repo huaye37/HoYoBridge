@@ -15,7 +15,6 @@ final class MiHoYoGameLaunchService: ObservableObject {
   private var logHandle: FileHandle?
   private var launchTask: Task<Void, Never>?
   private let genshin = GameLaunchService()
-  private let genshinRuntime = RuntimePreparationService()
   private var subscriptions = Set<AnyCancellable>()
 
   init() {
@@ -31,42 +30,38 @@ final class MiHoYoGameLaunchService: ObservableObject {
   }
 
   func launch(_ game: MiHoYoGame) {
-    guard launchTask == nil, gameProcess?.isRunning != true, state != .running else { return }
+    guard launchTask == nil, gameProcess?.isRunning != true, !state.isBusy, state != .running else { return }
     stateGame = game
     guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game) else {
       state = .unavailable("当前客户端有未完成的下载或维护任务，请完成后再启动。")
       return
     }
-    guard let executable = game.executableURL else {
-      state = .unavailable("未找到\(game.title)的完整游戏目录")
+    let executable: URL
+    do { executable = try game.launchExecutable() }
+    catch {
+      state = .unavailable(error.localizedDescription)
       return
     }
     state = .preparing
     launchTask = Task { [weak self] in
       guard let self else { return }
+      defer { launchTask = nil }
       do {
-        genshinRuntime.refresh()
-        if genshinRuntime.state != .ready {
-          genshinRuntime.prepare()
-          while genshinRuntime.state == .preparing || genshinRuntime.state == .checking {
-            try await Task.sleep(for: .milliseconds(200))
-          }
-        }
-        guard genshinRuntime.state == .ready else {
-          state = .failed(Self.runtimePreparationIssue(genshinRuntime.state))
-          launchTask = nil
-          return
-        }
+        try await SharedRuntimePreparation.ensureReady()
         try Task.checkCancellation()
+        guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game),
+          try game.launchExecutable() == executable else {
+          throw GameLaunchLocationError(reason: "准备期间安装目录或维护状态发生变化，未启动游戏。请重新检查后再启动。")
+        }
         if game == .genshin {
-          genshin.launchGenshin(preferences: .load())
-          launchTask = nil
+          genshin.launchGenshin(preferences: .load(), gameDirectory: executable.deletingLastPathComponent())
           return
         }
         let plan = try MiHoYoLaunchPlan.resolve(game: game, executable: executable)
         try await Task.detached(priority: .userInitiated) {
           try await plan.prepareIfNeeded()
         }.value
+        try Task.checkCancellation()
         if game == .starRail {
           try await StarRailStartupHelper.activate()
         }
@@ -78,18 +73,20 @@ final class MiHoYoGameLaunchService: ObservableObject {
       } catch {
         state = .failed(error.localizedDescription)
       }
-      launchTask = nil
     }
   }
 
   func stop() {
+    if let launchTask {
+      // Do not allow a second launch to race the first one's asynchronous preparation and cleanup.
+      launchTask.cancel()
+      state = .stopping
+      return
+    }
     if stateGame == .genshin {
-      launchTask?.cancel()
       genshin.stopGame()
       return
     }
-    launchTask?.cancel()
-    launchTask = nil
     deferredWindowHelper.cancel()
     helperProcess?.terminate()
     gameProcess?.terminate()

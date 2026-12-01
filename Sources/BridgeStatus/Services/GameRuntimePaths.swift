@@ -75,7 +75,8 @@ struct GameRuntimePaths: Equatable, Sendable {
     bundleURL: URL = Bundle.main.bundleURL,
     currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
     userStorageRoot: URL = GameRuntimePaths.userStorageRoot,
-    configuredGameRoot: URL? = GameInstallLocationPreference.load()
+    configuredGameRoot: URL? = GameInstallLocationPreference.load(),
+    defaults: UserDefaults = .standard
   ) throws -> Self {
     let paths = try resolveRuntime(
       environment: environment,
@@ -85,12 +86,21 @@ struct GameRuntimePaths: Equatable, Sendable {
       configuredGameRoot: configuredGameRoot
     )
     let game = paths.gameExecutable.deletingLastPathComponent()
+    if let issue = GameClientDirectoryPolicy.issue(for: game, client: .genshin,
+      locations: GameClientDirectoryPolicy.locations(defaults: defaults)) {
+      throw GameLaunchLocationError(reason: issue)
+    }
+    if defaults.object(forKey: "games.genshin.pendingInstall") != nil {
+      throw GameRuntimePathError.installationIncomplete
+    }
     if GameDownloadLock.isBusy(game: game) { throw GameRuntimePathError.installationIncomplete }
     switch GameInstallationRecord.state(at: game) {
     case .resumable, .recoveryRequired: throw GameRuntimePathError.installationIncomplete
     default: break
     }
     guard paths.isGameReady else { throw GameRuntimePathError.gameNotFound }
+    _ = try GameStorageManager.recognize(game, game: .genshin,
+      locations: GameClientDirectoryPolicy.locations(defaults: defaults))
     return paths
   }
 
@@ -101,8 +111,35 @@ struct GameRuntimePaths: Equatable, Sendable {
     userStorageRoot: URL = GameRuntimePaths.userStorageRoot,
     configuredGameRoot: URL? = GameInstallLocationPreference.load()
   ) throws -> Self {
+    let candidate = runtimeCandidate(environment: environment, bundleURL: bundleURL,
+      currentDirectory: currentDirectory, userStorageRoot: userStorageRoot, configuredGameRoot: configuredGameRoot)
+    if candidate.isAbsent { throw GameRuntimePathError.runtimeNotFound }
+    if let failed = RuntimeComponentPreflight.inspect(candidate.paths, managed: candidate.managed, verifyDigests: false)
+      .first(where: { $0.status.blocksUse }) {
+      throw RuntimePreflightFailure(check: failed)
+    }
+    return candidate.paths
+  }
+
+  struct Candidate {
+    let paths: GameRuntimePaths
+    let managed: Bool
+    var isAbsent: Bool {
+      [paths.runtimeRoot, paths.prefix].allSatisfy {
+        RuntimeComponentPreflight.entry(at: $0, under: paths.projectRoot, directory: true) == .missing
+      }
+    }
+  }
+
+  static func runtimeCandidate(
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    bundleURL: URL = Bundle.main.bundleURL,
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+    userStorageRoot: URL = GameRuntimePaths.userStorageRoot,
+    configuredGameRoot: URL? = GameInstallLocationPreference.load()
+  ) -> Candidate {
     let gameRoot: URL
-    if let override = environment["MGB_GENSHIN_CN_HOME"], !override.isEmpty {
+    if let override = environment["MGB_GENSHIN_CN_HOME"], override.hasPrefix("/") {
       gameRoot = URL(fileURLWithPath: override, isDirectory: true)
     } else if let configuredGameRoot {
       gameRoot = configuredGameRoot
@@ -116,24 +153,12 @@ struct GameRuntimePaths: Equatable, Sendable {
     }
 
     let gameExecutable = gameRoot.appending(path: "YuanShen.exe")
-    let userPaths = Self(
-      projectRoot: userStorageRoot,
-      runtimeRoot: userStorageRoot.appending(
-        path: "Runtimes/genshin-cn-crossover11-steam",
-        directoryHint: .isDirectory
-      ),
-      prefix: userStorageRoot.appending(
-        path: "Prefixes/genshin-cn-crossover11-steam",
-        directoryHint: .isDirectory
-      ),
+    let userPaths = managedPaths(under: userStorageRoot,
       gameExecutable: gameExecutable
     )
-    if userPaths.isRuntimeReady,
-      hasExactMarker(at: userPaths.runtimeRoot),
-      hasExactMarker(at: userPaths.prefix)
-    {
-      return userPaths
-    }
+    let user = Candidate(paths: userPaths, managed: true)
+    // A damaged/redirected installation must not silently select a different prefix or trigger reinstallation.
+    if !user.isAbsent { return user }
 
     guard
       let projectRoot = try? locateProjectRoot(
@@ -142,7 +167,7 @@ struct GameRuntimePaths: Equatable, Sendable {
         currentDirectory: currentDirectory
       )
     else {
-      throw GameRuntimePathError.runtimeNotFound
+      return user
     }
     let projectPaths = Self(
       projectRoot: projectRoot,
@@ -156,8 +181,15 @@ struct GameRuntimePaths: Equatable, Sendable {
       ),
       gameExecutable: gameExecutable
     )
-    guard projectPaths.isRuntimeReady else { throw GameRuntimePathError.runtimeNotFound }
-    return projectPaths
+    let project = Candidate(paths: projectPaths, managed: false)
+    return project.isAbsent ? user : project
+  }
+
+  static func managedPaths(under root: URL, gameExecutable: URL) -> Self {
+    Self(projectRoot: root,
+      runtimeRoot: root.appending(path: "Runtimes/genshin-cn-crossover11-steam", directoryHint: .isDirectory),
+      prefix: root.appending(path: "Prefixes/genshin-cn-crossover11-steam", directoryHint: .isDirectory),
+      gameExecutable: gameExecutable)
   }
 
   private static func locateProjectRoot(
@@ -193,9 +225,9 @@ struct GameRuntimePaths: Equatable, Sendable {
     throw GameRuntimePathError.projectNotFound
   }
 
-  private static func hasExactMarker(at root: URL) -> Bool {
-    let marker = root.appending(path: RuntimeAssetInstaller.markerName)
-    return (try? String(contentsOf: marker, encoding: .utf8))
-      == RuntimeAssetInstaller.markerContents
-  }
+}
+
+struct GameLaunchLocationError: LocalizedError {
+  let reason: String
+  var errorDescription: String? { reason }
 }

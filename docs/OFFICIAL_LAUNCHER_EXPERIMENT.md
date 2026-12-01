@@ -8,11 +8,11 @@
 
 - 官网：https://launcher.mihoyo.com/ 。Firecrawl 搜索找到官网，抓取失败后使用浏览器实际打开并点击“立即下载”。
 - 浏览器下载来源元数据：https://hyp-webstatic.mihoyo.com/hyp-client/miHoYoLauncher_1.18.exe 。
-- 安装包：`/Users/example/Downloads/miHoYoLauncher_1.18.exe`，209837072 bytes，PE32+ x86-64。
+- 安装包：`/Users/fangjialiang/Downloads/miHoYoLauncher_1.18.exe`，209837072 bytes，PE32+ x86-64。
 - SHA-256：`674ff7201b42058cd569889ccbdc15cdd97709b1442876757a0f81785d716517`。这是本地记录哈希，不是厂商发布的校验值；本次未验证 Authenticode 信任链。
 - 系统：macOS 27.0，26A5425a；Wine 日志识别 Apple M5 Pro。
 - 运行时：现有用户目录中的 CrossOver Wine 11.0-1，只复用运行时文件，不复用游戏 prefix。
-- 独立 prefix：`/Users/example/Library/Application Support/MacGameBridge/Experiments/hoyoplay-20260904/prefix`。
+- 独立 prefix：`/Users/fangjialiang/Library/Application Support/MacGameBridge/Experiments/hoyoplay-20260904/prefix`。
 - Wine 新建 prefix 默认有 Z: 根目录映射；独立 prefix 不是安全沙箱。未向官方程序指定现有游戏路径，识别实验仅针对下述 GameProbe 测试副本。
 
 ## 已验证
@@ -27,7 +27,7 @@
 
 ## 安装位置与关联实验
 
-- macOS 实际安装根：`/Users/example/Library/Application Support/MacGameBridge/Experiments/hoyoplay-20260904/prefix/drive_c/MacGameBridge/miHoYo Launcher`。
+- macOS 实际安装根：`/Users/fangjialiang/Library/Application Support/MacGameBridge/Experiments/hoyoplay-20260904/prefix/drive_c/MacGameBridge/miHoYo Launcher`。
 - 游戏识别测试目录：同一 prefix 的 `C:\MacGameBridge\GameProbe`。起初只用 APFS clone 复制现有 `YuanShen.exe` 与 `config.ini`，没有复制完整游戏资源，更没有把官方启动器指向现有游戏目录。
 - `findGame({gameBiz:"hk4e_cn",dir:"C:\\MacGameBridge\\GameProbe"})` 返回 errorCode=0、pathAvailable=true、version=7.0.0。
 - 将返回的对象传给 `linkGame({games:[...]})` 后返回 isLinked=true。`getLocalGameInfo` 随即返回 installPath=测试目录、version=7.0.0、status=ready。

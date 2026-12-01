@@ -173,7 +173,16 @@ enum CustomGameLaunchError: Error {
 enum CustomGamePrefixPreparer {
   static func prepare(_ plan: CustomGameLaunchPlan) throws {
     try Task.checkCancellation()
-    if FileManager.default.fileExists(atPath: plan.prefix.path) { return }
+    let storage = plan.prefix.deletingLastPathComponent().deletingLastPathComponent()
+    let prefixState = RuntimeComponentPreflight.entry(at: plan.prefix, under: storage,
+      directory: true, writable: true)
+    if prefixState != .missing {
+      guard !prefixState.blocksUse else {
+        throw RuntimePreflightFailure(check: .init(component: .prefix, status: prefixState))
+      }
+      try validateInitializedPrefix(plan.prefix)
+      return
+    }
     try FileManager.default.createDirectory(
       at: plan.prefix.deletingLastPathComponent(), withIntermediateDirectories: true)
     let process = Process()
@@ -186,6 +195,18 @@ enum CustomGamePrefixPreparer {
     process.waitUntilExit()
     guard process.terminationStatus == 0 else { throw CustomGameLaunchError.commandFailed }
     try Task.checkCancellation()
+    try validateInitializedPrefix(plan.prefix, freshlyCreated: true)
+  }
+
+  private static func validateInitializedPrefix(_ prefix: URL, freshlyCreated: Bool = false) throws {
+    for (child, directory) in [("drive_c/windows/system32", true), ("system.reg", false)] {
+      let status = RuntimeComponentPreflight.entry(at: prefix.appending(path: child), under: prefix, directory: directory)
+      // Wine may not flush its registry until the first wineserver session exits.
+      if freshlyCreated && child == "system.reg" && status == .missing { continue }
+      guard !status.blocksUse else {
+        throw RuntimePreflightFailure(check: .init(component: .prefix, status: status))
+      }
+    }
   }
 
   static func stop(_ plan: CustomGameLaunchPlan) throws {
