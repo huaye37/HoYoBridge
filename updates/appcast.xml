@@ -4,45 +4,38 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.19</title>
-            <pubDate>Wed, 02 Dec 2026 05:58:41 +0800</pubDate>
-            <sparkle:version>0.1.19</sparkle:version>
-            <sparkle:shortVersionString>0.1.19</sparkle:shortVersionString>
+            <title>0.1.20</title>
+            <pubDate>Fri, 04 Dec 2026 07:22:30 +0800</pubDate>
+            <sparkle:version>0.1.20</sparkle:version>
+            <sparkle:shortVersionString>0.1.20</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.19
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.20
 
-发布日期：2026 年 12 月 2 日
+发布日期：2026 年 12 月 4 日
 
-## 新增功能
+## 新增与改进
 
-- 新增本地脱敏自诊断报告导出（设置内「本地诊断」入口），只读汇总应用版本、系统与芯片架构、运行组件预检状态、各客户端目录状态及最近只读日志尾段，自动剥离路径隐私与敏感字段，不联网上传。
-- 新增运行组件快速预检与校验体系，核对 Wine / DXMT 关键文件存在性、可执行权限、架构、大小与摘要，并单独区分隔离属性（Quarantine）提示，避免误报“已被 macOS 拒绝”。
-
-## 改进与修复
-
-- 加固四款游戏国服与国际服（共 8 个客户端）的目录隔离、手工导入确认与配置边界，防止不同区服目录串写或误导入未确认目录。
-- 修复官方后台下载引擎状态机三处边界缺陷：断点续传改为按剩余/暂存空间预检而非反复按整包大小拦截；清理未完成下载目录强制校验本次任务的目录路径与设备/inode 凭据，目录缺失凭据或被替换时拒绝删除并保留文件；后台在掉线期间已完成并进入 ready 的安装/更新任务直接走摘要与版本核验，不再重复提交写入。
-- 优化官方引擎查询并发闸门与共享运行时准备流程，避免并发重装或吞掉预检错误。
+- 新增第五款游戏《星布谷地》。在主页选择「星布谷地」，通过标题旁的菜单切换国服或国际服；安装、更新、修复与清理均按所选客户端处理。
+- 国服与国际服分别保存下载任务、安装目录、兼容环境和封面缓存。原有四款游戏的路径和配置不变。没有缓存时不显示其他游戏的封面。
 
 ## 升级方式
 
-- 在应用内点击「设置 → 应用更新 → 检查更新」或菜单栏「检查启动器更新…」确认安装。更新仅替换应用本体，不移动游戏目录、兼容环境或用户数据。
-- 适用环境：Apple Silicon、macOS 26 及以上；轻量包采用 ad-hoc 签名，尚未完成 Apple 公证，更新目录及安装包使用 Sparkle Ed25519 签名验证。
+- 打开「设置 → 应用更新 → 检查更新」，或在本 Release 下载轻量安装 ZIP。更新星桥不会自动下载游戏。Apple Silicon、macOS 26 或更新版本；应用为 ad-hoc 签名，尚未公证。
 
 ## 验证情况与已知问题
 
-- 本机 Xcode 27.2 / Swift 6.4.2 完整构建与离线自动化测试全部通过（3 个测试目标共 544 项测试全绿，含国际服目录隔离、断点续传、目录凭据防误删、诊断脱敏与离线脚本校验）。
-- 离线单测与本地构建校验不替代真机全量游戏下载、安装、登录及持续游玩验收；国际服完整安装、启动与登录仍待逐款真机实测。
+- 已核对国服与国际服的官方 PC 公测分支均为 1.0.0，主程序均为 `PetitPlanet.exe`。两套目录的识别和防串用通过离线测试；常规及紧凑窗口均已离屏渲染。
+- 两区服的完整安装、游戏启动、登录和性能尚未实测。本机旧环境的一份 DXMT 组件与固定版本不符，真实下载引擎未通过预检；未覆盖原有环境。临时环境的 Wine 首次初始化也未完成。官方服务器提供下载不等于已经在 Mac 上可玩。
 
 ## 完整变更
 
-[查看 v0.1.18 → v0.1.19 的代码变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.18...v0.1.19)
+[查看 v0.1.19 → v0.1.20 的代码变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.19...v0.1.20)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.19/HoYoBridge-macOS-arm64.zip" length="8685602" type="application/octet-stream" sparkle:edSignature="gStSCsSibY9GuKZ0l4NPQ5LjaNPtLahLUDHhkhJsgCKLjmUW3ZehBQ8zxVJ/8Ikg4yZkteYvQWWT5ETElvdbDw=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.20/HoYoBridge-macOS-arm64.zip" length="8673311" type="application/octet-stream" sparkle:edSignature="30cObJoAEI5WwwO/Rmg+27vzlJlRH9h2tUVExHs2TuEqlXCLlanzbRC86r3f/Y/MCGrh5P/pZud8oq0lFd36Dw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: TNpexk59VGpjqTnYb2U1y8xgdK72lRmdzuvx0YYESetfIiz13IsvjFage4r6PTuTSYv63zPElZRKKgvNowmbAA==
-length: 3521
+edSignature: gbA179v1FiYiOcZrqfh7gzHZ67p0ZH2A9xBFZMlqp24x4wDeiNuQ5uD8FTjMPMdh4NJzHAtWRUmMMm6TpCrOCQ==
+length: 2597
 -->
