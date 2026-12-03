@@ -47,7 +47,8 @@ final class MiHoYoGameLaunchService: ObservableObject {
       guard let self else { return }
       defer { launchTask = nil }
       do {
-        try await SharedRuntimePreparation.ensureReady()
+        if game == .genshin { try await SharedRuntimePreparation.ensureReady() }
+        else { _ = try await IsolatedWine.shared.prepare(.client(game)) }
         try Task.checkCancellation()
         guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game),
           try game.launchExecutable() == executable else {
@@ -284,6 +285,7 @@ struct MiHoYoLaunchPlan {
       diagnosticsDirectory: diagnosticsDirectory
     )
     try CustomGamePrefixPreparer.prepare(custom)
+    if game.baseGame == .petitPlanet { return } // Native Windows entry point; no Steam bootstrap required.
     let stubs = try await SteamStubAssets.resolveOrDownload()
     try RuntimeAssetInstaller.installSteamStubs(stubs: stubs, prefix: prefix)
     try GameWindowPreferences.apply(game: game, wine: wine, environment: environment, resolution: GameLaunchPreferences.load().resolution)
@@ -357,7 +359,20 @@ struct MiHoYoLaunchPlan {
     }
 
     let generic = try CustomGameLaunchPlan.make(
-      gameID: game.rawValue, executablePath: executable.path)
+      gameID: game.rawValue, executablePath: executable.path, isolatedRoot: try WineOwner.client(game).checkedRoot())
+    if game.baseGame == .petitPlanet {
+      var environment = ProcessInfo.processInfo.environment
+      environment["WINEPREFIX"] = generic.prefix.path
+      environment["WINEDEBUG"] = "-all"
+      if game.region == .china {
+        environment["LANG"] = "zh_CN.UTF-8"
+        environment["LC_ALL"] = "zh_CN.UTF-8"
+      }
+      return Self(game: game, wine: generic.wine, prefix: generic.prefix, executable: executable,
+        arguments: [executable.path, "-screen-fullscreen", "0"], environment: environment,
+        diagnosticsDirectory: generic.diagnosticsDirectory, dispatchScript: nil, windowHelperArguments: nil,
+        profileName: "petitplanet-direct-cx11-dxmt080-r1")
+    }
     let steam = "C:\\windows\\system32\\steam.exe"
     guard let window = NativeGameWindowSupport.resolve() else { throw MiHoYoLaunchError.runtimeAssetsMissing }
     var environment = generic.environment
@@ -379,7 +394,7 @@ struct MiHoYoLaunchPlan {
 
   private static func starRailManagedPlan(executable: URL, game: MiHoYoGame = .starRail) throws -> Self? {
     guard let assets = StarRailRuntimeAssets.resolve() else { return nil }
-    let runtime = try GameRuntimePaths.resolveRuntime()
+    let wine = try WineOwner.client(game).checkedRoot().appending(path: "wine/bin/wine")
     let prefix = GameRuntimePaths.userStorageRoot.appending(
       path: "Prefixes/starrail-\(game.region == .china ? "cn" : "global")-crossover11-dxmt-r1", directoryHint: .isDirectory)
     var environment: [String: String] = [:]
@@ -400,7 +415,7 @@ struct MiHoYoLaunchPlan {
     environment["DYLD_INSERT_LIBRARIES"] = assets.windowAdapter.path
     return Self(
       game: game,
-      wine: runtime.wine,
+      wine: wine,
       prefix: prefix,
       executable: executable,
       arguments: [

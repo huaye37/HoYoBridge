@@ -289,6 +289,30 @@ enum RuntimeAssetInstaller {
     }
   }
 
+  static func installBinaries(for owner: WineOwner, wine: URL, dxmt: URL,
+    under storage: URL = GameRuntimePaths.userStorageRoot) throws -> URL {
+    try verify(wine, expectation: RuntimeAssetExpectations.pinned.wine)
+    try verify(dxmt, expectation: RuntimeAssetExpectations.pinned.dxmt)
+    let manager = FileManager.default
+    let target = owner.directory(under: storage), parent = target.deletingLastPathComponent()
+    let state = RuntimeComponentPreflight.entry(at: parent, under: storage, directory: true, writable: true)
+    guard state == .missing || !state.blocksUse else { throw RuntimeAssetInstallerError.unmanagedDestination }
+    try manager.createDirectory(at: parent, withIntermediateDirectories: true)
+    let stage = parent.appending(path: ".prepare-" + UUID().uuidString)
+    let binaries = stage.appending(path: "binaries")
+    try manager.createDirectory(at: binaries, withIntermediateDirectories: true)
+    defer { try? manager.removeItem(at: stage) }
+    try run("/usr/bin/tar", ["-xf", wine.path, "-C", binaries.path])
+    try run("/usr/bin/tar", ["-xf", dxmt.path, "-C", stage.path])
+    try installDXMT(from: stage.appending(path: "v0.80"), into: binaries.appending(path: "wine"))
+    try WineOwner.validate(root: binaries, digests: true)
+    guard renamex_np(binaries.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
+      if errno == EEXIST { return try owner.checkedRoot(under: storage, verifyDigests: true) }
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    return target
+  }
+
   static func installSteamStubs(
     assets: RuntimePreparationAssets,
     prefix: URL

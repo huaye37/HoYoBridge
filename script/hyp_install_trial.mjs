@@ -8,7 +8,7 @@ import {promisify} from 'node:util';
 
 const games = {
   bh3_cn: 'HonkaiImpact3', nap_cn: 'ZenlessZoneZero',
-  hkrpg_cn: 'StarRail', hk4e_cn: 'GenshinImpact',
+  hkrpg_cn: 'StarRail', hk4e_cn: 'GenshinImpact', hyg_cn: 'PetitPlanet',
 };
 const [command = 'status', gameBiz = 'bh3_cn'] = process.argv.slice(2);
 if (!['info', 'status', 'install', 'pause', 'resume', 'continue-install', 'observe', 'watch', 'monitor', 'uninstall'].includes(command) || !games[gameBiz]) {
@@ -126,7 +126,7 @@ try {
       packageType:'FULL', createShortcut:false, createShortcutInStartMenu:false,
     }));
   } else if (command === 'uninstall') {
-    if (gameBiz==='hk4e_cn') throw new Error('The final Genshin installation must be preserved');
+    if (gameBiz==='hk4e_cn' || gameBiz==='hyg_cn') throw new Error('The player installation must be preserved');
     // Explicit cleanup only, after the caller has stopped the game's isolated prefix.
     // Never remove arbitrary user paths or another installation linked by the launcher.
     const local = await query('getLocalGameInfo', {gameBiz});

@@ -5,6 +5,16 @@ import Testing
 /// Read-only game metadata; never starts a download or attaches to a player's engine.
 @MainActor
 struct PetitPlanetMetadataLiveTests {
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_PLANET_INSTALLED_DIR"] != nil))
+  func importAndPrepareActualOfficialGameWithoutStartingAnotherCopy() async throws {
+    let dir = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MGB_TEST_PLANET_INSTALLED_DIR"]))
+    let root = try await OfficialGameInstaller.shared.recognizeExistingForImport(dir, game: .petitPlanet)
+    _ = try await IsolatedWine.shared.prepare(.client(.petitPlanet))
+    let plan = try MiHoYoLaunchPlan.resolve(game: .petitPlanet, executable: root.appending(path: "PetitPlanet.exe"))
+    #expect(plan.environment["LC_ALL"] == "zh_CN.UTF-8")
+    #expect(plan.arguments.first == root.appending(path: "PetitPlanet.exe").path)
+    #expect(plan.wine == WineOwner.client(.petitPlanet).directory(under: GameRuntimePaths.userStorageRoot).appending(path: "wine/bin/wine"))
+  }
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_PETIT_PLANET_METADATA"] != nil))
   func officialEngineReturnsInstallSizeForEachClient() async throws {
     let resources = try #require(ProcessInfo.processInfo.environment["MGB_TEST_PETIT_PLANET_METADATA"])

@@ -140,19 +140,20 @@ struct CustomGameLaunchPlan: Equatable, Sendable {
     gameID: String,
     executablePath: String,
     storageRoot: URL = GameRuntimePaths.userStorageRoot,
-    runtimePaths: GameRuntimePaths? = nil
+    runtimePaths: GameRuntimePaths? = nil,
+    isolatedRoot: URL? = nil
   ) throws -> Self {
     let executable = URL(fileURLWithPath: executablePath).standardizedFileURL
     let values = try executable.resourceValues(forKeys: [.isRegularFileKey])
     guard executable.pathExtension.lowercased() == "exe", values.isRegularFile == true else {
       throw CustomGameLaunchError.invalidExecutable
     }
-    let runtime = try runtimePaths ?? GameRuntimePaths.resolveRuntime(userStorageRoot: storageRoot)
+    let root = try isolatedRoot ?? (runtimePaths ?? GameRuntimePaths.resolveRuntime(userStorageRoot: storageRoot)).runtimeRoot
     let safeID = gameID.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(64)
     guard !safeID.isEmpty else { throw CustomGameLaunchError.invalidGameID }
     return Self(
-      wine: runtime.wine,
-      wineboot: runtime.runtimeRoot.appending(path: "wine/bin/wineboot"),
+      wine: root.appending(path: "wine/bin/wine"),
+      wineboot: root.appending(path: "wine/bin/wineboot"),
       prefix: storageRoot.appending(
         path: "Prefixes/custom-\(safeID)-generic-dxmt-r1",
         directoryHint: .isDirectory
@@ -188,7 +189,8 @@ enum CustomGamePrefixPreparer {
     let process = Process()
     process.executableURL = plan.wineboot
     process.arguments = ["-u"]
-    process.environment = plan.environment.merging(["WINEDEBUG": "-all"]) { _, new in new }
+    // Prefix setup only: do not wait for optional interactive Mono/Gecko installers.
+    process.environment = plan.environment.merging(["WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="]) { _, new in new }
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     try process.run()

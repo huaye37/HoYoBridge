@@ -47,6 +47,8 @@ struct GameClientConfiguration {
     }
     var result = Self()
     var seen = Set<String>()
+    var planetBiz: String?
+    var channel: String?, subchannel: String?, cps: String?
     for raw in text.split(whereSeparator: \.isNewline) {
       let line = raw.trimmingCharacters(in: .whitespaces)
       guard !line.isEmpty, !line.hasPrefix(";"), !line.hasPrefix("#") else { continue }
@@ -55,16 +57,28 @@ struct GameClientConfiguration {
       // Accept spelling variants for an explicitly declared package; conflicting claims
       // (even using two spellings) cannot identify a regional package.
       let field = ["game_package", "package_name", "package"].contains(key) ? "package" : key
-      guard ["game_biz", "game_version", "package"].contains(field) else { continue }
+      guard ["game_biz", "game_version", "package", "uapc", "channel", "sub_channel", "cps"].contains(field) else { continue }
       guard pair.count == 2, seen.insert(field).inserted else { return .invalid }
       let value = pair[1].trimmingCharacters(in: .whitespaces)
       switch field {
+      case "channel": channel = value
+      case "sub_channel": subchannel = value
+      case "cps": cps = value
+      case "uapc":
+        // 1.0.0 writes no game_biz. Only accept the observed single-game layout,
+        // not a substring, unknown channel, or a dictionary claiming multiple games.
+        if let entries = try? JSONDecoder().decode([String: [String: String]].self, from: Data(value.utf8)),
+          Set(entries.keys) == ["hyg_cn", "hyp"], entries["hyg_cn"]?["uapc"] != nil { planetBiz = "hyg_cn" }
       case "game_biz":
         guard !value.isEmpty else { return .invalid }
         result.biz = value
       case "game_version": result.version = value.isEmpty ? nil : value
       default: result.package = value
       }
+    }
+    if let planetBiz, channel == "1", subchannel == "1", cps == "hyp_mihoyo" {
+      guard result.biz == nil || result.biz == planetBiz else { return .invalid }
+      result.biz = planetBiz
     }
     return .value(result)
   }

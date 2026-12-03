@@ -244,7 +244,7 @@ final class OfficialGameInstaller: ObservableObject {
   private func stopDownloadEngine() async throws {
     if let commands { try await commands.stop(); return }
     resetConnection()
-    let server = try GameRuntimePaths.resolveRuntime().wine.deletingLastPathComponent().appending(path: "wineserver")
+    let server = try await IsolatedWine.shared.prepare(.installer(region)).appending(path: "wine/bin/wineserver")
     for argument in ["-k", "-w"] {
       let process = Process()
       process.executableURL = server
@@ -1307,7 +1307,7 @@ final class OfficialGameInstaller: ObservableObject {
     catch { diagnostics.record("engine_prepare_failed"); throw error }
     guard let window = windowSupport else { throw Failure("后台下载组件缺失，请重新下载完整应用包。") }
     let process = Process()
-    process.executableURL = try GameRuntimePaths.resolveRuntime().wine
+    process.executableURL = try WineOwner.installer(region).checkedRoot().appending(path: "wine/bin/wine")
     process.arguments = [executable.path, "--remote-debugging-port=\(enginePort)", "--remote-debugging-address=127.0.0.1"]
     process.environment = ["PATH": "/usr/bin:/bin", "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
       "TMPDIR": NSTemporaryDirectory(), "LANG": "zh_CN.UTF-8", "WINEPREFIX": prefix.path, "WINEDEBUG": "-all",
@@ -1360,7 +1360,7 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   private func prepareEngine(prefix: URL) async throws -> URL {
-    try await SharedRuntimePreparation.ensureReady()
+    let engineRuntime = try await IsolatedWine.shared.prepare(.installer(region))
     let destination = prefix.appending(path: "drive_c/MacGameBridge/miHoYo Launcher")
     let executable = destination.appending(path: "1.18.0.380/HYP.exe")
     if FileManager.default.isReadableFile(atPath: executable.path) { return executable }
@@ -1390,13 +1390,13 @@ final class OfficialGameInstaller: ObservableObject {
       SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == region.engineSHA256 else {
       throw Failure("官方下载组件校验不匹配，已停止安装。请更新 MacGameBridge 后重试。")
     }
-    let wine = try GameRuntimePaths.resolveRuntime().wine
+    let wine = engineRuntime.appending(path: "wine/bin/wine")
     try await Task.detached {
       func run(_ program: URL, _ arguments: [String], warningAllowed: Bool = false) throws {
         let process = Process()
         process.executableURL = program
         process.arguments = arguments
-        process.environment = ["PATH": "/usr/bin:/bin", "HOME": FileManager.default.homeDirectoryForCurrentUser.path, "WINEPREFIX": prefix.path, "WINEDEBUG": "-all"]
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": FileManager.default.homeDirectoryForCurrentUser.path, "WINEPREFIX": prefix.path, "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()

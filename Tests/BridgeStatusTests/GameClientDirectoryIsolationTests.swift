@@ -28,6 +28,19 @@ struct GameClientDirectoryIsolationTests {
     }
   }
 
+  @Test func planetOfficialDirectoryIsRecognizedWithoutARunningInstaller() throws {
+    let f = try Fixture(); defer { f.close() }
+    let config = "[General]\r\ngame_version=1.0.0\r\nchannel=1\r\nsub_channel=1\r\ncps=hyp_mihoyo\r\nuapc={\"hyg_cn\":{\"uapc\":\"\"},\"hyp\":{\"uapc\":\"\"}}\r\n"
+    let dir = try f.makeGame(.petitPlanet, config: Data(config.utf8))
+    #expect(try GameStorageManager.recognizeForImport(dir, game: .petitPlanet, defaults: f.defaults).path == dir.path)
+    #expect(throws: GameStorageError.self) { try GameStorageManager.recognizeForImport(dir, game: .petitPlanetGlobal, defaults: f.defaults) }
+    for bad in [config.replacingOccurrences(of: "channel=1", with: "channel=14"),
+      config + "game_biz=hyg_global\n", config.replacingOccurrences(of: "\"hyp\":", with: "\"hyg_global\":{},\"hyp\":")] {
+      try Data(bad.utf8).write(to: dir.appending(path: "config.ini"))
+      #expect(throws: GameStorageError.self) { try GameStorageManager.recognizeForImport(dir, game: .petitPlanet, defaults: f.defaults) }
+    }
+  }
+
   @Test func catalogContainsAllClientIdentitiesButNoUnverifiedProfiles() throws {
     let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()

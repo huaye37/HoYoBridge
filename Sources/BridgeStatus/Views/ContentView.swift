@@ -111,7 +111,9 @@ private struct MiHoYoGameDetailView: View {
           .font(.system(size: 15))
           .foregroundStyle(.white.opacity(0.95))
         if game.baseGame == .petitPlanet {
-          Text("公测 PC 客户端 · Mac 启动与登录尚待实测")
+          Text(game.region == .china
+            ? "国服 1.0.0 · 已在 Mac 上启动至登录界面"
+            : "国际服公测客户端 · Mac 启动与登录尚待实测")
             .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
         } else if game.region == .global {
           Text(game == .zenlessZoneZeroGlobal
