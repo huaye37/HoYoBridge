@@ -4,38 +4,39 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.20</title>
-            <pubDate>Fri, 04 Dec 2026 07:22:30 +0800</pubDate>
-            <sparkle:version>0.1.20</sparkle:version>
-            <sparkle:shortVersionString>0.1.20</sparkle:shortVersionString>
+            <title>0.1.21</title>
+            <pubDate>Fri, 04 Dec 2026 07:45:18 +0800</pubDate>
+            <sparkle:version>0.1.21</sparkle:version>
+            <sparkle:shortVersionString>0.1.21</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.20
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.21
 
 发布日期：2026 年 12 月 4 日
 
-## 新增与改进
+## 新增与修复
 
-- 新增第五款游戏《星布谷地》。在主页选择「星布谷地」，通过标题旁的菜单切换国服或国际服；安装、更新、修复与清理均按所选客户端处理。
-- 国服与国际服分别保存下载任务、安装目录、兼容环境和封面缓存。原有四款游戏的路径和配置不变。没有缓存时不显示其他游戏的封面。
+- 修复星布谷地国服明明已安装，定位时仍提示无法确认区服的问题。现在可以直接读取国服 1.0.0 官服目录，不必另开米哈游启动器；不能把该目录定位为国际服。
+- 星布谷地直接启动原版 PC 游戏，国服默认向程序报告简体中文。不覆盖玩家已保存的文字或语音设置。
+- 下载服务不再借用原神国服的图形环境。其他游戏客户端按需准备自己的 Wine、DXMT；已有游戏和账号目录保持不动，无需手工替换组件。
 
 ## 升级方式
 
-- 打开「设置 → 应用更新 → 检查更新」，或在本 Release 下载轻量安装 ZIP。更新星桥不会自动下载游戏。Apple Silicon、macOS 26 或更新版本；应用为 ad-hoc 签名，尚未公证。
+- 在「设置 → 应用更新 → 检查更新」安装，或从 Release 下载轻量 ZIP。当前游戏不需要立即退出；等方便时再更新星桥并重新启动游戏。已有国服无需重装。
+- Apple Silicon、macOS 26 或更新版本；应用为 ad-hoc 签名，未经 Apple 公证。
 
-## 验证情况与已知问题
+## 验证与已知问题
 
-- 已核对国服与国际服的官方 PC 公测分支均为 1.0.0，主程序均为 `PetitPlanet.exe`。两套目录的识别和防串用通过离线测试；常规及紧凑窗口均已离屏渲染。
-- 两区服的完整安装、游戏启动、登录和性能尚未实测。本机旧环境的一份 DXMT 组件与固定版本不符，真实下载引擎未通过预检；未覆盖原有环境。临时环境的 Wine 首次初始化也未完成。官方服务器提供下载不等于已经在 Mac 上可玩。
+- 星布谷地国服 1.0.0 已完整下载、通过官方引擎校验；在 Apple M5 Pro、macOS 27.3、CrossOver 11.0-1 和 DXMT 0.80 上已直接打开至米哈游登录界面。
+- 已用真实游戏目录验证定位、独立组件准备和启动参数。中文环境下 Windows 界面语言返回简体中文；未逐屏验收游戏翻译，不把语音包当成界面语言。
+- 国际服、开服后持续游玩及性能没有同等实测。其他游戏未在本轮重新做端到端验收。
 
-## 完整变更
-
-[查看 v0.1.19 → v0.1.20 的代码变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.19...v0.1.20)
+[查看 v0.1.20 → v0.1.21 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.20...v0.1.21)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.20/HoYoBridge-macOS-arm64.zip" length="8673311" type="application/octet-stream" sparkle:edSignature="30cObJoAEI5WwwO/Rmg+27vzlJlRH9h2tUVExHs2TuEqlXCLlanzbRC86r3f/Y/MCGrh5P/pZud8oq0lFd36Dw=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.21/HoYoBridge-macOS-arm64.zip" length="8684928" type="application/octet-stream" sparkle:edSignature="VL+bvMtjGXXxoXeMbNwYMw9M8vWrl1xd4dW6nYZtJgzYz0eM4ZynqiBUSTx4EUdsRT6j83Ai+MlGE+m0wojOBw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: gbA179v1FiYiOcZrqfh7gzHZ67p0ZH2A9xBFZMlqp24x4wDeiNuQ5uD8FTjMPMdh4NJzHAtWRUmMMm6TpCrOCQ==
-length: 2597
+edSignature: 9dnZzxNxDfae4zeAjgISsTGb+wc42huhDElDPC9+o1VkVZUbxYEXG+68TmeMllpoYHtf/SP9BP4iawfzYWNuBQ==
+length: 2794
 -->
