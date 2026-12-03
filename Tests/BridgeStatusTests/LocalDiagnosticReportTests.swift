@@ -50,7 +50,7 @@ struct LocalDiagnosticReportTests {
       #expect(Set(object.keys) == ["schemaVersion", "appVersion", "macOSVersion", "directories",
         "components", "engineLog", "recentEngineEvents"])
       let dirs = try #require(object["directories"] as? [[String: String]])
-      #expect(dirs.count == 9)
+      #expect(dirs.count == 1 + MiHoYoGame.allCases.count)
       #expect(dirs.allSatisfy { Set($0.keys) == ["target", "access"] })
       #expect(Set(dirs.compactMap { $0["target"] }) == Set(["applicationSupport"] + MiHoYoGame.allCases.map(\.rawValue)))
       let checks = try #require(object["components"] as? [[String: String]])

@@ -89,17 +89,7 @@ final class LauncherArtworkStore: ObservableObject {
   }
 
   static func game(for biz: String) -> MiHoYoGame? {
-    switch biz {
-    case "hk4e_cn": .genshin
-    case "hkrpg_cn": .starRail
-    case "nap_cn": .zenlessZoneZero
-    case "bh3_cn": .honkaiImpact3
-    case "hk4e_global": .genshinGlobal
-    case "hkrpg_global": .starRailGlobal
-    case "nap_global": .zenlessZoneZeroGlobal
-    case "bh3_global": .honkaiImpact3Global
-    default: nil
-    }
+    MiHoYoGame.allCases.first { $0.officialBiz == biz }
   }
 
   private struct Catalog: Decodable {

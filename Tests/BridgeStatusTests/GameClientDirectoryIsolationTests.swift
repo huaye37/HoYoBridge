@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import BridgeStatus
 
-@Suite("八客户端目录与身份隔离（离线）")
+@Suite("客户端目录与身份隔离（离线）")
 struct GameClientDirectoryIsolationTests {
   private struct Fixture {
     let suite = "DirectoryIsolation.\(UUID())"
@@ -28,7 +28,7 @@ struct GameClientDirectoryIsolationTests {
     }
   }
 
-  @Test func catalogContainsTheEightIdentitiesButNoUnverifiedProfiles() throws {
+  @Test func catalogContainsAllClientIdentitiesButNoUnverifiedProfiles() throws {
     let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
     let json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: project.appending(path: "Catalogs/development-catalog.json"))) as? [String: Any])
@@ -39,6 +39,8 @@ struct GameClientDirectoryIsolationTests {
       (.zenlessZoneZero, "zzz-cn", "CN", "nap_cn", ""), (.zenlessZoneZeroGlobal, "zzz-global", "GLOBAL", "nap_global", ""),
       (.honkaiImpact3, "honkai3-cn", "CN", "bh3_cn", ""),
       (.honkaiImpact3Global, "honkai3-global", "GLOBAL-EU-US", "bh3_global", "glb_official"),
+      (.petitPlanet, "petitplanet-cn", "CN", "hyg_cn", ""),
+      (.petitPlanetGlobal, "petitplanet-global", "GLOBAL", "hyg_global", ""),
     ]
     #expect(advertised.count == contracts.count)
     #expect(Set(contracts.map { $0.0 }) == Set(MiHoYoGame.allCases))

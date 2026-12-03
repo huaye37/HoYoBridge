@@ -19,10 +19,10 @@ enum GameClientRegion: String, CaseIterable, Identifiable, Sendable {
 }
 
 extension MiHoYoGame {
-  static let navigationGames: [Self] = [.genshin, .starRail, .zenlessZoneZero, .honkaiImpact3]
+  static let navigationGames: [Self] = [.genshin, .starRail, .zenlessZoneZero, .honkaiImpact3, .petitPlanet]
   var region: GameClientRegion {
     switch self {
-    case .genshin, .starRail, .zenlessZoneZero, .honkaiImpact3: .china
+    case .genshin, .starRail, .zenlessZoneZero, .honkaiImpact3, .petitPlanet: .china
     default: .global
     }
   }
@@ -32,24 +32,27 @@ extension MiHoYoGame {
     case .starRail, .starRailGlobal: .starRail
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: .zenlessZoneZero
     case .honkaiImpact3, .honkaiImpact3Global: .honkaiImpact3
+    case .petitPlanet, .petitPlanetGlobal: .petitPlanet
     }
   }
   func client(in region: GameClientRegion) -> Self {
     if region == .china { return baseGame }
-    switch baseGame {
-    case .genshin: return .genshinGlobal
-    case .starRail: return .starRailGlobal
-    case .zenlessZoneZero: return .zenlessZoneZeroGlobal
-    default: return .honkaiImpact3Global
+    switch self {
+    case .genshin, .genshinGlobal: return .genshinGlobal
+    case .starRail, .starRailGlobal: return .starRailGlobal
+    case .zenlessZoneZero, .zenlessZoneZeroGlobal: return .zenlessZoneZeroGlobal
+    case .honkaiImpact3, .honkaiImpact3Global: return .honkaiImpact3Global
+    case .petitPlanet, .petitPlanetGlobal: return .petitPlanetGlobal
     }
   }
   var clientTitle: String { "\(title) · \(regionDescription)" }
   var officialBiz: String {
-    let family: String = switch baseGame {
-    case .genshin: "hk4e"
-    case .starRail: "hkrpg"
-    case .zenlessZoneZero: "nap"
-    default: "bh3"
+    let family: String = switch self {
+    case .genshin, .genshinGlobal: "hk4e"
+    case .starRail, .starRailGlobal: "hkrpg"
+    case .zenlessZoneZero, .zenlessZoneZeroGlobal: "nap"
+    case .honkaiImpact3, .honkaiImpact3Global: "bh3"
+    case .petitPlanet, .petitPlanetGlobal: "hyg"
     }
     return family + (region == .china ? "_cn" : "_global")
   }

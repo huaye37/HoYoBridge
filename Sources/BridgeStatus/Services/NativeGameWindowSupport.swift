@@ -23,6 +23,7 @@ struct NativeGameWindowSupport {
     case .starRail, .starRailGlobal: "Honkai: Star Rail"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "绝区零|ZenlessZoneZero|Zenless Zone Zero"
     case .honkaiImpact3, .honkaiImpact3Global: "崩坏3|崩坏 3|Honkai Impact 3rd"
+    case .petitPlanet, .petitPlanetGlobal: "星布谷地|Petit Planet"
     }
   }
 

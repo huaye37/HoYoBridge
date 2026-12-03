@@ -23,7 +23,7 @@ struct ContentView: View {
 
       HStack {
         MiHoYoGameNavigationBar(selection: $selectedGame)
-          .frame(width: 428, height: 52)
+          .frame(width: CGFloat(MiHoYoGame.navigationGames.count * 104 + 12), height: 52)
         Spacer()
         SettingsLink {
           Label("设置", systemImage: "gearshape")
@@ -110,7 +110,10 @@ private struct MiHoYoGameDetailView: View {
         Text(game.tagline)
           .font(.system(size: 15))
           .foregroundStyle(.white.opacity(0.95))
-        if game.region == .global {
+        if game.baseGame == .petitPlanet {
+          Text("公测 PC 客户端 · Mac 启动与登录尚待实测")
+            .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
+        } else if game.region == .global {
           Text(game == .zenlessZoneZeroGlobal
             ? "国际服 3.3.0 已有本机磁盘正常启动反馈，持续游玩仍待验证"
             : "国际服下载管理已接入，游戏启动兼容性尚待实测")
@@ -402,6 +405,7 @@ private struct MiHoYoGameDetailView: View {
     case .starRail, .starRailGlobal: Color(red: 0.22, green: 0.17, blue: 0.52)
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: Color(red: 0.03, green: 0.35, blue: 0.32)
     case .honkaiImpact3, .honkaiImpact3Global: Color(red: 0.48, green: 0.18, blue: 0.38)
+    case .petitPlanet, .petitPlanetGlobal: Color(red: 0.16, green: 0.39, blue: 0.37)
     case .genshin, .genshinGlobal: LauncherTheme.accent
     }
   }

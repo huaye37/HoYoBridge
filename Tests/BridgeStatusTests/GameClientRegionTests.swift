@@ -3,6 +3,17 @@ import Testing
 @testable import BridgeStatus
 
 struct GameClientRegionTests {
+  @Test func petitPlanetRoutesToTheCorrectOfficialClient() {
+    #expect(MiHoYoGame.navigationGames.contains(.petitPlanet))
+    for (game, biz) in [(MiHoYoGame.petitPlanet, "hyg_cn"), (.petitPlanetGlobal, "hyg_global")] {
+      #expect(game.officialBiz == biz)
+      #expect(game.baseGame == .petitPlanet)
+      #expect(game.baseGame.client(in: game.region) == game)
+      #expect(game.officialPackage.isEmpty)
+      #expect(game.executableNames == ["PetitPlanet.exe"])
+      #expect(game.legacyTrialDirectory == nil)
+    }
+  }
   @Test func regionalInstallationsAndSelectionSurviveReloadIndependently() throws {
     let name = "GameClientRegionTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: name))
@@ -17,7 +28,7 @@ struct GameClientRegionTests {
       #expect(global.configuredDirectory(defaults: reloaded)?.path == "/Games/Global/\(base.rawValue)")
       #expect(base.rememberedClient(defaults: reloaded) == global)
     }
-    #expect(Set(MiHoYoGame.allCases.map(\.defaultDirectory)).count == 8)
+    #expect(Set(MiHoYoGame.allCases.map(\.defaultDirectory)).count == MiHoYoGame.allCases.count)
     #expect(MiHoYoGame.genshinGlobal.executableNames == ["GenshinImpact.exe"])
   }
 

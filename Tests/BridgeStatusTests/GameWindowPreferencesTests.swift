@@ -18,9 +18,14 @@ struct GameWindowPreferencesTests {
   }
 
   @Test func eachClientHasItsOwnDisplayRegistryKeyAndUsesWindowedUnityMode() throws {
-    #expect(Set(MiHoYoGame.allCases.map { GameWindowPreferences.registryPath(for: $0) }).count == 8)
+    let keys = MiHoYoGame.allCases.compactMap { GameWindowPreferences.registryPath(for: $0) }
+    #expect(Set(keys).count == keys.count)
     for game in MiHoYoGame.allCases {
       let commands = try GameWindowPreferences.commands(game: game, resolution: .init(width: 3024, height: 1964))
+      if game.baseGame == .petitPlanet {
+        #expect(commands.isEmpty)
+        continue
+      }
       let fullscreen = try #require(commands.first { $0.contains("Screenmanager Fullscreen mode_h3630240806") })
       #expect(fullscreen.contains("3"))
       #expect(commands.allSatisfy { $0[2] == GameWindowPreferences.registryPath(for: game) })

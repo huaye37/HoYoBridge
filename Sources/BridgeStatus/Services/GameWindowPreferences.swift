@@ -2,9 +2,10 @@ import Foundation
 
 /// Applies only display mode and startup size. Graphics quality, language and account data are untouched.
 enum GameWindowPreferences {
-  static func registryPath(for game: MiHoYoGame) -> String {
+  static func registryPath(for game: MiHoYoGame) -> String? {
     switch game {
     case .genshin: "HKCU\\Software\\miHoYo\\原神"
+    case .petitPlanet, .petitPlanetGlobal: nil // No verified display registry keys yet.
     case .genshinGlobal: "HKCU\\Software\\miHoYo\\Genshin Impact"
     case .starRail: "HKCU\\Software\\miHoYo\\崩坏：星穹铁道"
     case .starRailGlobal: "HKCU\\Software\\Cognosphere\\Star Rail"
@@ -16,7 +17,7 @@ enum GameWindowPreferences {
   }
 
   static func commands(game: MiHoYoGame, resolution: GameResolution) throws -> [[String]] {
-    let key = registryPath(for: game)
+    guard let key = registryPath(for: game) else { return [] }
     var result = [
       ("Screenmanager Is Fullscreen mode_h3981298716", 0),
       ("Screenmanager Fullscreen mode_h3630240806", 3),

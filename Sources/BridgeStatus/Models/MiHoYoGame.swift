@@ -9,6 +9,8 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
   case starRailGlobal = "starRail-global"
   case zenlessZoneZeroGlobal = "zenlessZoneZero-global"
   case honkaiImpact3Global = "honkaiImpact3-global"
+  case petitPlanet
+  case petitPlanetGlobal = "petitPlanet-global"
 
   var id: String { rawValue }
 
@@ -18,6 +20,7 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
     case .starRail, .starRailGlobal: "崩坏：星穹铁道"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "绝区零"
     case .honkaiImpact3, .honkaiImpact3Global: "崩坏 3"
+    case .petitPlanet, .petitPlanetGlobal: "星布谷地"
     }
   }
 
@@ -27,6 +30,7 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
     case .starRail, .starRailGlobal: "星"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "绝"
     case .honkaiImpact3, .honkaiImpact3Global: "崩"
+    case .petitPlanet, .petitPlanetGlobal: "谷"
     }
   }
 
@@ -36,15 +40,17 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
     case .starRail, .starRailGlobal: "星穹铁道"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "绝区零"
     case .honkaiImpact3, .honkaiImpact3Global: "崩坏 3"
+    case .petitPlanet, .petitPlanetGlobal: "星布谷地"
     }
   }
 
-  var artworkResourceName: String {
+  var artworkResourceName: String? {
     switch self {
     case .genshin, .genshinGlobal: "LauncherLandscape"
     case .starRail, .starRailGlobal: "StarRailLandscape"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "ZenlessLandscape"
     case .honkaiImpact3, .honkaiImpact3Global: "Honkai3Landscape"
+    case .petitPlanet, .petitPlanetGlobal: nil
     }
   }
 
@@ -54,6 +60,7 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
     case .starRail, .starRailGlobal: "登上星穹列车，穿越银河。"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "欢迎来到新艾利都。"
     case .honkaiImpact3, .honkaiImpact3Global: "为世界上所有的美好而战。"
+    case .petitPlanet, .petitPlanetGlobal: "在星海之间，照料自己的小小星球。"
     }
   }
 
@@ -63,6 +70,7 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
     case .starRail, .starRailGlobal: "sparkles"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "bolt.fill"
     case .honkaiImpact3, .honkaiImpact3Global: "flame.fill"
+    case .petitPlanet, .petitPlanetGlobal: "globe"
     }
   }
 
@@ -85,6 +93,8 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
       return games.appending(path: "ZenlessZoneZero", directoryHint: .isDirectory)
     case .honkaiImpact3, .honkaiImpact3Global:
       return games.appending(path: "HonkaiImpact3", directoryHint: .isDirectory)
+    case .petitPlanet, .petitPlanetGlobal:
+      return games.appending(path: "PetitPlanet", directoryHint: .isDirectory)
     }
   }
 
@@ -95,6 +105,7 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
     case .starRail, .starRailGlobal: ["StarRail.exe"]
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: ["ZenlessZoneZero.exe"]
     case .honkaiImpact3, .honkaiImpact3Global: ["BH3.exe", "bh3.exe"]
+    case .petitPlanet, .petitPlanetGlobal: ["PetitPlanet.exe"]
     }
   }
 
@@ -157,7 +168,7 @@ enum MiHoYoGame: String, CaseIterable, Identifiable, Sendable {
   }
 
   var legacyTrialDirectory: URL? {
-    guard region == .china, self != .genshin else { return nil }
+    guard [.starRail, .zenlessZoneZero, .honkaiImpact3].contains(self) else { return nil }
     return FileManager.default.homeDirectoryForCurrentUser
       .appending(path: "Games/MacGameBridge/Trials")
       .appending(path: defaultDirectory.lastPathComponent)

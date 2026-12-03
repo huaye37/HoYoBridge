@@ -90,9 +90,9 @@ struct OfficialGameMaintenanceTests {
     #expect(OfficialGameInstaller.directoryStatus(["gameBiz": "bh3_cn", "installPath": "", "status": "need_get_game"], biz: "hkrpg_cn", expected: path) == .unavailable)
   }
   @Test func playerDefaultsAreIndependentAndNotTrialDirectories() {
-    let games: [MiHoYoGame] = [.genshin, .starRail, .zenlessZoneZero, .honkaiImpact3]
+    let games = MiHoYoGame.navigationGames
     let root = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Games/HoYoBridge")
-    #expect(Set(games.map { $0.defaultDirectory.path }).count == 4)
+    #expect(Set(games.map { $0.defaultDirectory.path }).count == games.count)
     for game in games {
       #expect(game.defaultDirectory.deletingLastPathComponent().path == root.path)
       #expect(!game.defaultDirectory.pathComponents.contains("Trials"))

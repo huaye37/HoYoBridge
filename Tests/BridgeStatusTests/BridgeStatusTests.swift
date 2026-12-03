@@ -379,7 +379,7 @@ struct BridgeStatusTests {
     #expect(sample.processCount == 3)
   }
 
-  @Test("game library starts with the four configured CN games")
+  @Test("game library starts with the configured CN games")
   @MainActor
   func gameLibraryStartsWithGenshin() throws {
     let suite = "BridgeStatusTests.\(UUID().uuidString)"
@@ -389,7 +389,8 @@ struct BridgeStatusTests {
     let library = GameLibraryStore(defaults: defaults)
 
     #expect(library.games == GameLibraryItem.miHoYoCN)
-    #expect(library.games.map(\.isConfigured) == [true, true, true, true])
+    #expect(library.games.count == MiHoYoGame.navigationGames.count)
+    #expect(library.games.allSatisfy { $0.isConfigured })
   }
 
   @Test("installer parses bounded progress without exposing file names")

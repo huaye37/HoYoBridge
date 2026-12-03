@@ -22,11 +22,13 @@ struct LauncherArtworkView: View {
     case .starRail, .starRailGlobal: "StarRailOfficial"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "ZenlessOfficial"
     case .honkaiImpact3, .honkaiImpact3Global: "Honkai3Official"
+    case .petitPlanet, .petitPlanetGlobal: nil
     }
     if let official,
       let url = Self.artworkBundle.url(forResource: official, withExtension: "webp"),
       let image = NSImage(contentsOf: url) { return image }
-    for name in [game.artworkResourceName, "LauncherLandscape"] {
+    guard let bundled = game.artworkResourceName else { return nil }
+    for name in [bundled, "LauncherLandscape"] {
       if let url = Self.artworkBundle.url(forResource: name, withExtension: "png"),
         let image = NSImage(contentsOf: url) { return image }
     }

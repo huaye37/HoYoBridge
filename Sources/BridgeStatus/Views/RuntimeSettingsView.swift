@@ -18,7 +18,7 @@ struct RuntimeSettingsView: View {
           .font(.caption).foregroundStyle(.secondary)
       }
       Section("其他客户端") {
-        Text("绝区零、崩坏 3 及四款国际服：尚无已确认可游玩的具体版本记录。")
+        Text("绝区零、崩坏 3、星布谷地及各游戏国际服：尚无已确认可持续游玩的具体版本记录。")
           .font(.caption).foregroundStyle(.secondary)
       }
       Section("启动辅助") {

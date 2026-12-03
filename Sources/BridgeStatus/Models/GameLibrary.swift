@@ -5,6 +5,7 @@ enum GameCompatibilityProfile: String, Codable, Sendable {
   case starRailCN
   case zenlessZoneZeroCN
   case honkaiImpact3CN
+  case petitPlanetCN
   case genericCrossOverDXMT
   case unconfigured
 }
@@ -87,6 +88,8 @@ struct GameLibraryItem: Identifiable, Hashable, Codable, Sendable {
 
   static let miHoYoCN: [Self] = [
     .genshinCN, .starRailCN, .zenlessZoneZeroCN, .honkaiImpact3CN,
+    Self(id: "petitplanet-cn", title: MiHoYoGame.petitPlanet.title,
+      subtitle: "国服 · Mac 启动待实测", executablePath: nil, profile: .petitPlanetCN),
   ]
 }
 

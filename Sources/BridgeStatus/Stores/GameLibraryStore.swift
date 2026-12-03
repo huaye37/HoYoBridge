@@ -72,7 +72,5 @@ final class GameLibraryStore: ObservableObject {
     }
   }
 
-  private static let builtInProfiles: Set<GameCompatibilityProfile> = [
-    .genshinCN, .starRailCN, .zenlessZoneZeroCN, .honkaiImpact3CN,
-  ]
+  private static let builtInProfiles = Set(GameLibraryItem.miHoYoCN.map(\.profile))
 }

@@ -14,12 +14,14 @@
     { "id": "zzz-cn", "displayName": "绝区零 · 国服", "region": "CN" },
     { "id": "zzz-global", "displayName": "绝区零 · 国际服", "region": "GLOBAL" },
     { "id": "honkai3-cn", "displayName": "崩坏 3 · 国服", "region": "CN" },
-    { "id": "honkai3-global", "displayName": "崩坏 3 · 国际服（欧美）", "region": "GLOBAL-EU-US" }
+    { "id": "honkai3-global", "displayName": "崩坏 3 · 国际服（欧美）", "region": "GLOBAL-EU-US" },
+    { "id": "petitplanet-cn", "displayName": "星布谷地 · 国服", "region": "CN" },
+    { "id": "petitplanet-global", "displayName": "星布谷地 · 国际服", "region": "GLOBAL" }
   ],
-  "issuedAt": "2026-12-01T16:00:00Z",
+  "issuedAt": "2026-12-03T16:00:00Z",
   "minimumClientVersion": "0.1.0",
   "profiles": [],
-  "revision": 2,
+  "revision": 3,
   "revocations": {
     "profileIDs": [],
     "runtimeIDs": []
