@@ -4,15 +4,19 @@ import Combine
 
 @MainActor
 final class MiHoYoGameLaunchService: ObservableObject {
-  static let secondPlanet = MiHoYoGameLaunchService(isSecondPlanet: true)
-  private let isSecondPlanet: Bool
+  static let secondaryInstance = MiHoYoGameLaunchService(isSecondary: true)
+  private let isSecondary: Bool
   private let resourceURL: URL?
+  private let clientDefaults: UserDefaults
+  private let clientStorage: URL
   private var runningPlan: MiHoYoLaunchPlan?
   var occupied: Bool { state == .running || state.isBusy }
   @Published private(set) var state: GameLaunchState = .ready
   @Published private(set) var activeGame: MiHoYoGame?
   @Published private(set) var stateGame: MiHoYoGame?
   @Published private(set) var latestLogURL: URL?
+  @Published private(set) var copyPercent: Int?
+  private var launchID = UUID()
 
   private var gameProcess: Process?
   private var helperProcess: Process?
@@ -22,30 +26,36 @@ final class MiHoYoGameLaunchService: ObservableObject {
   private let genshin = GameLaunchService()
   private var subscriptions = Set<AnyCancellable>()
 
-  init(isSecondPlanet: Bool = false, resourceURL: URL? = Bundle.main.resourceURL) {
-    self.isSecondPlanet = isSecondPlanet
+  init(isSecondary: Bool = false, resourceURL: URL? = Bundle.main.resourceURL,
+    defaults: UserDefaults = .standard, clientStorage: URL = GameRuntimePaths.userStorageRoot) {
+    self.isSecondary = isSecondary
     self.resourceURL = resourceURL
+    self.clientDefaults = defaults
+    self.clientStorage = clientStorage
     genshin.$state.sink { [weak self] state in
-      guard let self, self.stateGame == .genshin else { return }
+      guard let self, !self.isSecondary, self.stateGame == .genshin else { return }
       self.state = state
       self.activeGame = state == .running ? .genshin : nil
     }.store(in: &subscriptions)
     genshin.$latestLogURL.sink { [weak self] url in
-      guard self?.stateGame == .genshin else { return }
-      self?.latestLogURL = url
+      guard let self, !self.isSecondary, self.stateGame == .genshin else { return }
+      self.latestLogURL = url
     }.store(in: &subscriptions)
   }
 
   func launch(_ game: MiHoYoGame) {
-    guard !isSecondPlanet || game == .petitPlanet else { return }
+    guard !isSecondary || SecondaryClientCopy.supports(game) else { return }
     guard launchTask == nil, gameProcess?.isRunning != true, !state.isBusy, state != .running else { return }
     stateGame = game
+    let generation = UUID()
+    launchID = generation
+    copyPercent = nil
     guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game) else {
       state = .unavailable("当前客户端有未完成的下载或维护任务，请完成后再启动。")
       return
     }
     let executable: URL
-    do { executable = try game.launchExecutable() }
+    do { executable = try game.launchExecutable(defaults: clientDefaults) }
     catch {
       state = .unavailable(error.localizedDescription)
       return
@@ -55,28 +65,42 @@ final class MiHoYoGameLaunchService: ObservableObject {
       guard let self else { return }
       defer { launchTask = nil }
       do {
-        if game == .genshin { try await SharedRuntimePreparation.ensureReady() }
+        if game == .genshin && !isSecondary {
+          do { try await SharedRuntimePreparation.ensureReady() }
+          catch let error as RuntimePreflightFailure where error.check == .init(component: .dxmt, status: .mismatch) {
+            _ = try await IsolatedWine.shared.prepare(.client(.genshin))
+            // Recheck the original installation. Any other damage still blocks launch.
+            _ = try GameRuntimePaths.resolveRuntime(allowIsolatedGenshinRuntime: true)
+          }
+        }
         else { _ = try await IsolatedWine.shared.prepare(.client(game)) }
         try Task.checkCancellation()
         guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game),
-          try game.launchExecutable() == executable else {
+          try game.launchExecutable(defaults: clientDefaults) == executable else {
           throw GameLaunchLocationError(reason: "准备期间安装目录或维护状态发生变化，未启动游戏。请重新检查后再启动。")
         }
-        if game == .genshin {
+        if game == .genshin && !isSecondary {
           genshin.launchGenshin(preferences: .load(), gameDirectory: executable.deletingLastPathComponent())
           return
         }
-        let second = isSecondPlanet
+        let second = isSecondary
         let resources = resourceURL
+        let storage = clientStorage
+        let report: @Sendable (Int) -> Void = { [weak self] percent in
+          Task { @MainActor in
+            guard let self, self.launchID == generation, self.state == .preparing else { return }
+            self.copyPercent = max(self.copyPercent ?? 0, percent)
+          }
+        }
         let preparation = Task.detached(priority: .userInitiated) {
-          let path = second ? try PlanetSecondCopy.prepare(source: executable.deletingLastPathComponent()) : executable
-          let plan = try MiHoYoLaunchPlan.resolve(game: game, executable: path, resourceURL: resources, secondPlanet: second)
+          let path = second ? try SecondaryClientCopy.prepare(source: executable.deletingLastPathComponent(), game: game, storage: storage, progress: report) : executable
+          let plan = try MiHoYoLaunchPlan.resolve(game: game, executable: path, resourceURL: resources, secondaryInstance: second, storage: storage)
           try await plan.prepareIfNeeded()
           return plan
         }
         let plan = try await withTaskCancellationHandler { try await preparation.value } onCancel: { preparation.cancel() }
         try Task.checkCancellation()
-        guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game), try game.launchExecutable() == executable
+        guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game), try game.launchExecutable(defaults: clientDefaults) == executable
         else { throw GameLaunchLocationError(reason: "客户端或维护状态已变化，请稍后重试。") }
         if game == .starRail {
           try await StarRailStartupHelper.activate()
@@ -99,7 +123,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
       state = .stopping
       return
     }
-    if stateGame == .genshin {
+    if stateGame == .genshin && !isSecondary {
       genshin.stopGame()
       return
     }
@@ -362,8 +386,8 @@ struct MiHoYoLaunchPlan {
   }
 
   static func resolve(game: MiHoYoGame, executable: URL, resourceURL: URL? = Bundle.main.resourceURL,
-    secondPlanet: Bool = false) throws -> Self {
-    guard game != .genshin, !secondPlanet || game == .petitPlanet else { throw MiHoYoLaunchError.unsupportedProfile }
+    secondaryInstance: Bool = false, storage: URL = GameRuntimePaths.userStorageRoot) throws -> Self {
+    guard (game != .genshin || secondaryInstance), !secondaryInstance || SecondaryClientCopy.supports(game) else { throw MiHoYoLaunchError.unsupportedProfile }
     if game == .starRail,
       let project = locateProjectRoot(),
       let plan = starRailDevelopmentPlan(project: project, executable: executable)
@@ -375,7 +399,8 @@ struct MiHoYoLaunchPlan {
     }
 
     let generic = try CustomGameLaunchPlan.make(
-      gameID: secondPlanet ? "petitPlanet-slot2" : game.rawValue, executablePath: executable.path, isolatedRoot: try WineOwner.client(game).checkedRoot())
+      gameID: game.rawValue + (secondaryInstance ? "-slot2" : ""), executablePath: executable.path, storageRoot: storage,
+      isolatedRoot: try WineOwner.client(game).checkedRoot())
     guard let window = NativeGameWindowSupport.resolve(resourceURL: resourceURL) else { throw MiHoYoLaunchError.runtimeAssetsMissing }
     if game.baseGame == .petitPlanet {
       var environment = ProcessInfo.processInfo.environment

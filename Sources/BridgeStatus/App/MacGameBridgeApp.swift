@@ -14,11 +14,11 @@ struct MacGameBridgeApp: App {
       .frame(minWidth: 720, minHeight: 560)
       .task {
         LauncherUpdateService.shared.isBusy = {
-          miHoYoLauncher.occupied || MiHoYoGameLaunchService.secondPlanet.occupied
+          miHoYoLauncher.occupied || MiHoYoGameLaunchService.secondaryInstance.occupied
             || OfficialGameInstaller.shared.isOccupied
         }
         LauncherUpdateService.shared.prepareForInstallation = {
-          guard !miHoYoLauncher.occupied, !MiHoYoGameLaunchService.secondPlanet.occupied else { return false }
+          guard !miHoYoLauncher.occupied, !MiHoYoGameLaunchService.secondaryInstance.occupied else { return false }
           return try await OfficialGameInstaller.preparePausedDownloadsForLauncherUpdate()
         }
         LauncherUpdateService.shared.start()

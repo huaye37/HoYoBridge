@@ -23,7 +23,7 @@ struct NativeGameWindowSupport {
     case .starRail, .starRailGlobal: "Honkai: Star Rail"
     case .zenlessZoneZero, .zenlessZoneZeroGlobal: "绝区零|ZenlessZoneZero|Zenless Zone Zero"
     case .honkaiImpact3, .honkaiImpact3Global: "崩坏3|崩坏 3|Honkai Impact 3rd"
-    case .petitPlanet, .petitPlanetGlobal: "星布谷地|Petit Planet"
+    case .petitPlanet, .petitPlanetGlobal: "星布谷地|Petit Planet|PetitPlanet"
     }
   }
 
@@ -73,14 +73,17 @@ struct NativeGameWindowSupport {
 final class DeferredWindowHelper {
   private var task: Task<Void, Never>?
 
+  @discardableResult
   func schedule(delay: Duration, isCurrent: @escaping @MainActor () -> Bool,
-    start: @escaping @MainActor () -> Void) {
+    start: @escaping @MainActor () -> Void) -> Task<Void, Never> {
     cancel()
-    task = Task {
+    let pending = Task {
       do { try await Task.sleep(for: delay) } catch { return }
       guard !Task.isCancelled, isCurrent() else { return }
       start()
     }
+    task = pending
+    return pending
   }
 
   func cancel() { task?.cancel(); task = nil }

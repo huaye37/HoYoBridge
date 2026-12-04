@@ -47,7 +47,7 @@ struct GameClientConfiguration {
     }
     var result = Self()
     var seen = Set<String>()
-    var planetBiz: String?
+    var officialHint: String?
     var channel: String?, subchannel: String?, cps: String?
     for raw in text.split(whereSeparator: \.isNewline) {
       let line = raw.trimmingCharacters(in: .whitespaces)
@@ -65,10 +65,12 @@ struct GameClientConfiguration {
       case "sub_channel": subchannel = value
       case "cps": cps = value
       case "uapc":
-        // 1.0.0 writes no game_biz. Only accept the observed single-game layout,
+        // Some official installs omit game_biz. Only accept the observed single-game layout,
         // not a substring, unknown channel, or a dictionary claiming multiple games.
         if let entries = try? JSONDecoder().decode([String: [String: String]].self, from: Data(value.utf8)),
-          Set(entries.keys) == ["hyg_cn", "hyp"], entries["hyg_cn"]?["uapc"] != nil { planetBiz = "hyg_cn" }
+          let key = entries.keys.first(where: { $0 != "hyp" }),
+          ["hyg_cn","hk4e_cn","bh3_cn","nap_cn","hyg_global","bh3_global"].contains(key),
+          Set(entries.keys) == [key, "hyp"], entries[key]?["uapc"] != nil { officialHint = key }
       case "game_biz":
         guard !value.isEmpty else { return .invalid }
         result.biz = value
@@ -76,9 +78,20 @@ struct GameClientConfiguration {
       default: result.package = value
       }
     }
-    if let planetBiz, channel == "1", subchannel == "1", cps == "hyp_mihoyo" {
-      guard result.biz == nil || result.biz == planetBiz else { return .invalid }
-      result.biz = planetBiz
+    if let officialHint, channel == "1",
+      officialHint.hasSuffix("_global") ? (subchannel == "0" && cps == "hyp_hoyoverse") : (subchannel == "1" && cps == "hyp_mihoyo") {
+      guard result.biz == nil || result.biz == officialHint else { return .invalid }
+      result.biz = officialHint
+    }
+    if result.biz == "bh3_global" {
+      switch smallText(at: directory.appending(path: "pkg_area_name")) {
+      case .absent: break
+      case .invalid: return .invalid
+      case .value(let text):
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, result.package == nil || result.package == name else { return .invalid }
+        result.package = name
+      }
     }
     return .value(result)
   }

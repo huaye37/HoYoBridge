@@ -83,7 +83,7 @@ struct GameRuntimePaths: Equatable, Sendable {
       bundleURL: bundleURL,
       currentDirectory: currentDirectory,
       userStorageRoot: userStorageRoot,
-      configuredGameRoot: configuredGameRoot
+      configuredGameRoot: configuredGameRoot, allowIsolatedGenshinRuntime: true
     )
     let game = paths.gameExecutable.deletingLastPathComponent()
     if let issue = GameClientDirectoryPolicy.issue(for: game, client: .genshin,
@@ -109,16 +109,30 @@ struct GameRuntimePaths: Equatable, Sendable {
     bundleURL: URL = Bundle.main.bundleURL,
     currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
     userStorageRoot: URL = GameRuntimePaths.userStorageRoot,
-    configuredGameRoot: URL? = GameInstallLocationPreference.load()
+    configuredGameRoot: URL? = GameInstallLocationPreference.load(),
+    allowIsolatedGenshinRuntime: Bool = false
   ) throws -> Self {
     let candidate = runtimeCandidate(environment: environment, bundleURL: bundleURL,
       currentDirectory: currentDirectory, userStorageRoot: userStorageRoot, configuredGameRoot: configuredGameRoot)
     if candidate.isAbsent { throw GameRuntimePathError.runtimeNotFound }
-    if let failed = RuntimeComponentPreflight.inspect(candidate.paths, managed: candidate.managed, verifyDigests: false)
-      .first(where: { $0.status.blocksUse }) {
+    let blocked = RuntimeComponentPreflight.inspect(candidate.paths, managed: candidate.managed, verifyDigests: false)
+      .filter { $0.status.blocksUse }
+    if let failed = blocked.first {
+      // Some older installations carry a different DXMT member. Only substitute a
+      // fully verified runtime, never the player's prefix, directory or receipt.
+      if allowIsolatedGenshinRuntime, candidate.managed, Self.onlyDXMTMismatch(blocked),
+        let isolated = try? WineOwner.client(.genshin).checkedRoot(under: userStorageRoot, verifyDigests: true),
+        Self.onlyDXMTMismatch(RuntimeComponentPreflight.inspect(candidate.paths, managed: true, verifyDigests: true)) {
+        return Self(projectRoot: candidate.paths.projectRoot, runtimeRoot: isolated, prefix: candidate.paths.prefix,
+          gameExecutable: candidate.paths.gameExecutable)
+      }
       throw RuntimePreflightFailure(check: failed)
     }
     return candidate.paths
+  }
+
+  static func onlyDXMTMismatch(_ checks: [RuntimeComponentCheck]) -> Bool {
+    checks.filter { $0.status.blocksUse } == [.init(component: .dxmt, status: .mismatch)]
   }
 
   struct Candidate {

@@ -74,7 +74,7 @@ private struct MiHoYoGameDetailView: View {
   @ObservedObject private var officialInstaller: OfficialGameInstaller
   let game: MiHoYoGame
   @ObservedObject var launcher: MiHoYoGameLaunchService
-  @ObservedObject private var secondPlanet = MiHoYoGameLaunchService.secondPlanet
+  @ObservedObject private var secondaryInstance = MiHoYoGameLaunchService.secondaryInstance
   @State private var confirmSecond = false
   @Binding var selection: MiHoYoGame
   init(game: MiHoYoGame, launcher: MiHoYoGameLaunchService, selection: Binding<MiHoYoGame>) {
@@ -148,10 +148,12 @@ private struct MiHoYoGameDetailView: View {
             .foregroundStyle(.orange)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        if game == .petitPlanet {
-          switch secondPlanet.state {
+        if secondaryInstance.stateGame == game {
+          switch secondaryInstance.state {
           case .running: Text("第二客户端运行中").foregroundStyle(.white)
-          case .preparing: Text("正在准备第二客户端…").foregroundStyle(.white)
+          case .preparing:
+            Text(secondaryInstance.copyPercent.map { $0 < 100 ? "正在复制第二客户端：\($0)%" : "正在准备启动第二客户端…" } ?? "正在准备第二客户端…")
+              .foregroundStyle(.white)
           case .stopping: Text("正在退出第二客户端…").foregroundStyle(.white)
           case .failed(let reason), .unavailable(let reason): Text("第二客户端：" + reason).foregroundStyle(.orange)
           default: EmptyView()
@@ -224,13 +226,15 @@ private struct MiHoYoGameDetailView: View {
               .disabled(officialInstaller.isOccupied || launcher.state.isBusy || launcher.state == .running)
           }
           Menu {
-            if game == .petitPlanet, isInstalled {
-              if secondPlanet.occupied {
-                Button("退出第二客户端") { secondPlanet.stop() }
-                  .disabled(secondPlanet.state == .stopping)
+            if SecondaryClientCopy.supports(game), isInstalled {
+              if secondaryInstance.occupied && secondaryInstance.stateGame == game {
+                Button(secondaryInstance.state == .preparing ? "取消准备第二客户端" : "退出第二客户端") { secondaryInstance.stop() }
+                  .disabled(secondaryInstance.state == .stopping)
+              } else if secondaryInstance.occupied, let owner = secondaryInstance.stateGame {
+                Text("第二客户端由\(owner.clientTitle)使用")
               } else {
                 Button("打开第二客户端…") { confirmSecond = true }
-                  .disabled(officialInstaller.blocksLaunch(for: game) || officialInstaller.isOccupied)
+                  .disabled(secondaryInstance.occupied || officialInstaller.blocksLaunch(for: game) || officialInstaller.isOccupied)
               }
               Divider()
             }
@@ -322,11 +326,11 @@ private struct MiHoYoGameDetailView: View {
     .sheet(isPresented: $showMigration) {
       GameMigrationView(game: game, installer: officialInstaller, launcher: launcher)
     }
-    .alert("打开第二个星布谷地国服客户端？", isPresented: $confirmSecond) {
+    .alert("打开第二个\(game.clientTitle)客户端？", isPresented: $confirmSecond) {
       Button("取消", role: .cancel) {}
-      Button("打开第二客户端") { secondPlanet.launch(.petitPlanet) }
+      Button("打开第二客户端") { secondaryInstance.launch(game) }
     } message: {
-      Text("首次使用会在本机创建独立游戏副本，最多需要额外一套游戏的空间。第二窗口单独登录，关闭它不会关闭主窗口。")
+      Text("首次使用会在本机创建独立副本。\(diskUsage.map { "当前游戏占用约 " + StatusFormatting.bytes($0.bytes) + "。" } ?? "")从 NAS 或其他磁盘复制需预留一套游戏的空间。第二窗口单独登录，退出它不会关闭主窗口。")
     }
     .alert("取消下载并清理\(game.clientTitle)？", isPresented: $showDiscardConfirmation) {
       Button("保留下载", role: .cancel) {}
@@ -378,7 +382,7 @@ private struct MiHoYoGameDetailView: View {
       && !launcher.occupied && !secondBlocksMaintenance
   }
 
-  private var secondBlocksMaintenance: Bool { game == .petitPlanet && secondPlanet.occupied }
+  private var secondBlocksMaintenance: Bool { secondaryInstance.stateGame == game && secondaryInstance.occupied }
 
   private var installationDirectory: URL? {
     if let path = UserDefaults.standard.string(forKey: "games.\(game.rawValue).pendingInstall") {

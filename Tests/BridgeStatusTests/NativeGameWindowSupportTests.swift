@@ -11,16 +11,15 @@ struct NativeGameWindowSupportTests {
   @Test @MainActor func deferredWatcherHonorsCancellationAndLaunchIdentity() async throws {
     let scheduler = DeferredWindowHelper()
     var starts = 0
-    scheduler.schedule(delay: .milliseconds(10), isCurrent: { true }, start: { starts += 1 })
+    let cancelled = scheduler.schedule(delay: .milliseconds(10), isCurrent: { true }, start: { starts += 1 })
     scheduler.cancel()
-    try await Task.sleep(for: .milliseconds(30))
+    await cancelled.value
     #expect(starts == 0)
-    scheduler.schedule(delay: .milliseconds(10), isCurrent: { false }, start: { starts += 1 })
-    try await Task.sleep(for: .milliseconds(30))
+    await scheduler.schedule(delay: .milliseconds(10), isCurrent: { false }, start: { starts += 1 }).value
     #expect(starts == 0)
-    scheduler.schedule(delay: .milliseconds(10), isCurrent: { true }, start: { starts += 100 })
-    scheduler.schedule(delay: .milliseconds(10), isCurrent: { true }, start: { starts += 1 })
-    try await Task.sleep(for: .milliseconds(50))
+    let replaced = scheduler.schedule(delay: .milliseconds(10), isCurrent: { true }, start: { starts += 100 })
+    await scheduler.schedule(delay: .milliseconds(10), isCurrent: { true }, start: { starts += 1 }).value
+    await replaced.value
     #expect(starts == 1)
   }
   @Test(arguments: MiHoYoGame.allCases)
