@@ -4,6 +4,11 @@ import Combine
 
 @MainActor
 final class MiHoYoGameLaunchService: ObservableObject {
+  static let secondPlanet = MiHoYoGameLaunchService(isSecondPlanet: true)
+  private let isSecondPlanet: Bool
+  private let resourceURL: URL?
+  private var runningPlan: MiHoYoLaunchPlan?
+  var occupied: Bool { state == .running || state.isBusy }
   @Published private(set) var state: GameLaunchState = .ready
   @Published private(set) var activeGame: MiHoYoGame?
   @Published private(set) var stateGame: MiHoYoGame?
@@ -17,7 +22,9 @@ final class MiHoYoGameLaunchService: ObservableObject {
   private let genshin = GameLaunchService()
   private var subscriptions = Set<AnyCancellable>()
 
-  init() {
+  init(isSecondPlanet: Bool = false, resourceURL: URL? = Bundle.main.resourceURL) {
+    self.isSecondPlanet = isSecondPlanet
+    self.resourceURL = resourceURL
     genshin.$state.sink { [weak self] state in
       guard let self, self.stateGame == .genshin else { return }
       self.state = state
@@ -30,6 +37,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
   }
 
   func launch(_ game: MiHoYoGame) {
+    guard !isSecondPlanet || game == .petitPlanet else { return }
     guard launchTask == nil, gameProcess?.isRunning != true, !state.isBusy, state != .running else { return }
     stateGame = game
     guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game) else {
@@ -58,11 +66,18 @@ final class MiHoYoGameLaunchService: ObservableObject {
           genshin.launchGenshin(preferences: .load(), gameDirectory: executable.deletingLastPathComponent())
           return
         }
-        let plan = try MiHoYoLaunchPlan.resolve(game: game, executable: executable)
-        try await Task.detached(priority: .userInitiated) {
+        let second = isSecondPlanet
+        let resources = resourceURL
+        let preparation = Task.detached(priority: .userInitiated) {
+          let path = second ? try PlanetSecondCopy.prepare(source: executable.deletingLastPathComponent()) : executable
+          let plan = try MiHoYoLaunchPlan.resolve(game: game, executable: path, resourceURL: resources, secondPlanet: second)
           try await plan.prepareIfNeeded()
-        }.value
+          return plan
+        }
+        let plan = try await withTaskCancellationHandler { try await preparation.value } onCancel: { preparation.cancel() }
         try Task.checkCancellation()
+        guard !OfficialGameInstaller.service(for: game).blocksLaunch(for: game), try game.launchExecutable() == executable
+        else { throw GameLaunchLocationError(reason: "客户端或维护状态已变化，请稍后重试。") }
         if game == .starRail {
           try await StarRailStartupHelper.activate()
         }
@@ -92,9 +107,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
     helperProcess?.terminate()
     gameProcess?.terminate()
     state = .stopping
-    guard let game = activeGame,
-      let executable = game.executableURL,
-      let plan = try? MiHoYoLaunchPlan.resolve(game: game, executable: executable)
+    guard let plan = runningPlan
     else {
       finish()
       return
@@ -201,6 +214,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
     try launched.run()
     started = true
     gameProcess = launched
+    runningPlan = plan
     logHandle = handle
     latestLogURL = logURL
     activeGame = plan.game
@@ -223,7 +237,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
         }
       })
     }
-    if preferences.hideAfterLaunch { NSApp.hide(nil) }
+    if preferences.hideAfterLaunch { NSApp?.hide(nil) }
 
     Task { [weak self, weak launched] in
       guard let launched else { return }
@@ -239,6 +253,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
     helperProcess?.terminate()
     helperProcess = nil
     gameProcess = nil
+    runningPlan = nil
     try? logHandle?.close()
     logHandle = nil
     activeGame = nil
@@ -346,8 +361,9 @@ struct MiHoYoLaunchPlan {
     guard process.terminationStatus == 0 else { throw MiHoYoLaunchError.prefixPreparationFailed }
   }
 
-  static func resolve(game: MiHoYoGame, executable: URL) throws -> Self {
-    guard game != .genshin else { throw MiHoYoLaunchError.unsupportedProfile }
+  static func resolve(game: MiHoYoGame, executable: URL, resourceURL: URL? = Bundle.main.resourceURL,
+    secondPlanet: Bool = false) throws -> Self {
+    guard game != .genshin, !secondPlanet || game == .petitPlanet else { throw MiHoYoLaunchError.unsupportedProfile }
     if game == .starRail,
       let project = locateProjectRoot(),
       let plan = starRailDevelopmentPlan(project: project, executable: executable)
@@ -359,7 +375,8 @@ struct MiHoYoLaunchPlan {
     }
 
     let generic = try CustomGameLaunchPlan.make(
-      gameID: game.rawValue, executablePath: executable.path, isolatedRoot: try WineOwner.client(game).checkedRoot())
+      gameID: secondPlanet ? "petitPlanet-slot2" : game.rawValue, executablePath: executable.path, isolatedRoot: try WineOwner.client(game).checkedRoot())
+    guard let window = NativeGameWindowSupport.resolve(resourceURL: resourceURL) else { throw MiHoYoLaunchError.runtimeAssetsMissing }
     if game.baseGame == .petitPlanet {
       var environment = ProcessInfo.processInfo.environment
       environment["WINEPREFIX"] = generic.prefix.path
@@ -368,13 +385,13 @@ struct MiHoYoLaunchPlan {
         environment["LANG"] = "zh_CN.UTF-8"
         environment["LC_ALL"] = "zh_CN.UTF-8"
       }
+      window.apply(to: &environment, game: game)
       return Self(game: game, wine: generic.wine, prefix: generic.prefix, executable: executable,
         arguments: [executable.path, "-screen-fullscreen", "0"], environment: environment,
-        diagnosticsDirectory: generic.diagnosticsDirectory, dispatchScript: nil, windowHelperArguments: nil,
-        profileName: "petitplanet-direct-cx11-dxmt080-r1")
+        diagnosticsDirectory: generic.diagnosticsDirectory, dispatchScript: nil, windowHelperArguments: window.arguments(for: game),
+        profileName: "petitplanet-direct-native-window-r2")
     }
     let steam = "C:\\windows\\system32\\steam.exe"
-    guard let window = NativeGameWindowSupport.resolve() else { throw MiHoYoLaunchError.runtimeAssetsMissing }
     var environment = generic.environment
     Self.applyStartupCompatibility(for: game, to: &environment)
     window.apply(to: &environment, game: game)

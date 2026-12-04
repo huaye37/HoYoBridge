@@ -184,11 +184,20 @@ static void MGBObserve(NSWindow *window) {
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
     NSArray *names=@[NSWindowWillEnterFullScreenNotification, NSWindowDidEnterFullScreenNotification,
                      NSWindowWillExitFullScreenNotification, NSWindowDidExitFullScreenNotification,
-                     NSWindowDidResizeNotification, NSWindowDidMoveNotification];
+                     NSWindowDidResizeNotification, NSWindowDidMoveNotification,
+                     NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification];
+    NSTimeInterval observedAt=NSProcessInfo.processInfo.systemUptime;
+    fprintf(stderr,"MGB_INPUT mac_t=0 key=%d app_active=%d\n",(int)window.keyWindow,(int)NSApp.active);
     for (NSNotificationName name in names) {
         id token=[center addObserverForName:name object:window queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             NSWindow *w=weakWindow; MGBWindowState *s=weakState;
             if (!w || !s || s.updating) return;
+            if ([note.name isEqual:NSWindowDidBecomeKeyNotification] || [note.name isEqual:NSWindowDidResignKeyNotification]) {
+                NSTimeInterval elapsed=NSProcessInfo.processInfo.systemUptime-observedAt;
+                if (elapsed<=180) fprintf(stderr,"MGB_INPUT mac_t=%.1f key=%d app_active=%d\n",
+                    elapsed,(int)w.keyWindow,(int)NSApp.active);
+                return;
+            }
             if ([note.name isEqual:NSWindowWillEnterFullScreenNotification]) {
                 s.savedFrame=w.frame; s.transitioning=YES;
             } else if ([note.name isEqual:NSWindowDidEnterFullScreenNotification]) {
@@ -223,7 +232,7 @@ static void MGBObserve(NSWindow *window) {
                     CGFloat height=NSHeight(controls.frame);
                     CGFloat menuHeight=NSApp.mainMenu.menuBarHeight;
                     BOOL reveal=MGBHoverControls(&hover,screen.frame,mouse,menuHeight,height,
-                        game.onActiveSpace,NSProcessInfo.processInfo.systemUptime);
+                        game.onActiveSpace && NSApp.active && game.keyWindow,NSProcessInfo.processInfo.systemUptime);
                     if (reveal) {
                         NSPoint origin=NSMakePoint(NSMinX(screen.frame),NSMaxY(screen.frame)-menuHeight-height);
                         [controls orderWindow:NSWindowAbove relativeTo:game.windowNumber];
