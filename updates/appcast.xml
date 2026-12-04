@@ -4,39 +4,35 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.21</title>
-            <pubDate>Fri, 04 Dec 2026 07:45:18 +0800</pubDate>
-            <sparkle:version>0.1.21</sparkle:version>
-            <sparkle:shortVersionString>0.1.21</sparkle:shortVersionString>
+            <title>0.1.22</title>
+            <pubDate>Fri, 04 Dec 2026 08:27:40 +0800</pubDate>
+            <sparkle:version>0.1.22</sparkle:version>
+            <sparkle:shortVersionString>0.1.22</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.21
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.22
 
-发布日期：2026 年 12 月 4 日
+## 新增与改进
 
-## 新增与修复
-
-- 修复星布谷地国服明明已安装，定位时仍提示无法确认区服的问题。现在可以直接读取国服 1.0.0 官服目录，不必另开米哈游启动器；不能把该目录定位为国际服。
-- 星布谷地直接启动原版 PC 游戏，国服默认向程序报告简体中文。不覆盖玩家已保存的文字或语音设置。
-- 下载服务不再借用原神国服的图形环境。其他游戏客户端按需准备自己的 Wine、DXMT；已有游戏和账号目录保持不动，无需手工替换组件。
+- 星布谷地国服游戏页新增「… → 打开第二客户端」。首次准备独立游戏副本和登录环境，不复制主窗口账号。支持单独退出第二客户端；准备或运行期间不会直接安装启动器更新。
+- 星布谷地保留直启，接入其他游戏使用的原生窗口、缩放和绿钮全屏。全屏顶栏仅在游戏处于前台且主窗口获得焦点时显示。
+- 针对进入游戏后偶发指针消失，启动日志增加限时的窗口焦点、系统光标和限位状态变化，不记录输入内容或位置。未强制显示或解锁鼠标。
 
 ## 升级方式
 
-- 在「设置 → 应用更新 → 检查更新」安装，或从 Release 下载轻量 ZIP。当前游戏不需要立即退出；等方便时再更新星桥并重新启动游戏。已有国服无需重装。
-- Apple Silicon、macOS 26 或更新版本；应用为 ad-hoc 签名，未经 Apple 公证。
+- 「设置 → 应用更新 → 检查更新」，或下载本页轻量 ZIP。无需重下主游戏。Apple Silicon、macOS 26 或更新版本；应用为 ad-hoc 签名，未公证。
 
 ## 验证与已知问题
 
-- 星布谷地国服 1.0.0 已完整下载、通过官方引擎校验；在 Apple M5 Pro、macOS 27.3、CrossOver 11.0-1 和 DXMT 0.80 上已直接打开至米哈游登录界面。
-- 已用真实游戏目录验证定位、独立组件准备和启动参数。中文环境下 Windows 界面语言返回简体中文；未逐屏验收游戏翻译，不把语音包当成界面语言。
-- 国际服、开服后持续游玩及性能没有同等实测。其他游戏未在本轮重新做端到端验收。
+- 国服 1.0.0 在 Apple M5 Pro、macOS 27.3、CrossOver 11.0-1 + DXMT 0.80 上已观察到双窗口，验证第二客户端独立启动、绑定与退出。国服真窗口缩放、绿钮全屏及退回窗口已验证。国际服未做相同实测；没有同账号双在线、双游戏性能或长期游玩结论。
+- 实际窗口大小可能在客户端启动后再次被调整；尚未捕获星铁或星布谷地报告的鼠标消失瞬间。若菜单里指针也消失，可先切换应用再返回，然后查看启动日志。
 
-[查看 v0.1.20 → v0.1.21 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.20...v0.1.21)
+[查看 v0.1.21 → v0.1.22 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.21...v0.1.22)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.21/HoYoBridge-macOS-arm64.zip" length="8684928" type="application/octet-stream" sparkle:edSignature="VL+bvMtjGXXxoXeMbNwYMw9M8vWrl1xd4dW6nYZtJgzYz0eM4ZynqiBUSTx4EUdsRT6j83Ai+MlGE+m0wojOBw=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.22/HoYoBridge-macOS-arm64.zip" length="8697636" type="application/octet-stream" sparkle:edSignature="OfSj4vLVZwza7QwwX3chsytWUpw7Vq+jljd0xRptctjaIlgR2SQOagjEvpexpBIPn3cEQY95oB0mRYO3SDpgAg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 9dnZzxNxDfae4zeAjgISsTGb+wc42huhDElDPC9+o1VkVZUbxYEXG+68TmeMllpoYHtf/SP9BP4iawfzYWNuBQ==
-length: 2794
+edSignature: 46tjRd0AedLFQvAgMteYU1FhhsQYvn36V81thSEOsCF6coBqjA6fn1k+Z0ZeHKWvwQZcVKbh1MyT5BIyVKWFBQ==
+length: 2732
 -->
