@@ -5,9 +5,8 @@ struct NativeGameWindowSupport {
   let helper: URL
 
   static func helperDelay(for game: MiHoYoGame) -> Duration {
-    // ZZZ 3.3 reproducibly crashes during protection initialization when the Win32
-    // window watcher starts first. The native AppKit adapter remains active immediately.
-    game.baseGame == .zenlessZoneZero ? .seconds(32) : .zero
+    // Keep the native adapter active, but let the client own the new Wine session first.
+    GameStartupReadiness.requiresFreshServer(for: game) ? .seconds(32) : .zero
   }
 
   static func resolve(resourceURL: URL? = Bundle.main.resourceURL) -> Self? {

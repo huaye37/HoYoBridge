@@ -4,8 +4,8 @@ import Testing
 
 struct GameStartupCompatibilityTests {
   @Test(arguments: MiHoYoGame.allCases)
-  func freshServerRequirementIsLimitedToZenless(_ game: MiHoYoGame) {
-    #expect(GameStartupReadiness.requiresFreshServer(for: game) == (game.baseGame == .zenlessZoneZero))
+  func freshServerOnlyForTestedClients(_ game: MiHoYoGame) {
+    #expect(GameStartupReadiness.requiresFreshServer(for: game) == [.zenlessZoneZero, .zenlessZoneZeroGlobal, .petitPlanet].contains(game))
   }
 
   @Test func prefixWaiterFailsOnErrorOrTimeoutAndHonorsCancellation() async throws {

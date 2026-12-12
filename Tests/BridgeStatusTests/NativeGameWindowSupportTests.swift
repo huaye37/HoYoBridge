@@ -4,8 +4,9 @@ import Testing
 
 struct NativeGameWindowSupportTests {
   @Test(arguments: MiHoYoGame.allCases)
-  func onlyZenlessDefersWindowWatcher(_ game: MiHoYoGame) {
-    #expect(NativeGameWindowSupport.helperDelay(for: game) == (game.baseGame == .zenlessZoneZero ? .seconds(32) : .zero))
+  func onlyVerifiedClientsDeferWindowWatcher(_ game: MiHoYoGame) {
+    let deferred = [.zenlessZoneZero, .zenlessZoneZeroGlobal, .petitPlanet].contains(game)
+    #expect(NativeGameWindowSupport.helperDelay(for: game) == (deferred ? .seconds(32) : .zero))
   }
 
   @Test @MainActor func deferredWatcherHonorsCancellationAndLaunchIdentity() async throws {

@@ -50,7 +50,16 @@ struct GameClientLayoutTests {
     let game = MiHoYoGame(rawValue: ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_GAME"] ?? "") ?? .honkaiImpact3Global
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     for (name, width, height) in [("regular", 960, 640), ("compact", 720, 560)] {
-      let view = NSHostingView(rootView: ContentView(miHoYoLauncher: MiHoYoGameLaunchService(), initialGame: game)
+      let service = MiHoYoGameLaunchService()
+#if DEBUG
+      if game == .petitPlanet, ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_EXIT"] == "5",
+        let exe = game.displayExecutableURL?.resolvingSymlinksInPath(),
+        let exit = PetitPlanetExit(game: game, secondaryInstance: false, state: .running,
+          reason: .exit, status: 5, executable: exe, isolatedRetry: false, elapsed: .seconds(17)) {
+        service.presentPlanetExitForTesting(exit)
+      }
+#endif
+      let view = NSHostingView(rootView: ContentView(miHoYoLauncher: service, initialGame: game)
         .frame(width: CGFloat(width), height: CGFloat(height)))
       let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
         styleMask: [.borderless], backing: .buffered, defer: false)

@@ -1,3 +1,4 @@
+import BridgeCore
 import CoreFoundation
 import CryptoKit
 import Darwin
@@ -63,8 +64,7 @@ enum OfficialDownloadPolicy {
   }
 }
 
-/// Read back the entries actually covered by the installed client's pkg_version. This is
-/// neither a signed remote manifest nor proof that the manifest contains every game asset.
+/// Both receipt formats use the same descriptor-relative, no-follow file checks.
 enum OfficialPackageReceipt {
   enum Failure: LocalizedError { case manifest, content
     var errorDescription: String? {
@@ -74,7 +74,27 @@ enum OfficialPackageReceipt {
       }
     }
   }
-  private struct Entry: Decodable { let remoteName: String; let fileSize: UInt64; let md5: String }
+  typealias Entry = PinnedPackageManifest.File
+
+  static func verifyInstalled(at root: URL, client: MiHoYoGame, enginePrefix: URL,
+    fetch: PetitPlanetReceipt.Fetch = PetitPlanetReceipt.fetch) async throws {
+    try Task.checkCancellation()
+    guard client == .petitPlanet, PetitPlanetReceipt.needsManifest(at: root) else {
+      return try verify(at: root, client: client)
+    }
+    try PetitPlanetReceipt.requireSupportedGame(at: root)
+    let files = try await PetitPlanetReceipt.load(prefix: enginePrefix, fetch: fetch)
+    try PetitPlanetReceipt.requireSupportedGame(at: root)
+    let dir = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard dir >= 0 else { throw Failure.content }
+    defer { close(dir) }
+    var seen = Set<String>()
+    for entry in files {
+      try verify(entry, directory: dir, seen: &seen)
+    }
+    guard seen.contains("petitplanet.exe") else { throw Failure.manifest }
+    try PetitPlanetReceipt.requireSupportedGame(at: root)
+  }
 
   static func verify(at root: URL, client: MiHoYoGame) throws {
     try Task.checkCancellation()
@@ -96,31 +116,36 @@ enum OfficialPackageReceipt {
     let executables = Set(client.executableNames.map { $0.lowercased() })
     for line in contents.split(separator: 10) where !line.allSatisfy({ $0 == 13 || $0 == 32 || $0 == 9 }) {
       try Task.checkCancellation()
-      guard line.count <= 1_048_576, let entry = try? decoder.decode(Entry.self, from: line),
-        entry.md5.utf8.count == 32, entry.md5.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else { throw Failure.manifest }
-      let path = entry.remoteName.replacingOccurrences(of: "\\", with: "/")
-      let parts = path.components(separatedBy: "/")
-      guard path.utf8.count <= 4096, !path.contains(":"), !path.contains("\0"),
-        !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
-        seen.insert(path.precomposedStringWithCanonicalMapping.lowercased()).inserted else { throw Failure.manifest }
-      let file = try regularFile(at: parts, root: dir, failure: .content)
-      defer { try? file.close() }
-      var metadata = stat()
-      guard fstat(file.fileDescriptor, &metadata) == 0, metadata.st_size >= 0,
-        UInt64(metadata.st_size) == entry.fileSize else { throw Failure.content }
-      var digest = Insecure.MD5()
-      var remaining = entry.fileSize
-      while remaining > 0 {
-        try Task.checkCancellation()
-        guard let data = try file.read(upToCount: Int(min(4 * 1_024 * 1_024, remaining))),
-          !data.isEmpty else { throw Failure.content }
-        digest.update(data: data)
-        remaining -= UInt64(data.count)
-      }
-      guard (try file.read(upToCount: 1) ?? Data()).isEmpty,
-        digest.finalize().map({ String(format: "%02x", $0) }).joined() == entry.md5.lowercased() else { throw Failure.content }
+      guard line.count <= 1_048_576, let entry = try? decoder.decode(Entry.self, from: line) else { throw Failure.manifest }
+      try verify(entry, directory: dir, seen: &seen)
     }
     guard !executables.isDisjoint(with: seen) else { throw Failure.manifest }
+  }
+
+  private static func verify(_ entry: Entry, directory dir: Int32, seen: inout Set<String>) throws {
+    try Task.checkCancellation()
+    guard entry.md5.utf8.count == 32, entry.md5.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else { throw Failure.manifest }
+    let path = entry.remoteName.replacingOccurrences(of: "\\", with: "/")
+    let parts = path.components(separatedBy: "/")
+    guard path.utf8.count <= 4096, !path.contains(":"), !path.contains("\0"),
+      !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
+      seen.insert(path.precomposedStringWithCanonicalMapping.lowercased()).inserted else { throw Failure.manifest }
+    let file = try regularFile(at: parts, root: dir, failure: .content)
+    defer { try? file.close() }
+    var metadata = stat()
+    guard fstat(file.fileDescriptor, &metadata) == 0, metadata.st_size >= 0,
+      UInt64(metadata.st_size) == entry.fileSize else { throw Failure.content }
+    var digest = Insecure.MD5()
+    var remaining = entry.fileSize
+    while remaining > 0 {
+      try Task.checkCancellation()
+      guard let data = try file.read(upToCount: Int(min(4 * 1_024 * 1_024, remaining))),
+        !data.isEmpty else { throw Failure.content }
+      digest.update(data: data)
+      remaining -= UInt64(data.count)
+    }
+    guard (try file.read(upToCount: 1) ?? Data()).isEmpty,
+      digest.finalize().map({ String(format: "%02x", $0) }).joined() == entry.md5.lowercased() else { throw Failure.content }
   }
 
   private static func regularFile(at parts: [String], root: Int32, failure: Failure) throws -> FileHandle {

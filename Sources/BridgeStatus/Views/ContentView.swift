@@ -114,8 +114,8 @@ private struct MiHoYoGameDetailView: View {
           .foregroundStyle(.white.opacity(0.95))
         if game.baseGame == .petitPlanet {
           Text(game.region == .china
-            ? "国服 1.0.0 · 已在 Mac 上启动至登录界面"
-            : "国际服公测客户端 · Mac 启动与登录尚待实测")
+            ? "国服 1.0.0 · 曾在 M5 Pro、macOS 27.3 上到达登录界面"
+            : "国际服 1.0.0 · 单窗口曾到达登录界面，持续游玩待验证")
             .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
         } else if game.region == .global {
           Text(game == .zenlessZoneZeroGlobal
@@ -142,12 +142,7 @@ private struct MiHoYoGameDetailView: View {
           Text(message).font(.callout).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        if let message = issueMessage {
-          Label(message, systemImage: "exclamationmark.triangle.fill")
-            .font(.callout)
-            .foregroundStyle(.orange)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        launchIssue
         if secondaryInstance.stateGame == game {
           switch secondaryInstance.state {
           case .running: Text("第二客户端运行中").foregroundStyle(.white)
@@ -210,7 +205,7 @@ private struct MiHoYoGameDetailView: View {
             Button("重新检查磁盘") { refreshID = UUID() }
               .disabled(officialInstaller.isOccupied || launcher.state.isBusy || launcher.state == .running)
           } else if isInstalled {
-            Button { launcher.launch(game) } label: {
+            Button { locationError = nil; launcher.launch(game) } label: {
               Label("开始游戏", systemImage: "play.fill")
                 .font(.system(size: 17, weight: .semibold))
                 .frame(minWidth: 160, minHeight: 40)
@@ -403,9 +398,34 @@ private struct MiHoYoGameDetailView: View {
 
   private var isInstalled: Bool { game.displayExecutableURL != nil }
 
+  @ViewBuilder private var launchIssue: some View {
+    if let message = issueMessage {
+      VStack(alignment: .leading, spacing: 8) {
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+          .font(.callout)
+          .foregroundStyle(.orange)
+          .fixedSize(horizontal: false, vertical: true)
+        if game == .petitPlanet, locationError == nil, case .failed = launcher.state,
+          launcher.petitPlanetExit != nil {
+          HStack(spacing: 12) {
+            Button("用独立环境重试") { launcher.retryPetitPlanetInSeparateEnvironment() }
+              .disabled(locating || game.installationDiskOffline || officialInstaller.blocksLaunch(for: game))
+            Button("查看启动日志") { launcher.openLatestLog() }
+            Text("重试环境会保留并复用，可能需要重新登录。正常启动仍用原环境。")
+              .font(.caption)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+
   private var issueMessage: String? {
     if let locationError { return locationError }
     guard launcher.stateGame == game else { return nil }
+    if let failure = launcher.petitPlanetExit,
+      failure.executable != game.displayExecutableURL?.resolvingSymlinksInPath() { return nil }
     if case .failed(let message) = launcher.state { return message }
     if case .unavailable(let message) = launcher.state { return message }
     return nil

@@ -11,6 +11,7 @@ struct OfficialEngineCommands {
   var availableSpace: @MainActor (URL) throws -> UInt64 = OfficialDownloadPolicy.availableSpace
   var wait: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   var engineWasStopped: @MainActor () -> Bool = { false }
+  var fetchReceipt: PetitPlanetReceipt.Fetch = { _ in throw PetitPlanetReceipt.Failure.unavailable }
 }
 
 /// Bridges the official install engine; each request is scoped to one game client and region.
@@ -839,10 +840,25 @@ final class OfficialGameInstaller: ObservableObject {
     do {
       _ = try GameStorageManager.recognize(target, game: game, locations: GameClientDirectoryPolicy.locations(defaults: defaults))
       messages[game] = "正在读回校验官方文件清单，较慢磁盘可能需要几分钟…"
-      let work = Task.detached(priority: .utility) { try OfficialPackageReceipt.verify(at: target, client: game) }
+      let prefix = enginePrefix
+      let fetch = commands?.fetchReceipt ?? PetitPlanetReceipt.fetch
+      let work = Task.detached(priority: .utility) {
+        try await OfficialPackageReceipt.verifyInstalled(at: target, client: game, enginePrefix: prefix, fetch: fetch)
+      }
       try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     } catch is CancellationError {
       throw CancellationError()
+    } catch let error as PetitPlanetReceipt.Failure {
+      // No evidence of damaged files. Keep the pending operation and allow a receipt-only retry.
+      try Task.checkCancellation()
+      guard Self.directoryIdentity(target) == verifiedDirectoryID,
+        defaults.string(forKey: "games.\(game.rawValue).pendingInstall") == target.path,
+        Self.pendingOperation(for: game, defaults: defaults) == operation else {
+        throw Failure("任务或目录已变化，请检查原安装目录。")
+      }
+      defaults.set(["path": target.path, "operation": operation.rawValue, "receiptOnlyID": verifiedDirectoryID],
+        forKey: "games.\(game.rawValue).retryableTask")
+      throw error
     } catch {
       // Only offer an explicit repair, not an automatic destructive restart/full download.
       try Task.checkCancellation()
@@ -1088,6 +1104,14 @@ final class OfficialGameInstaller: ObservableObject {
         try await connect()
         let identity = biz(game)
         let windows = "Z:" + target.path.replacingOccurrences(of: "/", with: "\\")
+        if approvedResume, game == .petitPlanet,
+          let id = defaults.dictionary(forKey: "games.\(game.rawValue).retryableTask")?["receiptOnlyID"] as? String {
+          guard isRetryable(game, path: target.path, operation: operation), id == Self.directoryIdentity(target) else {
+            throw Failure("待复核的任务或目录已变化，请检查原安装目录。")
+          }
+          try await finish(game, target: target, operation: operation)
+          return
+        }
         let arguments: [String: Any]
         let action: String
         var knownLocal: [String: Any]?

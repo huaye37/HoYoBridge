@@ -22,6 +22,7 @@ struct OfficialDownloadStateTests {
     var onClear: (() throws -> Void)?
     var onWait: (() -> Void)?
     lazy var service: OfficialGameInstaller = makeService()
+    func restart() { events.removeAll(); service = makeService() }
     private func makeService() -> OfficialGameInstaller {
       OfficialGameInstaller(resourceURL: nil, region: client.region, storageRoot: root, defaults: defaults,
       commands: OfficialEngineCommands(query: { [unowned self] action, args in
@@ -190,6 +191,34 @@ struct OfficialDownloadStateTests {
     f.service.resume(f.client); try await f.idle()
     #expect(f.calls.contains("repairGame"))
     #expect(f.service.messages[f.client] == "校验修复完成")
+  }
+
+  @Test func missingPlanetReceiptDoesNotResubmitSuccessfulRepairOrAdoptReplacedDirectory() async throws {
+    let f = try Fixture(.petitPlanet)
+    defer { f.clean() }
+    try f.writePackage()
+    try Data("game_biz=hyg_cn\ngame_version=1.0.0".utf8).write(to: f.directory.appending(path: "config.ini"))
+    try FileManager.default.removeItem(at: f.directory.appending(path: "pkg_version"))
+    f.registered = true
+    f.status = "ready"
+    try #require(f.client.saveDirectory(f.directory, defaults: f.defaults))
+    f.onWrite = { f.events = [f.event("verifying"), f.event("success")]; return nil }
+    f.service.install(f.client, operation: .repair)
+    try await f.idle()
+    #expect(f.service.messages[f.client]?.contains("官方清单") == true)
+    #expect(f.writes.count == 1)
+    f.restart()
+    f.service.resume(f.client)
+    try await f.idle()
+    #expect(f.writes.count == 1)
+    #expect(f.service.messages[f.client]?.contains("官方清单") == true)
+    try FileManager.default.moveItem(at: f.directory, to: f.root.appending(path: "previous"))
+    try f.writePackage()
+    f.service.resume(f.client)
+    try await f.idle()
+    #expect(f.writes.count == 1)
+    #expect(f.service.messages[f.client]?.contains("目录已变化") == true)
+    #expect(OfficialGameInstaller.pendingOperation(for: f.client, defaults: f.defaults) == .repair)
   }
 
   @Test func lowSpaceDoesNotCreateTaskOrDirectory() async throws {

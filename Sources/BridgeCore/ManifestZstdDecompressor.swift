@@ -129,8 +129,22 @@ enum ManifestZstdDecompressor {
       throw ManifestZstdDecompressionError.invalidArtifact
     }
 
+    let frame = try decodeFrame(artifact.data, maximumOutputBytes: maximumOutputBytes, limits: limits)
+    return ManifestZstdDecompressedCapability(
+      compressedArtifactIdentity: ManifestReplayArtifactIdentity(artifact),
+      data: frame.data,
+      sha256: frame.sha256,
+      byteSize: UInt64(frame.data.count)
+    )
+  }
+
+  // Share only bounded decompression. Local package receipts cannot create replay capabilities.
+  static func decodeFrame(
+    _ compressed: Data, maximumOutputBytes: UInt64, limits: ManifestZstdDecompressionLimits
+  ) throws -> (data: Data, sha256: ManifestSHA256) {
+    try Task.checkCancellation()
     var probe = MGBZstdFrameProbe()
-    let probeStatus = artifact.data.withUnsafeBytes { bytes in
+    let probeStatus = compressed.withUnsafeBytes { bytes in
       mgb_zstd_probe(
         bytes.bindMemory(to: UInt8.self).baseAddress,
         bytes.count,
@@ -174,7 +188,7 @@ enum ManifestZstdDecompressor {
     var totalConsumed = 0
     var finished = false
 
-    try artifact.data.withUnsafeBytes { rawInput in
+    try compressed.withUnsafeBytes { rawInput in
       let input = rawInput.bindMemory(to: UInt8.self)
       while !finished {
         try Task.checkCancellation()
@@ -249,12 +263,7 @@ enum ManifestZstdDecompressor {
       throw ManifestZstdDecompressionError.decoderFailure
     }
     let digest = outputHasher.finalize().map { String(format: "%02x", $0) }.joined()
-    return try ManifestZstdDecompressedCapability(
-      compressedArtifactIdentity: ManifestReplayArtifactIdentity(artifact),
-      data: output,
-      sha256: ManifestSHA256(digest),
-      byteSize: UInt64(output.count)
-    )
+    return (output, try ManifestSHA256(digest))
   }
 
   private static func checkedOutputSize(_ current: Int, adding: Int) throws -> UInt64 {

@@ -17,7 +17,8 @@ struct PetitPlanetMetadataLiveTests {
     #expect(plan.environment["MGB_NATIVE_WINDOW_TITLE"] == NativeGameWindowSupport.titles(for: .petitPlanet))
     #expect(plan.environment["DYLD_INSERT_LIBRARIES"] == window.adapter.path)
     #expect(plan.windowHelperArguments == window.arguments(for: .petitPlanet))
-    #expect(plan.arguments.first == root.appending(path: "PetitPlanet.exe").path)
+    #expect(plan.arguments.prefix(2) == ["C:\\windows\\system32\\steam.exe",
+      "Z:" + root.appending(path: "PetitPlanet.exe").path.replacingOccurrences(of: "/", with: "\\")])
     #expect(plan.wine == WineOwner.client(.petitPlanet).directory(under: GameRuntimePaths.userStorageRoot).appending(path: "wine/bin/wine"))
   }
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_PETIT_PLANET_METADATA"] != nil))

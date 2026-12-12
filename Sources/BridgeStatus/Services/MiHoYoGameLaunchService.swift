@@ -9,6 +9,18 @@ final class MiHoYoGameLaunchService: ObservableObject {
   private let resourceURL: URL?
   private let clientDefaults: UserDefaults
   private let clientStorage: URL
+#if DEBUG
+  // Steam's child process doesn't inherit stdout. Opt-in integration tests use a
+  // new log inside their temporary prefix to distinguish login from a live wrapper.
+  var capturePlanetTestLog = false
+
+  func presentPlanetExitForTesting(_ exit: PetitPlanetExit) {
+    guard !occupied, !isSecondary else { return }
+    stateGame = .petitPlanet
+    petitPlanetExit = exit
+    state = .failed(exit.message)
+  }
+#endif
   private var runningPlan: MiHoYoLaunchPlan?
   var occupied: Bool { state == .running || state.isBusy }
   @Published private(set) var state: GameLaunchState = .ready
@@ -16,6 +28,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
   @Published private(set) var stateGame: MiHoYoGame?
   @Published private(set) var latestLogURL: URL?
   @Published private(set) var copyPercent: Int?
+  @Published private(set) var petitPlanetExit: PetitPlanetExit?
   private var launchID = UUID()
 
   private var gameProcess: Process?
@@ -44,8 +57,19 @@ final class MiHoYoGameLaunchService: ObservableObject {
   }
 
   func launch(_ game: MiHoYoGame) {
+    launch(game, retrying: nil)
+  }
+
+  func retryPetitPlanetInSeparateEnvironment() {
+    guard !isSecondary, stateGame == .petitPlanet, case .failed = state,
+      let petitPlanetExit else { return }
+    launch(.petitPlanet, retrying: petitPlanetExit.executable)
+  }
+
+  private func launch(_ game: MiHoYoGame, retrying previousExecutable: URL?) {
     guard !isSecondary || SecondaryClientCopy.supports(game) else { return }
     guard launchTask == nil, gameProcess?.isRunning != true, !state.isBusy, state != .running else { return }
+    petitPlanetExit = nil
     stateGame = game
     let generation = UUID()
     launchID = generation
@@ -60,6 +84,11 @@ final class MiHoYoGameLaunchService: ObservableObject {
       state = .unavailable(error.localizedDescription)
       return
     }
+    if let previousExecutable, previousExecutable != executable {
+      state = .unavailable("游戏位置已改变。请先从当前目录正常启动。")
+      return
+    }
+    let isolatedRetry = previousExecutable != nil
     state = .preparing
     launchTask = Task { [weak self] in
       guard let self else { return }
@@ -94,7 +123,8 @@ final class MiHoYoGameLaunchService: ObservableObject {
         }
         let preparation = Task.detached(priority: .userInitiated) {
           let path = second ? try SecondaryClientCopy.prepare(source: executable.deletingLastPathComponent(), game: game, storage: storage, progress: report) : executable
-          let plan = try MiHoYoLaunchPlan.resolve(game: game, executable: path, resourceURL: resources, secondaryInstance: second, storage: storage)
+          let plan = try MiHoYoLaunchPlan.resolve(game: game, executable: path, resourceURL: resources,
+            secondaryInstance: second, storage: storage, isolatedRetry: isolatedRetry)
           try await plan.prepareIfNeeded()
           return plan
         }
@@ -106,7 +136,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
           try await StarRailStartupHelper.activate()
         }
         try Task.checkCancellation()
-        try start(plan)
+        try start(plan, isolatedRetry: isolatedRetry)
       } catch is CancellationError {
         state = .ready
         stateGame = nil
@@ -176,7 +206,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
     NSWorkspace.shared.open(latestLogURL)
   }
 
-  private func start(_ plan: MiHoYoLaunchPlan) throws {
+  private func start(_ plan: MiHoYoLaunchPlan, isolatedRetry: Bool) throws {
     try FileManager.default.createDirectory(
       at: plan.diagnosticsDirectory, withIntermediateDirectories: true)
     let formatter = DateFormatter()
@@ -196,13 +226,22 @@ final class MiHoYoGameLaunchService: ObservableObject {
       }
     }
     try handle.write(contentsOf: Data("MGB_GAME id=\(plan.game.rawValue) profile=\(plan.profileName)\n".utf8))
+    if plan.game == .petitPlanet && !isSecondary {
+      try handle.write(contentsOf: Data("MGB_PREFIX mode=\(isolatedRetry ? "retry" : "original")\n".utf8))
+    }
 
     let launched = Process()
     launched.executableURL = plan.wine
     launched.currentDirectoryURL = plan.executable.deletingLastPathComponent()
     var environment = plan.environment
-    let preferences = GameLaunchPreferences.load()
+    let preferences = GameLaunchPreferences.load(defaults: clientDefaults)
     launched.arguments = NativeGameWindowSupport.applyingResolution(preferences.resolution, to: plan.arguments)
+#if DEBUG
+    if capturePlanetTestLog, plan.game == .petitPlanet,
+      plan.prefix.resolvingSymlinksInPath().path.hasPrefix(FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/") {
+      launched.arguments?.append(contentsOf: ["-logFile", "C:\\planet-test.log"])
+    }
+#endif
     environment["MTL_HUD_ENABLED"] = preferences.metalHUDEnabled ? "1" : "0"
     NativeGameWindowSupport.applyDisplayMode(preferences.windowMode, to: &environment, resolution: preferences.resolution)
     NativeGameWindowSupport.applyFrameRate(preferences.fpsUnlockMode, to: &environment)
@@ -235,6 +274,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
       }
     }
 
+    let startedAt = ContinuousClock.now
     try launched.run()
     started = true
     gameProcess = launched
@@ -266,12 +306,21 @@ final class MiHoYoGameLaunchService: ObservableObject {
     Task { [weak self, weak launched] in
       guard let launched else { return }
       while launched.isRunning { try? await Task.sleep(for: .seconds(1)) }
-      guard self?.state != .stopping, self?.gameProcess === launched else { return }
-      self?.finish(exitStatus: launched.terminationStatus)
+      guard let self, self.state != .stopping, self.gameProcess === launched else { return }
+      // A stop that timed out may already have transitioned from .stopping to .failed.
+      if let failure = PetitPlanetExit(
+        game: plan.game, secondaryInstance: self.isSecondary, state: self.state, reason: launched.terminationReason,
+        status: launched.terminationStatus, executable: plan.executable, isolatedRetry: isolatedRetry,
+        elapsed: startedAt.duration(to: ContinuousClock.now)) {
+        self.petitPlanetExit = failure
+        try? handle.write(contentsOf: Data(failure.logLine.utf8))
+        if preferences.hideAfterLaunch { NSApp?.unhideWithoutActivation() }
+      }
+      self.finish(exitStatus: launched.terminationStatus, reason: launched.terminationReason)
     }
   }
 
-  private func finish(exitStatus: Int32? = nil) {
+  private func finish(exitStatus: Int32? = nil, reason: Process.TerminationReason = .exit) {
     let finishedGame = activeGame ?? stateGame
     deferredWindowHelper.cancel()
     helperProcess?.terminate()
@@ -283,7 +332,13 @@ final class MiHoYoGameLaunchService: ObservableObject {
     activeGame = nil
     if let exitStatus, exitStatus != 0 {
       stateGame = finishedGame
-      state = .failed("游戏兼容进程异常退出（退出码 \(exitStatus)），请查看启动日志。")
+      if let petitPlanetExit {
+        state = .failed(petitPlanetExit.message)
+      } else if reason == .uncaughtSignal {
+        state = .failed("游戏兼容进程被系统信号 \(exitStatus) 终止，请查看启动日志。")
+      } else {
+        state = .failed("游戏兼容进程异常退出（退出码 \(exitStatus)），请查看启动日志。")
+      }
     } else {
       stateGame = nil
       state = .ready
@@ -324,16 +379,16 @@ struct MiHoYoLaunchPlan {
       diagnosticsDirectory: diagnosticsDirectory
     )
     try CustomGamePrefixPreparer.prepare(custom)
-    if game.baseGame == .petitPlanet { return } // Native Windows entry point; no Steam bootstrap required.
+    if game == .petitPlanetGlobal { return }
     let stubs = try await SteamStubAssets.resolveOrDownload()
     try RuntimeAssetInstaller.installSteamStubs(stubs: stubs, prefix: prefix)
     try GameWindowPreferences.apply(game: game, wine: wine, environment: environment, resolution: GameLaunchPreferences.load().resolution)
     if GameStartupReadiness.requiresFreshServer(for: game) {
-      // Registry preparation starts Wine too. Let that session finish so Steam is
-      // the first long-lived entry in the game session, not reg.exe/window-flags.exe.
+      // wineboot or display preparation may still own the Wine session.
+      // Wait for a clean start without terminating another process.
       try await GameStartupReadiness.waitForPrefixIdle(
         wineserver: wine.deletingLastPathComponent().appending(path: "wineserver"),
-        environment: environment)
+        environment: environment, gameName: game.title)
     }
   }
 
@@ -385,9 +440,19 @@ struct MiHoYoLaunchPlan {
     guard process.terminationStatus == 0 else { throw MiHoYoLaunchError.prefixPreparationFailed }
   }
 
+  static func instanceID(for game: MiHoYoGame, secondaryInstance: Bool, isolatedRetry: Bool) throws -> String {
+    guard (game != .genshin || secondaryInstance),
+      !secondaryInstance || SecondaryClientCopy.supports(game),
+      !isolatedRetry || (game == .petitPlanet && !secondaryInstance)
+    else { throw MiHoYoLaunchError.unsupportedProfile }
+    if isolatedRetry { return game.rawValue + "-retry" }
+    return game.rawValue + (secondaryInstance ? "-slot2" : "")
+  }
+
   static func resolve(game: MiHoYoGame, executable: URL, resourceURL: URL? = Bundle.main.resourceURL,
-    secondaryInstance: Bool = false, storage: URL = GameRuntimePaths.userStorageRoot) throws -> Self {
-    guard (game != .genshin || secondaryInstance), !secondaryInstance || SecondaryClientCopy.supports(game) else { throw MiHoYoLaunchError.unsupportedProfile }
+    secondaryInstance: Bool = false, storage: URL = GameRuntimePaths.userStorageRoot,
+    isolatedRetry: Bool = false) throws -> Self {
+    let instanceID = try Self.instanceID(for: game, secondaryInstance: secondaryInstance, isolatedRetry: isolatedRetry)
     if game == .starRail,
       let project = locateProjectRoot(),
       let plan = starRailDevelopmentPlan(project: project, executable: executable)
@@ -399,7 +464,7 @@ struct MiHoYoLaunchPlan {
     }
 
     let generic = try CustomGameLaunchPlan.make(
-      gameID: game.rawValue + (secondaryInstance ? "-slot2" : ""), executablePath: executable.path, storageRoot: storage,
+      gameID: instanceID, executablePath: executable.path, storageRoot: storage,
       isolatedRoot: try WineOwner.client(game).checkedRoot())
     guard let window = NativeGameWindowSupport.resolve(resourceURL: resourceURL) else { throw MiHoYoLaunchError.runtimeAssetsMissing }
     if game.baseGame == .petitPlanet {
@@ -411,10 +476,12 @@ struct MiHoYoLaunchPlan {
         environment["LC_ALL"] = "zh_CN.UTF-8"
       }
       window.apply(to: &environment, game: game)
+      let entry = game == .petitPlanet
+        ? ["C:\\windows\\system32\\steam.exe", generic.windowsExecutablePath] : [executable.path]
       return Self(game: game, wine: generic.wine, prefix: generic.prefix, executable: executable,
-        arguments: [executable.path, "-screen-fullscreen", "0"], environment: environment,
+        arguments: entry + ["-screen-fullscreen", "0"], environment: environment,
         diagnosticsDirectory: generic.diagnosticsDirectory, dispatchScript: nil, windowHelperArguments: window.arguments(for: game),
-        profileName: "petitplanet-direct-native-window-r2")
+        profileName: game == .petitPlanet ? "petitplanet-cn-steam-native-window-r3" : "petitplanet-direct-native-window-r2")
     }
     let steam = "C:\\windows\\system32\\steam.exe"
     var environment = generic.environment
@@ -552,10 +619,10 @@ struct MiHoYoLaunchPlan {
 
 enum GameStartupReadiness {
   static func requiresFreshServer(for game: MiHoYoGame) -> Bool {
-    game.baseGame == .zenlessZoneZero
+    game.baseGame == .zenlessZoneZero || game == .petitPlanet
   }
 
-  static func waitForPrefixIdle(wineserver: URL, environment: [String: String],
+  static func waitForPrefixIdle(wineserver: URL, environment: [String: String], gameName: String = "游戏",
     timeout: Duration = .seconds(20)) async throws {
     try Task.checkCancellation()
     let waiter = Process()
@@ -573,13 +640,13 @@ enum GameStartupReadiness {
       try Task.checkCancellation()
       guard ContinuousClock.now < deadline else {
         throw NSError(domain: "HoYoBridge.Startup", code: 1,
-          userInfo: [NSLocalizedDescriptionKey: "绝区零运行环境仍被占用，请关闭残留的绝区零窗口后重试；未停止其他游戏或下载。"])
+          userInfo: [NSLocalizedDescriptionKey: "\(gameName)运行环境仍被占用，请关闭残留的\(gameName)窗口后重试。其他游戏和下载不受影响。"])
       }
       try await Task.sleep(for: .milliseconds(100))
     }
     guard waiter.terminationStatus == 0 else {
       throw NSError(domain: "HoYoBridge.Startup", code: Int(waiter.terminationStatus),
-        userInfo: [NSLocalizedDescriptionKey: "等待绝区零准备环境退出失败，请查看启动日志后重试。"])
+        userInfo: [NSLocalizedDescriptionKey: "等待\(gameName)准备环境退出失败，请查看启动日志后重试。"])
     }
   }
 }
