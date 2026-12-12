@@ -4,36 +4,38 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.23</title>
-            <pubDate>Fri, 04 Dec 2026 14:29:48 +0800</pubDate>
-            <sparkle:version>0.1.23</sparkle:version>
-            <sparkle:shortVersionString>0.1.23</sparkle:shortVersionString>
+            <title>0.1.24</title>
+            <pubDate>Sun, 13 Dec 2026 03:46:26 +0800</pubDate>
+            <sparkle:version>0.1.24</sparkle:version>
+            <sparkle:shortVersionString>0.1.24</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.23
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.24
 
-## 新增与改进
+## 改进与修复
 
-- 新增原神国服、绝区零国服和崩坏 3 国服的「打开第二客户端」入口，保留星布谷地国服。各游戏使用自己的副本、登录环境与日志；切换游戏页面不会误关另一款游戏的第二窗口。
-- 对按安装清单复制的大型客户端显示百分比并支持取消。跨盘复制先检查本机空间，未复制完的副本不会作为可启动版本。此前已有的星布谷地国服副本可直接复用。
-- 原神国服遇到旧 DXMT 文件不匹配时，可使用校验通过的同版本独立运行组件，沿用原玩家目录和设置，不覆盖旧文件。其他组件或目录校验异常仍然阻止启动。补充星布谷地国际服实际窗口标题识别，但未为其开放双开。
+- 针对[星布谷地国服登录前退出的反馈](https://github.com/huaye37/HoYoBridge/discussions/1)，调整国服启动顺序。星桥等待 Wine 初始化完成，再使用已有的 Steam 兼容组件启动原版客户端，窗口辅助程序延后启动。无需安装 Steam 或登录 Steam 账号。国际服沿用原配置。
+- 修复国服 1.0.0 安装后因缺少 `pkg_version` 反复提示复核失败的问题。星桥会校验本体和中文语音两份官方清单，再逐个核对文件大小与 MD5。清单缺失时可能额外下载约 1.15 MB 校验数据。若暂时无法取得清单，星桥会保留任务和游戏文件，重新连接即可再次校验。
+- 国服主窗口报告退出码 5 时显示耗时，可查看日志或选择「用独立环境重试」。独立环境沿用同一套游戏文件，单独保留配置，可能需要重新登录。正常启动仍用原环境。问题报告模板已补充星布谷地和区服选项。
 
 ## 升级方式
 
-- 「设置 → 应用更新 → 检查更新」或下载本页轻量 ZIP。更新星桥不重装游戏；等已有游戏或维护任务结束后再安装更新。已安装且支持的游戏，在主页「… → 打开第二客户端」确认。Apple Silicon、macOS 26 或更新版本；ad-hoc 签名，未经 Apple 公证。
+- 在「设置 → 应用更新 → 检查更新」中安装，或下载本页 `HoYoBridge-macOS-arm64.zip`。已有安装直接点「开始游戏」，无需重新下载。若旧版复核失败的任务挡住更新，请先在「…」中选择「结束任务，保留文件」，更新后重新连接任务。
+- 适用于 Apple Silicon、macOS 26 或更新版本。应用采用 ad-hoc 签名，未经 Apple 公证。
 
-## 验证与已知问题
+## 验证情况与已知问题
 
-- Apple M5 Pro、macOS 27.3、CrossOver 11.0-1 + DXMT 0.80：原神国服 7.2.0、绝区零国服 3.4.0、崩坏 3 国服 9.2.0 实际出现两个协议／登录窗口，退出第二份后第一份仍在；绝区零和崩坏 3 国服另通过星桥启动服务端到端验证。原神约 151 GB 真实资源清单副本验证通过。
-- 绝区零国服 3.4.0 本次使用官网 1.20 引擎在测试目录安装；星桥固定的 1.18 引擎可能要求升级。已有官服客户端不需重装，可直接定位。星铁国服常规隔离启动未取得双窗，绝区零国际服旧 3.3.0 要求更新，星布谷地国际服双开未稳定通过，均不按可用发布。
-- 崩坏 3 欧美服 9.1.0 两窗到达游戏内资源选择，未到协议／登录页；本轮不开放。没有代用户接受协议或登录，没有验证双账号持续在线或性能。跨盘副本会实际占用本机磁盘，游戏更新后可能需要准备新副本。
+- Apple M5 Pro、macOS 27.3、CrossOver Wine 11.0-1 + DXMT 0.80，国服 1.0.0，内置 APFS。实测 2,258 个游戏和中文语音文件通过校验。旧启动方式在英文和中文带空格目录均复现登录前退出码 5。
+- 使用临时游戏副本、2304 × 1296 窗口模式、60 FPS 目标，开启场景日志的 8 次启动中，6 次进入登录场景，另 2 次进程仍在但 70 秒内没有窗口。最后一轮普通启动、重开和模拟退出码 5 后的实际独立重试均进入登录场景。若长时间无窗口，可从星桥退出该游戏，再重新启动。
+- 本地离线构建、开发目录校验和测试通过，已检查轻量安装包的 SHA-256、架构和应用签名。离线测试不覆盖全部实机环境。
+- M1、macOS 26.6.2 及外接 SSD 的原反馈环境尚待复测。没有操作账号登录，未验收持续游玩、性能或新版双开。若仍闪退，请在讨论中补充芯片、系统版本、退出码、耗时和最后看到的画面，请勿公开账号、令牌或完整转储。
 
-[查看 v0.1.22 → v0.1.23 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.22...v0.1.23)
+[查看 v0.1.23 → v0.1.24 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.23...v0.1.24)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.23/HoYoBridge-macOS-arm64.zip" length="8723062" type="application/octet-stream" sparkle:edSignature="fj7gjwnn9FTrXTDchNwbvxysYQQ2NoiTQ61mgzuo9pxCIFO1npcVXa5U3MrzKxqNYeqUI0EAwle6VVRs/mJ6Ag=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.24/HoYoBridge-macOS-arm64.zip" length="8749015" type="application/octet-stream" sparkle:edSignature="AUB+tsvfTTDj6lqGRdJTO1oWzaOmgxqots4jiAJLMPGKh/m5+Lh3YBhshtzsgM449rKXtad7e21DQvRtVO3gDg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 0KJ9WaOLMqFVx5huCg1kJeDO0IRBIEY369V7rr2/HJDeFv6ftHM21Y5At+UvPnKuyJpE82rSPYA5BPREAjpHDw==
-length: 3458
+edSignature: E9WH+GHb2olp57m0jO2w4BCqZ/dtNwN20ge2auzlU0DjDObA5MBnhVDxsiY5jBBp6CnChdm3/LlzjGnzvyizAg==
+length: 3862
 -->
