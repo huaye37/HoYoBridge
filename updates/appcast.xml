@@ -4,38 +4,41 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.24</title>
-            <pubDate>Sun, 13 Dec 2026 03:46:26 +0800</pubDate>
-            <sparkle:version>0.1.24</sparkle:version>
-            <sparkle:shortVersionString>0.1.24</sparkle:shortVersionString>
+            <title>0.1.25</title>
+            <pubDate>Sun, 13 Dec 2026 18:59:50 +0800</pubDate>
+            <sparkle:version>0.1.25</sparkle:version>
+            <sparkle:shortVersionString>0.1.25</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.24
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.25
+
+## 新增功能
+
+- 星布谷地国服新增「… → 用备用环境启动…」。能到登录页却遇到验证白窗时，先退出游戏，再从这里切换。无须等待退出码 5，无须重下游戏或手动移动文件夹。
+- 选「仅本次启动」可以先试用。选「设为默认并启动」后，下次点「开始游戏」会沿用这套环境。需要切回时，选「… → 用原环境启动… → 设为默认并启动」。
 
 ## 改进与修复
 
-- 针对[星布谷地国服登录前退出的反馈](https://github.com/huaye37/HoYoBridge/discussions/1)，调整国服启动顺序。星桥等待 Wine 初始化完成，再使用已有的 Steam 兼容组件启动原版客户端，窗口辅助程序延后启动。无需安装 Steam 或登录 Steam 账号。国际服沿用原配置。
-- 修复国服 1.0.0 安装后因缺少 `pkg_version` 反复提示复核失败的问题。星桥会校验本体和中文语音两份官方清单，再逐个核对文件大小与 MD5。清单缺失时可能额外下载约 1.15 MB 校验数据。若暂时无法取得清单，星桥会保留任务和游戏文件，重新连接即可再次校验。
-- 国服主窗口报告退出码 5 时显示耗时，可查看日志或选择「用独立环境重试」。独立环境沿用同一套游戏文件，单独保留配置，可能需要重新登录。正常启动仍用原环境。问题报告模板已补充星布谷地和区服选项。
+- 每款游戏的国服和国际服原本就有各自的 Wine 环境。新版额外为星布谷地国服主窗口提供环境选择，保留原配置、国际服和第二客户端。两套环境共用游戏文件，分别保存 Wine 设置和登录状态，首次切换可能需要重新登录。
+- 若用过 0.1.24 的「用独立环境重试」，新版会复用这套备用环境。主窗口出现退出码 5 时可一键切换到另一套环境重试，不改变默认选择。游戏页会显示正在使用的环境。
 
 ## 升级方式
 
-- 在「设置 → 应用更新 → 检查更新」中安装，或下载本页 `HoYoBridge-macOS-arm64.zip`。已有安装直接点「开始游戏」，无需重新下载。若旧版复核失败的任务挡住更新，请先在「…」中选择「结束任务，保留文件」，更新后重新连接任务。
-- 适用于 Apple Silicon、macOS 26 或更新版本。应用采用 ad-hoc 签名，未经 Apple 公证。
+- 在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。升级不会主动切换环境。安装前请退出游戏并暂停下载。
+- 适用于 Apple Silicon、macOS 26 或更新版本。使用 ad-hoc 签名，未经 Apple 公证。
 
 ## 验证情况与已知问题
 
-- Apple M5 Pro、macOS 27.3、CrossOver Wine 11.0-1 + DXMT 0.80，国服 1.0.0，内置 APFS。实测 2,258 个游戏和中文语音文件通过校验。旧启动方式在英文和中文带空格目录均复现登录前退出码 5。
-- 使用临时游戏副本、2304 × 1296 窗口模式、60 FPS 目标，开启场景日志的 8 次启动中，6 次进入登录场景，另 2 次进程仍在但 70 秒内没有窗口。最后一轮普通启动、重开和模拟退出码 5 后的实际独立重试均进入登录场景。若长时间无窗口，可从星桥退出该游戏，再重新启动。
-- 本地离线构建、开发目录校验和测试通过，已检查轻量安装包的 SHA-256、架构和应用签名。离线测试不覆盖全部实机环境。
-- M1、macOS 26.6.2 及外接 SSD 的原反馈环境尚待复测。没有操作账号登录，未验收持续游玩、性能或新版双开。若仍闪退，请在讨论中补充芯片、系统版本、退出码、耗时和最后看到的画面，请勿公开账号、令牌或完整转储。
+- [M1 玩家反馈](https://github.com/huaye37/HoYoBridge/discussions/1#discussioncomment-20354750)来自 0.1.24。该玩家在 macOS 26.6.2 上手动新建环境后完成验证并进入游戏。白窗的具体原因仍未确定，0.1.25 的新入口尚待该设备复测。
+- 本机用 M5 Pro、macOS 27.3、CrossOver Wine 11.0-1 和 DXMT 0.80，在星布谷地国服 1.0.0 的临时副本上测试，窗口 1024 × 576，目标 60 FPS。首轮第三次启动进入登录场景后提前退出，原因未确定。复测时临时使用备用环境、设为默认、重新加载默认配置、切回原环境四次均出现窗口并进入登录场景，每次观察约 70 秒。
+- 构建、离线测试和界面离屏渲染通过。实机测试调用启动服务，未操作账号、短信或人机验证，未验证持续游玩、性能或双开。
 
-[查看 v0.1.23 → v0.1.24 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.23...v0.1.24)
+[查看 v0.1.24 → v0.1.25 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.24...v0.1.25)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.24/HoYoBridge-macOS-arm64.zip" length="8749015" type="application/octet-stream" sparkle:edSignature="AUB+tsvfTTDj6lqGRdJTO1oWzaOmgxqots4jiAJLMPGKh/m5+Lh3YBhshtzsgM449rKXtad7e21DQvRtVO3gDg=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.25/HoYoBridge-macOS-arm64.zip" length="8759842" type="application/octet-stream" sparkle:edSignature="9KKoznfdIcpOD6ur78vxgUijmTj+6cOCU4tJaOqxESKsT5ubOUn/4OKuOmILiBfUAnF3jEB2c2Vip8LEqN3PCw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: E9WH+GHb2olp57m0jO2w4BCqZ/dtNwN20ge2auzlU0DjDObA5MBnhVDxsiY5jBBp6CnChdm3/LlzjGnzvyizAg==
-length: 3862
+edSignature: 0wvIIkUcjlBrsmRv/P2bqme1Enay26IlKIM9k8cP342374iaLGunUCJB4jRwPP/uw6WpSkmDghkJXDKaoIEQCw==
+length: 3542
 -->
