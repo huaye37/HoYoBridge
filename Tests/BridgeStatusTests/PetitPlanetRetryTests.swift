@@ -19,10 +19,13 @@ struct PetitPlanetRetryTests {
     let prefs = try #require(UserDefaults(suiteName: suite))
     defer { prefs.removePersistentDomain(forName: suite) }
     try fm.createDirectory(at: storage, withIntermediateDirectories: false)
-    let launcher = MiHoYoGameLaunchService(resourceURL: resources, defaults: prefs, clientStorage: storage)
+    var launcher = MiHoYoGameLaunchService(resourceURL: resources, defaults: prefs, clientStorage: storage)
     launcher.capturePlanetTestLog = true
     try #require(MiHoYoGame.petitPlanet.saveDirectory(copy, defaults: prefs))
-    prefs.set("2304x1296", forKey: LauncherPreferenceKeys.resolution)
+    let manual = env["MGB_TEST_PLANET_MANUAL"] == "1"
+    prefs.set(manual ? "1024x576" : "2304x1296", forKey: LauncherPreferenceKeys.resolution)
+    prefs.set("windowed", forKey: LauncherPreferenceKeys.windowMode)
+    prefs.set("disabled", forKey: LauncherPreferenceKeys.fpsUnlockMode)
     prefs.set(false, forKey: LauncherPreferenceKeys.hideAfterLaunch)
     func read(_ url: URL) -> String { String(decoding: (try? Data(contentsOf: url)) ?? Data(), as: UTF8.self) }
     func stop() async {
@@ -30,12 +33,24 @@ struct PetitPlanetRetryTests {
       for _ in 0..<60 where launcher.occupied { try? await Task.sleep(for: .milliseconds(250)) }
     }
     defer { if !launcher.occupied { try? fm.removeItem(at: storage) } }
-    for attempt in 1...3 {
-      let retry = attempt == 3
+    let executable = copy.appending(path: "PetitPlanet.exe")
+    for attempt in 1...(manual ? 4 : 3) {
+      let retry = manual ? attempt != 4 : attempt == 3
       let prefix = storage.appending(path: "Prefixes/custom-petitPlanet\(retry ? "-retry" : "")-generic-dxmt-r1")
       let unity = prefix.appending(path: "drive_c/planet-test.log")
       if fm.fileExists(atPath: unity.path) { try fm.removeItem(at: unity) }
-      if retry {
+      if manual {
+        switch attempt {
+        case 1, 2:
+          launcher.launchPetitPlanet(in: .backup, makeDefault: attempt == 2, expectedExecutable: executable)
+        case 3:
+          launcher = MiHoYoGameLaunchService(resourceURL: resources, defaults: prefs, clientStorage: storage)
+          launcher.capturePlanetTestLog = true
+          launcher.launch(.petitPlanet)
+        default:
+          launcher.launchPetitPlanet(in: .original, makeDefault: true, expectedExecutable: executable)
+        }
+      } else if retry {
         let exit = try #require(PetitPlanetExit(game: .petitPlanet, secondaryInstance: false, state: .running,
           reason: .exit, status: 5, executable: copy.appending(path: "PetitPlanet.exe"),
           isolatedRetry: false, elapsed: .seconds(17)))
@@ -45,6 +60,9 @@ struct PetitPlanetRetryTests {
         launcher.launch(.petitPlanet)
       }
       for _ in 0..<90 where launcher.state == .preparing { try await Task.sleep(for: .seconds(1)) }
+      let launchedAt = ContinuousClock.now
+      let current: PetitPlanetEnvironment = retry ? .backup : .original
+      #expect(launcher.currentPlanetEnvironment == current)
       for _ in 0..<70 where launcher.state == .running { try await Task.sleep(for: .seconds(1)) }
       let log = launcher.latestLogURL.map(read) ?? ""
       #expect(log.contains("MGB_PREFIX mode=" + (retry ? "retry" : "original")))
@@ -53,13 +71,17 @@ struct PetitPlanetRetryTests {
       let helper = log.contains("MGB_WINDOW helper_started_after_initialization")
       let login = gameLog.contains("登录场景")
       let crash = gameLog.contains("Crash!!!")
-      print("PLANET_RETRY attempt=\(attempt) running=\(launcher.state == .running) window=\(bound) helper=\(helper) loginScene=\(login) crash=\(crash)")
+      print("PLANET_RETRY attempt=\(attempt) elapsed=\(launchedAt.duration(to: .now).components.seconds) running=\(launcher.state == .running) ready=\(launcher.state == .ready) exit5=\(launcher.petitPlanetExit != nil) window=\(bound) helper=\(helper) loginScene=\(login) crash=\(crash)")
       let running = launcher.state == .running
+      let preferred: PetitPlanetEnvironment = manual && [2, 3].contains(attempt) ? .backup : .original
+      #expect(launcher.defaultPlanetEnvironment == preferred)
+      #expect(PetitPlanetEnvironment.preferred(in: prefs) == preferred)
       await stop()
+      #expect(launcher.currentPlanetEnvironment == nil)
       #expect(running && bound && helper && !crash)
       #expect(login)
       #expect(launcher.state == .ready)
-      if !running || launcher.state != .ready { break }
+      if launcher.state != .ready { break }
     }
   }
 #endif
@@ -82,7 +104,9 @@ struct PetitPlanetRetryTests {
     let retry = try #require(exit(retry: true))
     #expect(original.executable == exe)
     #expect(original.message.contains("原环境"))
-    #expect(retry.message.contains("独立环境"))
+    #expect(retry.message.contains("备用环境"))
+    #expect(original.environment.other == .backup)
+    #expect(retry.environment.other == .original)
     for event in [original, retry] {
       #expect(event.message.contains("退出码 5"))
       #expect(event.message.contains("约 12 秒"))
@@ -91,6 +115,35 @@ struct PetitPlanetRetryTests {
     }
     #expect(original.logLine.contains("prefix=original"))
     #expect(retry.logLine.contains("prefix=retry"))
+  }
+
+  @Test @MainActor func manualSelectionRejectsStaleLocationAndNeverTouchesSecondaryDefaults() throws {
+    let suite = "PlanetEnvironment.\(UUID())"
+    let prefs = try #require(UserDefaults(suiteName: suite))
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appending(path: suite)
+    defer { prefs.removePersistentDomain(forName: suite); try? fm.removeItem(at: root) }
+    let dir = root.appending(path: "Game")
+    try fm.createDirectory(at: dir.appending(path: "PetitPlanet_Data"), withIntermediateDirectories: true)
+    try Data("test".utf8).write(to: dir.appending(path: "PetitPlanet.exe"))
+    try Data("game_biz=hyg_cn\ngame_version=1.0.0".utf8).write(to: dir.appending(path: "config.ini"))
+    try #require(MiHoYoGame.petitPlanet.saveDirectory(dir, defaults: prefs))
+    let primary = MiHoYoGameLaunchService(resourceURL: nil, defaults: prefs, clientStorage: root)
+    #expect(primary.defaultPlanetEnvironment == .original)
+    primary.launchPetitPlanet(in: .backup, makeDefault: true, expectedExecutable: root.appending(path: "Old.exe"))
+    guard case .unavailable(let message) = primary.state else { Issue.record("Stale path accepted"); return }
+    #expect(message.contains("位置已改变"))
+    #expect(prefs.object(forKey: PetitPlanetEnvironment.preferenceKey) == nil)
+    prefs.set("backup", forKey: PetitPlanetEnvironment.preferenceKey)
+    let fresh = MiHoYoGameLaunchService(resourceURL: nil, defaults: prefs, clientStorage: root)
+    #expect(fresh.defaultPlanetEnvironment == .backup)
+    let secondary = MiHoYoGameLaunchService(isSecondary: true, resourceURL: nil, defaults: prefs, clientStorage: root)
+    secondary.launchPetitPlanet(in: .original, makeDefault: true, expectedExecutable: dir.appending(path: "PetitPlanet.exe"))
+    #expect(secondary.state == .ready && secondary.currentPlanetEnvironment == nil)
+    #expect(PetitPlanetEnvironment.preferred(in: prefs) == .backup)
+    prefs.set("unknown", forKey: PetitPlanetEnvironment.preferenceKey)
+    #expect(PetitPlanetEnvironment.preferred(in: prefs) == .original)
+    #expect(!fm.fileExists(atPath: root.appending(path: "Prefixes").path))
   }
 
   @Test func retryReusesOnlyTheGameAndWineAndKeepsBothExistingPrefixesIntact() throws {

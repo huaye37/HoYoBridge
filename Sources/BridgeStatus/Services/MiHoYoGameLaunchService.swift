@@ -29,6 +29,8 @@ final class MiHoYoGameLaunchService: ObservableObject {
   @Published private(set) var latestLogURL: URL?
   @Published private(set) var copyPercent: Int?
   @Published private(set) var petitPlanetExit: PetitPlanetExit?
+  @Published private(set) var defaultPlanetEnvironment: PetitPlanetEnvironment
+  @Published private(set) var currentPlanetEnvironment: PetitPlanetEnvironment?
   private var launchID = UUID()
 
   private var gameProcess: Process?
@@ -45,6 +47,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
     self.resourceURL = resourceURL
     self.clientDefaults = defaults
     self.clientStorage = clientStorage
+    self.defaultPlanetEnvironment = .preferred(in: defaults)
     genshin.$state.sink { [weak self] state in
       guard let self, !self.isSecondary, self.stateGame == .genshin else { return }
       self.state = state
@@ -57,19 +60,28 @@ final class MiHoYoGameLaunchService: ObservableObject {
   }
 
   func launch(_ game: MiHoYoGame) {
-    launch(game, retrying: nil)
+    let preferred = game == .petitPlanet && !isSecondary ? defaultPlanetEnvironment : .original
+    launch(game, environment: preferred, makeDefault: false, expectedExecutable: nil)
+  }
+
+  func launchPetitPlanet(in environment: PetitPlanetEnvironment, makeDefault: Bool, expectedExecutable: URL) {
+    guard !isSecondary else { return }
+    launch(.petitPlanet, environment: environment, makeDefault: makeDefault, expectedExecutable: expectedExecutable)
   }
 
   func retryPetitPlanetInSeparateEnvironment() {
     guard !isSecondary, stateGame == .petitPlanet, case .failed = state,
       let petitPlanetExit else { return }
-    launch(.petitPlanet, retrying: petitPlanetExit.executable)
+    launchPetitPlanet(in: petitPlanetExit.environment.other, makeDefault: false,
+      expectedExecutable: petitPlanetExit.executable)
   }
 
-  private func launch(_ game: MiHoYoGame, retrying previousExecutable: URL?) {
+  private func launch(_ game: MiHoYoGame, environment: PetitPlanetEnvironment,
+    makeDefault: Bool, expectedExecutable: URL?) {
     guard !isSecondary || SecondaryClientCopy.supports(game) else { return }
     guard launchTask == nil, gameProcess?.isRunning != true, !state.isBusy, state != .running else { return }
     petitPlanetExit = nil
+    currentPlanetEnvironment = nil
     stateGame = game
     let generation = UUID()
     launchID = generation
@@ -84,11 +96,12 @@ final class MiHoYoGameLaunchService: ObservableObject {
       state = .unavailable(error.localizedDescription)
       return
     }
-    if let previousExecutable, previousExecutable != executable {
-      state = .unavailable("游戏位置已改变。请先从当前目录正常启动。")
+    if let expectedExecutable, expectedExecutable != executable {
+      state = .unavailable("游戏位置已改变，请核对安装目录后重新选择启动环境。")
       return
     }
-    let isolatedRetry = previousExecutable != nil
+    let isolatedRetry = environment == .backup
+    if game == .petitPlanet && !isSecondary { currentPlanetEnvironment = environment }
     state = .preparing
     launchTask = Task { [weak self] in
       guard let self else { return }
@@ -137,10 +150,16 @@ final class MiHoYoGameLaunchService: ObservableObject {
         }
         try Task.checkCancellation()
         try start(plan, isolatedRetry: isolatedRetry)
+        if makeDefault, game == .petitPlanet, !isSecondary {
+          clientDefaults.set(environment.rawValue, forKey: PetitPlanetEnvironment.preferenceKey)
+          defaultPlanetEnvironment = environment
+        }
       } catch is CancellationError {
+        currentPlanetEnvironment = nil
         state = .ready
         stateGame = nil
       } catch {
+        currentPlanetEnvironment = nil
         state = .failed(error.localizedDescription)
       }
     }
@@ -330,6 +349,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
     try? logHandle?.close()
     logHandle = nil
     activeGame = nil
+    currentPlanetEnvironment = nil
     if let exitStatus, exitStatus != 0 {
       stateGame = finishedGame
       if let petitPlanetExit {

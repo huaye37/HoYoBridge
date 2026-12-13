@@ -76,6 +76,7 @@ private struct MiHoYoGameDetailView: View {
   @ObservedObject var launcher: MiHoYoGameLaunchService
   @ObservedObject private var secondaryInstance = MiHoYoGameLaunchService.secondaryInstance
   @State private var confirmSecond = false
+  @State private var environmentRequest: PlanetEnvironmentRequest?
   @Binding var selection: MiHoYoGame
   init(game: MiHoYoGame, launcher: MiHoYoGameLaunchService, selection: Binding<MiHoYoGame>) {
     self.game = game
@@ -114,7 +115,7 @@ private struct MiHoYoGameDetailView: View {
           .foregroundStyle(.white.opacity(0.95))
         if game.baseGame == .petitPlanet {
           Text(game.region == .china
-            ? "国服 1.0.0 · 曾在 M5 Pro、macOS 27.3 上到达登录界面"
+            ? "国服 1.0.0 · 有 M1 玩家在新环境中成功游玩。登录白屏可退出游戏后从「…」切换环境。"
             : "国际服 1.0.0 · 单窗口曾到达登录界面，持续游玩待验证")
             .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
         } else if game.region == .global {
@@ -221,6 +222,15 @@ private struct MiHoYoGameDetailView: View {
               .disabled(officialInstaller.isOccupied || launcher.state.isBusy || launcher.state == .running)
           }
           Menu {
+            if game == .petitPlanet, isInstalled {
+              Button("用\(launcher.defaultPlanetEnvironment.other.title)启动…") {
+                guard let executable = game.displayExecutableURL?.resolvingSymlinksInPath() else { return }
+                environmentRequest = PlanetEnvironmentRequest(
+                  environment: launcher.defaultPlanetEnvironment.other, executable: executable)
+              }
+              .disabled(!canChoosePlanetEnvironment)
+              Divider()
+            }
             if SecondaryClientCopy.supports(game), isInstalled {
               if secondaryInstance.occupied && secondaryInstance.stateGame == game {
                 Button(secondaryInstance.state == .preparing ? "取消准备第二客户端" : "退出第二客户端") { secondaryInstance.stop() }
@@ -321,6 +331,17 @@ private struct MiHoYoGameDetailView: View {
     .sheet(isPresented: $showMigration) {
       GameMigrationView(game: game, installer: officialInstaller, launcher: launcher)
     }
+    .alert("用\(environmentRequest?.environment.title ?? "备用环境")启动星布谷地国服？",
+      isPresented: Binding(get: { environmentRequest != nil }, set: { if !$0 { environmentRequest = nil } }),
+      presenting: environmentRequest) { request in
+      Button("仅本次启动") { startPlanet(request, makeDefault: false) }
+      Button("设为默认并启动") { startPlanet(request, makeDefault: true) }
+      Button("取消", role: .cancel) {}
+    } message: { request in
+      Text(request.environment == .backup
+        ? "首次使用会创建备用 Wine 环境，之后会复用。两套环境共用游戏文件，分别保存配置和登录状态，可能需要重新登录。设为默认后，点「开始游戏」会使用备用环境，可在「…」切回原环境。"
+        : "原环境和备用环境都会保留。设为默认后，点「开始游戏」会使用原环境，可在「…」切回备用环境。")
+    }
     .alert("打开第二个\(game.clientTitle)客户端？", isPresented: $confirmSecond) {
       Button("取消", role: .cancel) {}
       Button("打开第二客户端") { secondaryInstance.launch(game) }
@@ -398,6 +419,22 @@ private struct MiHoYoGameDetailView: View {
 
   private var isInstalled: Bool { game.displayExecutableURL != nil }
 
+  private struct PlanetEnvironmentRequest {
+    let environment: PetitPlanetEnvironment
+    let executable: URL
+  }
+
+  private var canChoosePlanetEnvironment: Bool {
+    game == .petitPlanet && isInstalled && !locating && !launcher.occupied
+      && !game.installationDiskOffline && !officialInstaller.blocksLaunch(for: game)
+  }
+
+  private func startPlanet(_ request: PlanetEnvironmentRequest, makeDefault: Bool) {
+    guard canChoosePlanetEnvironment else { return }
+    locationError = nil
+    launcher.launchPetitPlanet(in: request.environment, makeDefault: makeDefault, expectedExecutable: request.executable)
+  }
+
   @ViewBuilder private var launchIssue: some View {
     if let message = issueMessage {
       VStack(alignment: .leading, spacing: 8) {
@@ -406,12 +443,12 @@ private struct MiHoYoGameDetailView: View {
           .foregroundStyle(.orange)
           .fixedSize(horizontal: false, vertical: true)
         if game == .petitPlanet, locationError == nil, case .failed = launcher.state,
-          launcher.petitPlanetExit != nil {
+          let exit = launcher.petitPlanetExit {
           HStack(spacing: 12) {
-            Button("用独立环境重试") { launcher.retryPetitPlanetInSeparateEnvironment() }
-              .disabled(locating || game.installationDiskOffline || officialInstaller.blocksLaunch(for: game))
+            Button("用\(exit.environment.other.title)重试") { launcher.retryPetitPlanetInSeparateEnvironment() }
+              .disabled(!canChoosePlanetEnvironment)
             Button("查看启动日志") { launcher.openLatestLog() }
-            Text("重试环境会保留并复用，可能需要重新登录。正常启动仍用原环境。")
+            Text("切换后可能需要重新登录。本次重试不更改默认环境。")
               .font(.caption)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -432,10 +469,17 @@ private struct MiHoYoGameDetailView: View {
   }
 
   private var statusTitle: String {
+    if game == .petitPlanet, launcher.stateGame == game, let running = launcher.currentPlanetEnvironment {
+      if launcher.state == .running { return "游戏运行中 · \(running.title)" }
+      if launcher.state == .preparing { return "正在准备启动 · \(running.title)" }
+    }
     if launcher.activeGame == game && launcher.state == .running { return "游戏运行中" }
     if launcher.stateGame == game && launcher.state == .preparing { return "正在准备启动" }
     if OfficialGameInstaller.pendingOperation(for: game) != nil { return "任务尚未完成 · 文件已保留" }
     if game.installationDiskOffline { return "安装磁盘未连接" }
+    if game == .petitPlanet, isInstalled, launcher.defaultPlanetEnvironment == .backup {
+      return "已安装 · 默认使用备用环境"
+    }
     return isInstalled ? "已安装" : "尚未安装"
   }
 

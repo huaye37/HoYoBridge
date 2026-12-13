@@ -1,5 +1,19 @@
 import Foundation
 
+/// Both profiles are private to the CN primary client. The backup keeps the
+/// existing 0.1.24 retry prefix so returning players do not lose its settings.
+enum PetitPlanetEnvironment: String, Sendable {
+  case original, backup
+
+  static let preferenceKey = "games.petitPlanet.defaultEnvironment"
+  var title: String { self == .backup ? "备用环境" : "原环境" }
+  var other: Self { self == .backup ? .original : .backup }
+
+  static func preferred(in defaults: UserDefaults) -> Self {
+    Self(rawValue: defaults.string(forKey: preferenceKey) ?? "") ?? .original
+  }
+}
+
 /// A Wine process exit code alone cannot identify the cause or the in-game stage.
 struct PetitPlanetExit {
   let executable: URL
@@ -14,11 +28,11 @@ struct PetitPlanetExit {
     self.elapsedSeconds = elapsed.components.seconds
   }
 
+  var environment: PetitPlanetEnvironment { isolatedRetry ? .backup : .original }
+
   var message: String {
-    let environment = isolatedRetry ? "独立环境" : "原环境"
     let duration = elapsedSeconds == 0 ? "不足 1 秒" : "约 \(elapsedSeconds) 秒"
-    let action = isolatedRetry ? "请对照两次启动日志，检查退出前的记录。" : "可用独立环境排查原 Wine 配置的影响。"
-    return "星布谷地在\(environment)运行\(duration)后退出（退出码 5）。\(action)"
+    return "星布谷地在\(environment.title)运行\(duration)后退出（退出码 5）。可切换环境再试。"
   }
 
   var logLine: String {
