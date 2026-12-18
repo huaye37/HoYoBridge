@@ -64,6 +64,18 @@ final class MiHoYoGameLaunchService: ObservableObject {
     launch(game, environment: preferred, makeDefault: false, expectedExecutable: nil)
   }
 
+  var canRetryGenshinAt60: Bool {
+    guard !isSecondary, stateGame == .genshin, case .failed = state,
+      let previous = genshin.retryAt60Executable else { return false }
+    return (try? MiHoYoGame.genshin.launchExecutable(defaults: clientDefaults)) == previous
+  }
+
+  func retryGenshinAt60() {
+    guard canRetryGenshinAt60, let previous = genshin.retryAt60Executable else { return }
+    launch(.genshin, environment: .original, makeDefault: false,
+      expectedExecutable: previous, standardFPS: true)
+  }
+
   func launchPetitPlanet(in environment: PetitPlanetEnvironment, makeDefault: Bool, expectedExecutable: URL) {
     guard !isSecondary else { return }
     launch(.petitPlanet, environment: environment, makeDefault: makeDefault, expectedExecutable: expectedExecutable)
@@ -77,7 +89,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
   }
 
   private func launch(_ game: MiHoYoGame, environment: PetitPlanetEnvironment,
-    makeDefault: Bool, expectedExecutable: URL?) {
+    makeDefault: Bool, expectedExecutable: URL?, standardFPS: Bool = false) {
     guard !isSecondary || SecondaryClientCopy.supports(game) else { return }
     guard launchTask == nil, gameProcess?.isRunning != true, !state.isBusy, state != .running else { return }
     petitPlanetExit = nil
@@ -122,7 +134,9 @@ final class MiHoYoGameLaunchService: ObservableObject {
           throw GameLaunchLocationError(reason: "准备期间安装目录或维护状态发生变化，未启动游戏。请重新检查后再启动。")
         }
         if game == .genshin && !isSecondary {
-          genshin.launchGenshin(preferences: .load(), gameDirectory: executable.deletingLastPathComponent())
+          let preferences = GameLaunchPreferences.load(defaults: clientDefaults)
+          genshin.launchGenshin(preferences: standardFPS ? preferences.usingFPSUnlockMode(.disabled) : preferences,
+            gameDirectory: executable.deletingLastPathComponent())
           return
         }
         let second = isSecondary

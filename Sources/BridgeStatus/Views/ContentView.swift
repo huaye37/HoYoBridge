@@ -488,6 +488,14 @@ private struct MiHoYoGameDetailView: View {
           .font(.callout)
           .foregroundStyle(.orange)
           .fixedSize(horizontal: false, vertical: true)
+        if game == .genshin, locationError == nil, launcher.canRetryGenshinAt60 {
+          HStack(spacing: 12) {
+            Button("本次用 60 FPS 重试") { launcher.retryGenshinAt60() }
+              .disabled(locating || game.installationDiskOffline || officialInstaller.blocksLaunch(for: game)
+                || officialInstaller.updates.contains(game) || officialInstaller.versionChecks.contains(game))
+            Button("查看启动日志") { launcher.openLatestLog() }
+          }
+        }
         if game == .petitPlanet, locationError == nil, case .failed = launcher.state,
           let exit = launcher.petitPlanetExit {
           HStack(spacing: 12) {

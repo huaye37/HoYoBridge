@@ -44,7 +44,7 @@ enum LauncherFailureDescription {
       }
     }
     let systemError = error as NSError
-    if ["HoYoBridge.StartupHelper", "HoYoBridge.Window"].contains(systemError.domain) {
+    if ["HoYoBridge.StartupHelper", "HoYoBridge.Window", "HoYoBridge.Startup"].contains(systemError.domain) {
       return systemError.localizedDescription
     }
     if systemError.domain == NSCocoaErrorDomain {
