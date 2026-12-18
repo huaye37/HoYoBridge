@@ -12,6 +12,7 @@ struct OfficialEngineCommands {
   var wait: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   var engineWasStopped: @MainActor () -> Bool = { false }
   var fetchReceipt: PetitPlanetReceipt.Fetch = { _ in throw PetitPlanetReceipt.Failure.unavailable }
+  var latestVersion: @Sendable (MiHoYoGame) async throws -> String = { _ in throw OfficialGameVersion.Failure.unavailable }
 }
 
 /// Bridges the official install engine; each request is scoped to one game client and region.
@@ -48,6 +49,12 @@ final class OfficialGameInstaller: ObservableObject {
   @Published private(set) var changingDownloadState = false
   @Published private(set) var checking: Set<MiHoYoGame> = []
   @Published private(set) var updates: Set<MiHoYoGame> = []
+  @Published private(set) var versionChecks: Set<MiHoYoGame> = []
+  @Published private(set) var versionNotices: [MiHoYoGame: String] = [:]
+  @Published private(set) var progress: [MiHoYoGame: OfficialTaskProgress] = [:]
+  private var reviewIDs: [MiHoYoGame: UUID] = [:]
+  private var refreshIDs: [MiHoYoGame: UUID] = [:]
+  private var versionCache: [MiHoYoGame: (path: String, version: String, latest: String, time: ContinuousClock.Instant)] = [:]
   @Published private(set) var uninstalling: Set<MiHoYoGame> = []
   @Published private(set) var cleaningDownloads: Set<MiHoYoGame> = []
   @Published private(set) var controllableDownloads: Set<MiHoYoGame> = []
@@ -220,12 +227,12 @@ final class OfficialGameInstaller: ObservableObject {
         }
       }
       guard !FileManager.default.fileExists(atPath: expectedDirectory.path) else { throw Failure("清理未完成，下载记录已保留。") }
-      for key in ["pendingInstall", "pendingOperation", "pendingUninstall", "taskDetached", "downloadDirectoryIdentity", "retryableTask"] {
+      for key in ["pendingInstall", "pendingOperation", "pendingUninstall", "taskDetached", "downloadDirectoryIdentity", "retryableTask", "updateVersion"] {
         defaults.removeObject(forKey: "games.\(game.rawValue).\(key)")
       }
       let directoryKey = game == .genshin ? "games.genshinCN.installationRoot" : "games.\(game.rawValue).installationRoot"
       if defaults.string(forKey: directoryKey) == expectedDirectory.path { defaults.removeObject(forKey: directoryKey) }
-      updates.remove(game)
+      invalidateVersion(game)
       messages[game] = movedToTrash ? "下载已取消，文件已移到废纸篓；清空废纸篓可释放空间。" : "下载已取消，已下载文件已清理。"
       diagnostics.record("incomplete_download_cleaned_" + game.rawValue)
       return true
@@ -301,6 +308,9 @@ final class OfficialGameInstaller: ObservableObject {
   func blockingMessage(for game: MiHoYoGame) -> String? {
     let tasks = taskGames
     guard let other = MiHoYoGame.allCases.first(where: { $0 != game && tasks.contains($0) }) else { return nil }
+    if updates.contains(game) {
+      return "请先处理\(other.clientTitle)的任务，再更新当前游戏。"
+    }
     if game.displayExecutableURL != nil && !blocksLaunch(for: game) {
       return "\(other.clientTitle)有下载或维护任务，仍可启动当前游戏。"
     }
@@ -342,7 +352,7 @@ final class OfficialGameInstaller: ObservableObject {
           !game.executableNames.contains(where: { FileManager.default.fileExists(atPath: URL(fileURLWithPath: path).appending(path: $0).path) }) else {
           throw Failure("后台卸载状态尚未确认，安装记录与任务保护已保留，请稍后再检查。")
         }
-        for key in ["pendingUninstall", "pendingInstall", "pendingOperation", "installationRoot", "taskDetached", "retryableTask", "downloadDirectoryIdentity"] {
+        for key in ["pendingUninstall", "pendingInstall", "pendingOperation", "installationRoot", "taskDetached", "retryableTask", "downloadDirectoryIdentity", "updateVersion"] {
           defaults.removeObject(forKey: "games.\(game.rawValue).\(key)")
         }
         if game == .genshin { defaults.removeObject(forKey: "games.genshinCN.installationRoot") }
@@ -416,11 +426,11 @@ final class OfficialGameInstaller: ObservableObject {
       guard !game.executableNames.contains(where: {
         FileManager.default.fileExists(atPath: expectedDirectory.appending(path: $0).path)
       }) else { throw Failure("卸载后仍检测到游戏文件，未清除安装记录。") }
-      for key in ["installationRoot", "pendingInstall", "pendingOperation", "retryableTask", "downloadDirectoryIdentity"] {
+      for key in ["installationRoot", "pendingInstall", "pendingOperation", "retryableTask", "downloadDirectoryIdentity", "updateVersion"] {
         defaults.removeObject(forKey: "games.\(game.rawValue).\(key)")
       }
       if game == .genshin { defaults.removeObject(forKey: "games.genshinCN.installationRoot") }
-      updates.remove(game)
+      invalidateVersion(game)
       defaults.removeObject(forKey: "games.\(game.rawValue).pendingUninstall")
       messages[game] = "游戏已卸载，兼容环境与其他游戏保留。"
       return true
@@ -482,6 +492,19 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   #if DEBUG
+  // Offscreen previews use an isolated installer with mock commands only.
+  func previewUpdate(_ game: MiHoYoGame, current: String, latest: String, transfer: OfficialTaskProgress?) {
+    guard commands != nil, engineStorageRoot != GameRuntimePaths.userStorageRoot else { return }
+    updates.insert(game)
+    versionNotices[game] = "\(current) → \(latest)"
+    if let transfer {
+      busy.insert(game)
+      activeOperations[game] = .update
+      controllableDownloads.insert(game)
+      progress[game] = transfer
+    }
+  }
+
   /// Integration-test entry point restricted to a disposable prefix and its child directory.
   func startIsolatedDiagnosticDownload(_ game: MiHoYoGame, directory: URL) async throws {
     guard engineStorageRoot.standardizedFileURL != GameRuntimePaths.userStorageRoot.standardizedFileURL,
@@ -524,26 +547,144 @@ final class OfficialGameInstaller: ObservableObject {
   }
   #endif
 
+  func invalidateVersion(_ game: MiHoYoGame) {
+    engineUpdates.remove(game)
+    refreshIDs.removeValue(forKey: game)
+    versionChecks.remove(game)
+    versionCache.removeValue(forKey: game)
+    versionNotices.removeValue(forKey: game)
+    updates.remove(game)
+  }
+
+  // Once begun, checks belong to this client, not the transient SwiftUI view.
+  // A foreground transition or game switch cannot cancel an ongoing receipt scan.
+  func refreshHome(_ game: MiHoYoGame) {
+    guard game.region == region else { return }
+    Task {
+      if Self.pendingOperation(for: game, defaults: defaults) == .update {
+        await reviewPendingUpdateIfReady(game)
+      }
+      await refreshVersion(game)
+    }
+  }
+
+  private func latestVersion(_ game: MiHoYoGame) async throws -> String {
+    if let commands { return try await commands.latestVersion(game) }
+    return try await OfficialGameVersion.latest(for: game)
+  }
+
+  private func updateDirectory(_ game: MiHoYoGame) -> URL? {
+    if let configured = game.configuredDirectory(defaults: defaults) { return configured }
+    guard defaults.object(forKey: game.installationDirectoryKey) == nil,
+      OfficialGameVersion.installed(at: game.defaultDirectory, for: game) != nil else { return nil }
+    return game.defaultDirectory
+  }
+
+  // Homepage probes never boot Wine, associate a folder, or submit a job.
+  func refreshVersion(_ game: MiHoYoGame, force: Bool = false) async {
+    guard game.region == region, !blocksLaunch(for: game), !versionChecks.contains(game),
+      !MiHoYoGame.isInstallationDiskOffline(game.configuredDirectory(defaults: defaults),
+        mountedVolumes: FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil) ?? []) else { return }
+    let target = game.configuredDirectory(defaults: defaults) ?? game.defaultDirectory
+    guard let version = OfficialGameVersion.installed(at: target, for: game) else {
+      if versionCache[game] != nil { invalidateVersion(game) }
+      return
+    }
+    if let cached = versionCache[game], cached.path == target.path, cached.version == version {
+      if !force && cached.time.duration(to: .now) < .seconds(120) { return }
+    } else if versionCache[game] != nil { invalidateVersion(game) }
+    let id = UUID()
+    refreshIDs[game] = id
+    versionChecks.insert(game)
+    defer {
+      if refreshIDs[game] == id {
+        refreshIDs.removeValue(forKey: game)
+        versionChecks.remove(game)
+      }
+    }
+    func valid() -> Bool {
+      !Task.isCancelled && refreshIDs[game] == id && !blocksLaunch(for: game)
+        && (game.configuredDirectory(defaults: defaults) ?? game.defaultDirectory).path == target.path
+        && OfficialGameVersion.installed(at: target, for: game) == version
+    }
+    do {
+      let latest = try await latestVersion(game)
+      guard valid(), let order = OfficialGameVersion.compare(local: version, latest: latest) else { return }
+      versionCache[game] = (target.path, version, latest, .now)
+      switch order {
+      case .orderedAscending:
+        if messages[game] == "当前游戏已是最新版本" || messages[game] == "更新完成" {
+          messages.removeValue(forKey: game)
+        }
+        updates.insert(game)
+        versionNotices[game] = "\(version) → \(latest)"
+      case .orderedSame:
+        // A separate need_update reported by HYP may be a same-version patch.
+        if !engineUpdates.contains(game) { updates.remove(game) }
+        versionNotices[game] = "版本 \(version)"
+      case .orderedDescending:
+        versionNotices[game] = "本地版本 \(version) 高于官方版本，暂不处理。"
+      }
+    } catch {
+      guard valid(), !updates.contains(game) else { return }
+      versionNotices[game] = error as? OfficialGameVersion.Failure == .untrustedPeer
+        ? "未能验证版本服务证书，可在「…」中重新检查更新"
+        : "暂时无法获取最新版本，可在「…」中重新检查更新"
+    }
+  }
+
+  private var engineUpdates: Set<MiHoYoGame> = []
+
+  private func knownTarget(_ game: MiHoYoGame, at root: URL) -> String? {
+    if let receipt = defaults.dictionary(forKey: "games.\(game.rawValue).updateVersion"),
+      receipt["path"] as? String == root.path, let target = receipt["target"] as? String, !target.isEmpty {
+      return target
+    }
+    guard let cached = versionCache[game], cached.path == root.path,
+      OfficialGameVersion.compare(local: cached.version, latest: cached.latest) == .orderedAscending else { return nil }
+    return cached.latest
+  }
+
+  private func checkRequiredVersion(_ game: MiHoYoGame, at root: URL) throws {
+    guard let target = knownTarget(game, at: root) else { return }
+    guard let local = OfficialGameVersion.installed(at: root, for: game),
+      let comparison = OfficialGameVersion.compare(local: local, latest: target),
+      comparison != .orderedAscending else {
+      throw Failure("官方已发布 \(target)，下载服务尚未同步。请稍后重试更新。")
+    }
+  }
+
   func checkForUpdates(_ game: MiHoYoGame) {
     guard game.region == region, !isOccupied else { return }
+    refreshIDs.removeValue(forKey: game)
+    versionChecks.remove(game)
     checking.insert(game)
-    updates.remove(game)
     messages[game] = "正在检查更新…"
     Task {
       defer { checking.remove(game) }
       do {
         try await connect()
-        guard let target = game.configuredDirectory(defaults: defaults) else { throw Failure("请先定位游戏目录。") }
+        guard let target = updateDirectory(game) else { throw Failure("请先定位游戏目录。") }
         try await requireLinkedDirectory(game, target: target)
         let info = try await checkedUpdate(game)
         if Self.updateStatus(info) == .available {
+          engineUpdates.insert(game)
           updates.insert(game)
-          messages[game] = "发现新版本，可在游戏管理中更新"
+          messages[game] = "发现新版本，点击「更新游戏」即可更新。"
         } else if Self.updateStatus(info) == .current {
+          try checkRequiredVersion(game, at: target)
+          invalidateVersion(game)
           messages[game] = "当前游戏已是最新版本"
         } else {
           messages[game] = "当前状态需要校验修复，未确认已是最新版本"
         }
+      } catch UpdateQueryError.unavailable {
+        resetConnection()
+        checking.remove(game)
+        await refreshVersion(game, force: true)
+        messages[game] = updates.contains(game)
+          ? "发现新版本。下载服务暂时无法查询更新，请稍后重试。"
+          : "下载服务暂时无法确认更新，请稍后重试。"
       } catch {
         resetConnection()
         messages[game] = error.localizedDescription
@@ -562,10 +703,27 @@ final class OfficialGameInstaller: ObservableObject {
     }
   }
 
+  private enum UpdateQueryError: LocalizedError {
+    case unavailable, mismatch
+    var errorDescription: String? {
+      switch self {
+      case .unavailable: "官方服务暂时无法查询更新。请检查网络后重试，已保留游戏文件。"
+      case .mismatch: "官方更新记录与所选区服或安装包不符。请核对区服和游戏目录。"
+      }
+    }
+  }
+
   private func checkedUpdate(_ game: MiHoYoGame) async throws -> [String: Any] {
-    guard let info = try await query("checkGameUpdate", ["gameBiz": biz(game), "package": game.officialPackage]) as? [String: Any],
-      info["result"] as? String == "success", OfficialDownloadPolicy.metadataMatches(info, client: game)
-      else { throw Failure("官方更新检查未成功或客户端记录不一致，请稍后重试。") }
+    let response: Any?
+    do { response = try await query("checkGameUpdate", ["gameBiz": biz(game), "package": game.officialPackage]) }
+    catch {
+      try Task.checkCancellation()
+      throw UpdateQueryError.unavailable
+    }
+    guard let info = response as? [String: Any]
+      else { throw UpdateQueryError.unavailable }
+    guard OfficialDownloadPolicy.metadataMatches(info, client: game) else { throw UpdateQueryError.mismatch }
+    guard info["result"] as? String == "success" else { throw UpdateQueryError.unavailable }
     return info
   }
 
@@ -584,7 +742,7 @@ final class OfficialGameInstaller: ObservableObject {
         try await connect()
         try await linkExistingGame(game, target: target)
         try await requireLinkedDirectory(game, target: target, automaticallyAssociate: false)
-        updates.remove(game)
+        invalidateVersion(game)
         messages[game] = "已关联当前目录，可以检查更新；关联不代表文件校验通过"
       } catch {
         resetConnection()
@@ -706,7 +864,7 @@ final class OfficialGameInstaller: ObservableObject {
     retainedMigrationSources[game] = source
     defaults.removeObject(forKey: "games.\(game.rawValue).migrationCopy")
     defaults.removeObject(forKey: "games.\(game.rawValue).migrationSource")
-    updates.remove(game)
+    invalidateVersion(game)
     messages[game] = "迁移完成，启动和更新已切换到新位置；原副本保留，可在确认游戏正常后自行清理。"
     diagnostics.record("migration_succeeded_" + game.rawValue)
   }
@@ -821,7 +979,47 @@ final class OfficialGameInstaller: ObservableObject {
     return record?["path"] as? String == path && record?["operation"] as? String == operation.rawValue
   }
 
-  private func finish(_ game: MiHoYoGame, target: URL, operation: Operation) async throws {
+  // A second source can confirm completion after an exact ready binding. It
+  // must never authorize a download or override an explicit client mismatch.
+  private func completionVersion(_ game: MiHoYoGame, target: URL) async throws
+    -> (info: [String: Any], tag: String?) {
+    do { return (try await checkedUpdate(game), nil) }
+    catch UpdateQueryError.unavailable {
+      guard let local = OfficialGameVersion.installed(at: target, for: game) else {
+        throw Failure("无法确认本地区服或版本。请检查安装目录后重试，更新记录已保留。")
+      }
+      if let context = defaults.dictionary(forKey: "games.\(game.rawValue).updateVersion") {
+        guard context["path"] as? String == target.path,
+          context["confirmed"] as? Bool == true || (context["source"] as? String).map({
+            OfficialGameVersion.compare(local: $0, latest: local) == .orderedAscending
+          }) == true else {
+          throw Failure("下载服务尚未确认本次补丁已完成。请稍后继续更新，已保留文件。")
+        }
+      }
+      let latest: String
+      do { latest = try await latestVersion(game) }
+      catch is CancellationError { throw CancellationError() }
+      catch OfficialGameVersion.Failure.untrustedPeer {
+        throw Failure("无法验证官方版本服务的证书。请检查网络和系统时间后继续更新，游戏文件已保留。")
+      } catch { throw UpdateQueryError.unavailable }
+      guard OfficialGameVersion.compare(local: local, latest: latest) == .orderedSame else {
+        throw Failure("本地版本 \(local) 与官方正式版本 \(latest) 不一致。请稍后继续更新。")
+      }
+      return (["result": "success", "status": "ready"], latest)
+    }
+  }
+
+  private func finish(_ game: MiHoYoGame, target: URL, operation: Operation,
+    confirmation: (info: [String: Any], tag: String?)? = nil) async throws {
+    let reviewID = UUID()
+    reviewIDs[game] = reviewID
+    progress[game] = OfficialTaskProgress(title: "正在确认\(operation.label)结果")
+    defer {
+      if reviewIDs[game] == reviewID {
+        reviewIDs.removeValue(forKey: game)
+        progress.removeValue(forKey: game)
+      }
+    }
     try checkTarget(target, game: game)
     guard let verifiedDirectoryID = Self.directoryIdentity(target) else {
       throw Failure("游戏目录已消失或不可访问，未确认安装完成。请连接原磁盘后重试。")
@@ -832,18 +1030,36 @@ final class OfficialGameInstaller: ObservableObject {
       local["status"] as? String == "ready" else {
       throw Failure("尚未收到此客户端和目录的就绪记录，未标记完成。请稍后重新连接任务。")
     }
-    if operation == .update {
-      guard Self.updateStatus(try await checkedUpdate(game)) == .current else {
+    var confirmedTag: String?
+      if operation == .update {
+      let check: (info: [String: Any], tag: String?)
+      if let confirmation { check = confirmation }
+      else { check = try await completionVersion(game, target: target) }
+      guard Self.updateStatus(check.info) == .current else {
         throw Failure("官方服务尚未确认更新至当前版本，文件与更新记录已保留。请稍后重试。")
       }
+      confirmedTag = check.tag
+      try checkRequiredVersion(game, at: target)
     }
     do {
       _ = try GameStorageManager.recognize(target, game: game, locations: GameClientDirectoryPolicy.locations(defaults: defaults))
       messages[game] = "正在读回校验官方文件清单，较慢磁盘可能需要几分钟…"
       let prefix = enginePrefix
       let fetch = commands?.fetchReceipt ?? PetitPlanetReceipt.fetch
+      progress[game] = .reviewing(operation: operation)
+      let report: OfficialPackageReceipt.Progress = { [weak self] processed, total in
+        guard total > 0 else { return }
+        Task { @MainActor in
+          guard let self, self.reviewIDs[game] == reviewID else { return }
+          let fraction = Double(processed) / Double(total)
+          guard fraction >= (self.progress[game]?.fraction ?? 0) else { return }
+          self.progress[game] = OfficialTaskProgress(title: "正在复核本地文件", fraction: fraction,
+            detail: "\(StatusFormatting.bytes(processed)) / \(StatusFormatting.bytes(total))")
+        }
+      }
       let work = Task.detached(priority: .utility) {
-        try await OfficialPackageReceipt.verifyInstalled(at: target, client: game, enginePrefix: prefix, fetch: fetch)
+        try await OfficialPackageReceipt.verifyInstalled(at: target, client: game, enginePrefix: prefix,
+          fetch: fetch, progress: report)
       }
       try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     } catch is CancellationError {
@@ -876,13 +1092,28 @@ final class OfficialGameInstaller: ObservableObject {
     guard Self.directoryIdentity(target) == verifiedDirectoryID,
       defaults.string(forKey: "games.\(game.rawValue).pendingInstall") == target.path,
       Self.pendingOperation(for: game, defaults: defaults) == operation else { throw Failure("任务记录已经改变，未标记完成。") }
+    if let confirmedTag {
+      if commands == nil, socket == nil || socket?.state != .running {
+        resetConnection()
+        guard try await attachEngine(hideWindow: false) else { throw UpdateQueryError.unavailable }
+      }
+      guard let fresh = try await localRecord(game), fresh["installPath"] as? String == windows,
+        fresh["status"] as? String == "ready", Self.directoryIdentity(target) == verifiedDirectoryID,
+        OfficialGameVersion.installed(at: target, for: game) == confirmedTag,
+        defaults.string(forKey: "games.\(game.rawValue).pendingInstall") == target.path,
+        Self.pendingOperation(for: game, defaults: defaults) == operation else {
+        throw Failure("复核期间安装状态发生变化，已保留更新记录，请重试。")
+      }
+      try Task.checkCancellation()
+    }
+    if operation == .update { try checkRequiredVersion(game, at: target) }
     guard game.saveDirectory(target, defaults: defaults) else {
       throw Failure("校验后目录归属发生变化，未改动安装记录。请检查安装位置。")
     }
-    for field in ["pendingInstall", "pendingOperation", "taskDetached", "retryableTask", "downloadDirectoryIdentity"] {
+    for field in ["pendingInstall", "pendingOperation", "taskDetached", "retryableTask", "downloadDirectoryIdentity", "updateVersion"] {
       defaults.removeObject(forKey: "games.\(game.rawValue).\(field)")
     }
-    updates.remove(game)
+    invalidateVersion(game)
     messages[game] = operation == .repair ? "校验修复完成" : operation == .update ? "更新完成" : "安装完成"
   }
 
@@ -892,6 +1123,45 @@ final class OfficialGameInstaller: ObservableObject {
         Self.directoryIdentity(target) == id else {
         throw Failure("下载目录已被替换，未在新目录写入。请确认原安装磁盘和目录。")
       }
+    }
+  }
+
+  // A previous launcher can leave an already installed update pending if
+  // checkGameUpdate failed. Reconcile only an idle, already-running engine.
+  // Never start, pause or resubmit an operation from the homepage.
+  func reviewPendingUpdateIfReady(_ game: MiHoYoGame) async {
+    guard canResume(game), Self.pendingOperation(for: game, defaults: defaults) == .update,
+      !defaults.bool(forKey: "games.\(game.rawValue).taskDetached"),
+      defaults.object(forKey: "games.\(game.rawValue).retryableTask") == nil,
+      let path = defaults.string(forKey: "games.\(game.rawValue).pendingInstall"),
+      let target = GameClientDirectoryPolicy.recordedDirectory(path),
+      game.configuredDirectory(defaults: defaults)?.path == path,
+      commands != nil || socket != nil || OfficialEngineDiagnostics.portIsOccupied(enginePort) else { return }
+    checking.insert(game)
+    defer { checking.remove(game) }
+    do {
+      try checkTarget(target, game: game)
+      try checkDownloadWitness(game, target: target)
+      if commands == nil, socket == nil {
+        guard try await attachEngine(hideWindow: false) else { return }
+      }
+      if let event = try await latestEvent(game), event["status"] as? String != "success" { return }
+      if let context = defaults.dictionary(forKey: "games.\(game.rawValue).updateVersion"),
+        context["confirmed"] as? Bool != true {
+        guard context["path"] as? String == path, let old = context["source"] as? String, !old.isEmpty,
+          let local = OfficialGameVersion.installed(at: target, for: game),
+          OfficialGameVersion.compare(local: old, latest: local) == .orderedAscending else { return }
+      }
+      guard let record = try await localRecord(game), record["status"] as? String == "ready",
+        record["installPath"] as? String == "Z:" + path.replacingOccurrences(of: "/", with: "\\"),
+        OfficialGameVersion.installed(at: target, for: game) != nil else { return }
+      try Task.checkCancellation()
+      try await finish(game, target: target, operation: .update)
+    } catch is CancellationError {
+      messages[game] = "已保留更新进度，可继续更新。"
+    } catch {
+      messages[game] = error.localizedDescription
+      resetConnection()
     }
   }
 
@@ -1048,7 +1318,8 @@ final class OfficialGameInstaller: ObservableObject {
     let resumingMaintenance = operation != .install && Self.pendingOperation(for: game, defaults: defaults) == operation
     let target: URL
     if operation != .install {
-      guard let directory = resumingMaintenance ? GameClientDirectoryPolicy.recordedDirectory(pendingPath) : game.configuredDirectory(defaults: defaults),
+      guard let directory = resumingMaintenance ? GameClientDirectoryPolicy.recordedDirectory(pendingPath)
+          : (operation == .update ? updateDirectory(game) : game.configuredDirectory(defaults: defaults)),
         FileManager.default.fileExists(atPath: directory.path) else {
         messages[game] = "游戏目录不可访问，请检查磁盘连接。"
         return
@@ -1094,15 +1365,26 @@ final class OfficialGameInstaller: ObservableObject {
     do { try checkTarget(target, game: game) } catch { messages[game] = error.localizedDescription; return }
     busy.insert(game)
     activeOperations[game] = operation
+    progress[game] = OfficialTaskProgress(title: "正在连接官方下载服务")
     messages[game] = "正在连接官方下载服务…"
     downloadTasks[game] = Task {
-      defer { downloadTasks.removeValue(forKey: game); busy.remove(game); paused.remove(game); controllableDownloads.remove(game); activeOperations.removeValue(forKey: game); toggleRequested = false; changingDownloadState = false }
+      defer {
+        downloadTasks.removeValue(forKey: game)
+        busy.remove(game)
+        paused.remove(game)
+        controllableDownloads.remove(game)
+        activeOperations.removeValue(forKey: game)
+        progress.removeValue(forKey: game)
+        toggleRequested = false
+        changingDownloadState = false
+      }
       do {
         if operation == .install && pendingPath == nil && target == game.defaultDirectory {
           try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
         try await connect()
         let identity = biz(game)
+        progress[game] = OfficialTaskProgress(title: "正在准备\(operation.label)")
         let windows = "Z:" + target.path.replacingOccurrences(of: "/", with: "\\")
         if approvedResume, game == .petitPlanet,
           let id = defaults.dictionary(forKey: "games.\(game.rawValue).retryableTask")?["receiptOnlyID"] as? String {
@@ -1128,9 +1410,10 @@ final class OfficialGameInstaller: ObservableObject {
         if approvedResume, operation != .repair {
           knownLocal = try await localRecord(game)
           if knownLocal?["installPath"] as? String == windows, knownLocal?["status"] as? String == "ready" {
-            if operation == .update { knownUpdate = try await checkedUpdate(game) }
+            let confirmation = operation == .update ? try await completionVersion(game, target: target) : nil
+            knownUpdate = confirmation?.info
             if operation == .install || knownUpdate.map(Self.updateStatus) == .current {
-              try await finish(game, target: target, operation: operation)
+              try await finish(game, target: target, operation: operation, confirmation: confirmation)
               return
             }
           }
@@ -1142,8 +1425,13 @@ final class OfficialGameInstaller: ObservableObject {
             let info: [String: Any]
             if let knownUpdate { info = knownUpdate } else { info = try await checkedUpdate(game) }
             guard Self.updateStatus(info) == .available else {
-              messages[game] = "未发现可执行的更新，请检查游戏状态。"
-              updates.remove(game)
+              if Self.updateStatus(info) == .current, !resumingMaintenance {
+                try checkRequiredVersion(game, at: target)
+                invalidateVersion(game)
+                messages[game] = "官方服务报告当前已是最新版本。"
+              } else {
+                messages[game] = "官方服务尚未就绪，请检查游戏目录或稍后重试。"
+              }
               return
             }
             let diskBackedResume = resumingMaintenance && knownLocal?["installPath"] as? String == windows
@@ -1222,6 +1510,15 @@ final class OfficialGameInstaller: ObservableObject {
         }
         else if !approvedResume { defaults.removeObject(forKey: "games.\(game.rawValue).downloadDirectoryIdentity") }
         messages[game] = "正在向官方服务提交任务…"
+        if operation == .update {
+          let key = "games.\(game.rawValue).updateVersion"
+          if !resumingMaintenance || defaults.dictionary(forKey: key)?["path"] as? String != target.path {
+            defaults.set(["path": target.path, "source": OfficialGameVersion.installed(at: target, for: game) ?? "",
+              "target": knownTarget(game, at: target) ?? ""], forKey: key)
+          }
+        } else if operation == .install {
+          defaults.removeObject(forKey: "games.\(game.rawValue).updateVersion")
+        }
         defaults.set(target.path, forKey: "games.\(game.rawValue).pendingInstall")
         defaults.set(operation.rawValue, forKey: "games.\(game.rawValue).pendingOperation")
         defaults.removeObject(forKey: "games.\(game.rawValue).taskDetached")
@@ -1235,9 +1532,12 @@ final class OfficialGameInstaller: ObservableObject {
           throw Failure("官方服务未确认\(operation.label)任务，已保留文件。请检查原目录并重新连接。")
         }
         messages[game] = "官方下载任务已提交，等待进度…"
+        progress[game] = OfficialTaskProgress(title: "等待官方服务返回\(operation.label)进度")
         controllableDownloads.insert(game)
         var connectionFailures = 0
         var silentPolls = 0
+        var previousSnapshot: OfficialTaskProgress?
+        var unchangedPolls = 0
         var controlPolls = 0
         for _ in 0..<28800 {
           try await wait(.seconds(3))
@@ -1256,7 +1556,8 @@ final class OfficialGameInstaller: ObservableObject {
             connectionFailures = 0
           } catch {
             connectionFailures += 1
-            guard connectionFailures < 3 else { throw Failure("下载进度连接中断，文件已保留。重新点击安装并选择同一位置可接回任务。") }
+            guard connectionFailures < 3 else { throw Failure("进度连接中断，已保留游戏文件。请在当前区服继续\(operation.label)。") }
+            progress[game] = OfficialTaskProgress(title: "正在重新连接\(operation.label)任务", fraction: progress[game]?.fraction)
             socket?.cancel(with: .goingAway, reason: nil)
             socket = nil
             try await connect()
@@ -1268,6 +1569,18 @@ final class OfficialGameInstaller: ObservableObject {
           }
           guard let snapshot else {
             silentPolls += 1
+            if operation == .update, !changingDownloadState, !paused.contains(game),
+              silentPolls.isMultiple(of: 5),
+              let context = defaults.dictionary(forKey: "games.\(game.rawValue).updateVersion"),
+              context["path"] as? String == target.path, let old = context["source"] as? String,
+              let installed = OfficialGameVersion.installed(at: target, for: game),
+              OfficialGameVersion.compare(local: old, latest: installed) == .orderedAscending,
+              let local = try await localRecord(game), local["status"] as? String == "ready",
+              local["installPath"] as? String == windows {
+              controllableDownloads.remove(game)
+              try await finish(game, target: target, operation: operation)
+              return
+            }
             guard silentPolls < 120 else { throw Failure("后台未返回此客户端的进度，尚未确认完成。请重新连接原任务。") }
             continue
           }
@@ -1276,26 +1589,32 @@ final class OfficialGameInstaller: ObservableObject {
           if status == "cancelled" {
             paused.insert(game)
             changingDownloadState = false
-          } else if ["progressing", "verifying", "success"].contains(status), !changingDownloadState || paused.contains(game) {
+          } else if ["progressing", "verifying", "success", "unzipping", "decompressing", "extracting"].contains(status), !changingDownloadState || paused.contains(game) {
             paused.remove(game)
             changingDownloadState = false
           }
-          let rawPercent = (snapshot["percent"] as? NSNumber)?.doubleValue ?? 0
-          let percent = rawPercent.isFinite ? max(0, min(100, rawPercent)) : 0
-          let speed = OfficialDownloadPolicy.bytes(snapshot["downloadSpeed"]) ?? 0
-          if changingDownloadState {
-            messages[game] = paused.contains(game) ? "正在恢复下载…" : "正在暂停下载…"
-          } else if paused.contains(game) {
-            messages[game] = "已暂停，下载文件保留"
-          } else if status == "verifying" {
-            messages[game] = "正在校验文件 \(String(format: "%.1f", percent))%"
-          } else if status == "progressing" {
-            messages[game] = "正在下载 \(String(format: "%.1f", percent))% · \(StatusFormatting.bytes(speed))/s"
-          } else {
-            messages[game] = "正在等待官方服务确认任务状态…"
+          let next = OfficialTaskProgress(event: snapshot, operation: operation)
+          unchangedPolls = next == previousSnapshot && !paused.contains(game) ? unchangedPolls + 1 : 0
+          previousSnapshot = next
+          if unchangedPolls >= 20 && !changingDownloadState && status != "success" && status != "failed" {
+            progress[game] = OfficialTaskProgress(title: "等待官方服务刷新进度", fraction: next.fraction,
+              detail: "最近一分钟没有新进度，已保留文件")
+            messages[game] = progress[game]?.title
+            if unchangedPolls >= 120 { throw Failure("后台长时间未返回新进度。请继续原任务，已保留文件。") }
+            continue
           }
+          if paused.contains(game), !changingDownloadState {
+            progress[game] = next.fraction == nil ? (progress[game]?.paused() ?? next) : next.paused()
+          } else if !changingDownloadState { progress[game] = next }
+          messages[game] = progress[game]?.title
           if status == "success" {
             controllableDownloads.remove(game)
+            let key = "games.\(game.rawValue).updateVersion"
+            if operation == .update, var context = defaults.dictionary(forKey: key),
+              context["path"] as? String == target.path {
+              context["confirmed"] = true
+              defaults.set(context, forKey: key)
+            }
             try await finish(game, target: target, operation: operation)
             return
           }
@@ -1438,7 +1757,8 @@ final class OfficialGameInstaller: ObservableObject {
     if let commands { return try await commands.query(action, arguments) }
     let json = String(data: try JSONSerialization.data(withJSONObject: ["action": action, "data": arguments]), encoding: .utf8)!
     let literal = String(data: try JSONSerialization.data(withJSONObject: [json]), encoding: .utf8)!
-    return try await evaluate("Promise.race([new Promise((resolve,reject)=>window.CefViewQuery({request:\(literal)[0],onSuccess:r=>resolve(r?JSON.parse(r):null),onFailure:c=>reject(Error(String(c)))})),new Promise((_,reject)=>setTimeout(()=>reject(Error('official-query-timeout')),180000))])", timeoutSeconds: 190)
+    let timeout = action == "checkGameUpdate" ? 25 : 180
+    return try await evaluate("Promise.race([new Promise((resolve,reject)=>window.CefViewQuery({request:\(literal)[0],onSuccess:r=>resolve(r?JSON.parse(r):null),onFailure:c=>reject(Error(String(c)))})),new Promise((_,reject)=>setTimeout(()=>reject(Error('official-query-timeout')),\(timeout * 1000)))])", timeoutSeconds: timeout + 10)
   }
 
   private func evaluate(_ expression: String, timeoutSeconds: Int = 20) async throws -> Any? {

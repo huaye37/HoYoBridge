@@ -75,12 +75,13 @@ enum OfficialPackageReceipt {
     }
   }
   typealias Entry = PinnedPackageManifest.File
+  typealias Progress = @Sendable (_ processed: UInt64, _ total: UInt64) -> Void
 
   static func verifyInstalled(at root: URL, client: MiHoYoGame, enginePrefix: URL,
-    fetch: PetitPlanetReceipt.Fetch = PetitPlanetReceipt.fetch) async throws {
+    fetch: PetitPlanetReceipt.Fetch = PetitPlanetReceipt.fetch, progress: Progress? = nil) async throws {
     try Task.checkCancellation()
     guard client == .petitPlanet, PetitPlanetReceipt.needsManifest(at: root) else {
-      return try verify(at: root, client: client)
+      return try verify(at: root, client: client, progress: progress)
     }
     try PetitPlanetReceipt.requireSupportedGame(at: root)
     let files = try await PetitPlanetReceipt.load(prefix: enginePrefix, fetch: fetch)
@@ -88,19 +89,22 @@ enum OfficialPackageReceipt {
     let dir = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard dir >= 0 else { throw Failure.content }
     defer { close(dir) }
-    var seen = Set<String>()
-    for entry in files {
-      try verify(entry, directory: dir, seen: &seen)
+    try verify(files, directory: dir, executables: ["petitplanet.exe"], progress: progress) {
+      try PetitPlanetReceipt.requireSupportedGame(at: root)
     }
-    guard seen.contains("petitplanet.exe") else { throw Failure.manifest }
-    try PetitPlanetReceipt.requireSupportedGame(at: root)
   }
 
-  static func verify(at root: URL, client: MiHoYoGame) throws {
+  static func verify(at root: URL, client: MiHoYoGame, progress: Progress? = nil) throws {
     try Task.checkCancellation()
     let dir = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard dir >= 0 else { throw Failure.content }
     defer { close(dir) }
+    let files = try readManifest(directory: dir)
+    let executables = Set(client.executableNames.map { $0.lowercased() })
+    try verify(files, directory: dir, executables: executables, progress: progress)
+  }
+
+  private static func readManifest(directory dir: Int32) throws -> [Entry] {
     let manifest = try regularFile(at: ["pkg_version"], root: dir, failure: .manifest)
     defer { try? manifest.close() }
     let limit = 32 * 1_024 * 1_024
@@ -111,18 +115,56 @@ enum OfficialPackageReceipt {
       contents.append(block)
     }
     if contents.starts(with: [0xef, 0xbb, 0xbf]) { contents.removeFirst(3) }
-    var seen = Set<String>()
+    // Decode once without allocating a second collection of all line slices.
+    // Release the bounded manifest buffer before hashing the game files.
+    var files: [Entry] = []
     let decoder = JSONDecoder()
-    let executables = Set(client.executableNames.map { $0.lowercased() })
-    for line in contents.split(separator: 10) where !line.allSatisfy({ $0 == 13 || $0 == 32 || $0 == 9 }) {
+    var start = contents.startIndex
+    while start < contents.endIndex {
       try Task.checkCancellation()
+      let end = contents[start...].firstIndex(of: 10) ?? contents.endIndex
+      let line = contents[start..<end]
+      start = end + 1
+      if line.allSatisfy({ $0 == 13 || $0 == 32 || $0 == 9 }) { continue }
       guard line.count <= 1_048_576, let entry = try? decoder.decode(Entry.self, from: line) else { throw Failure.manifest }
-      try verify(entry, directory: dir, seen: &seen)
+      files.append(entry)
     }
-    guard !executables.isDisjoint(with: seen) else { throw Failure.manifest }
+    return files
   }
 
-  private static func verify(_ entry: Entry, directory dir: Int32, seen: inout Set<String>) throws {
+  private static func verify(_ files: [Entry], directory dir: Int32, executables: Set<String>,
+    progress: Progress?, confirmClient: () throws -> Void = {}) throws {
+    var total: UInt64 = 0
+    for entry in files {
+      try Task.checkCancellation()
+      let (sum, overflow) = total.addingReportingOverflow(entry.fileSize)
+      guard !overflow else { throw Failure.manifest }
+      total = sum
+    }
+    if total > 0 { progress?(0, total) }
+    var processed: UInt64 = 0
+    var nextUpdate = ContinuousClock.now
+    var seen = Set<String>()
+    // Reuse a fixed buffer across every file, including multi-GB data packs.
+    let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 4 * 1_024 * 1_024, alignment: 64)
+    defer { buffer.deallocate() }
+    for entry in files {
+      try verify(entry, directory: dir, seen: &seen, buffer: buffer) { count in
+        processed += count
+        guard let progress, processed < total, ContinuousClock.now >= nextUpdate else { return }
+        nextUpdate = ContinuousClock.now.advanced(by: .milliseconds(200))
+        progress(processed, total)
+      }
+    }
+    // Reading the last block precedes its digest check and any trailing empty files.
+    guard !executables.isDisjoint(with: seen) else { throw Failure.manifest }
+    try confirmClient()
+    try Task.checkCancellation()
+    if total > 0 { progress?(total, total) }
+  }
+
+  private static func verify(_ entry: Entry, directory dir: Int32, seen: inout Set<String>,
+    buffer: UnsafeMutableRawBufferPointer, didRead: (UInt64) -> Void) throws {
     try Task.checkCancellation()
     guard entry.md5.utf8.count == 32, entry.md5.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else { throw Failure.manifest }
     let path = entry.remoteName.replacingOccurrences(of: "\\", with: "/")
@@ -139,10 +181,12 @@ enum OfficialPackageReceipt {
     var remaining = entry.fileSize
     while remaining > 0 {
       try Task.checkCancellation()
-      guard let data = try file.read(upToCount: Int(min(4 * 1_024 * 1_024, remaining))),
-        !data.isEmpty else { throw Failure.content }
-      digest.update(data: data)
-      remaining -= UInt64(data.count)
+      let count = Darwin.read(file.fileDescriptor, buffer.baseAddress, Int(min(UInt64(buffer.count), remaining)))
+      if count < 0 && errno == EINTR { continue }
+      guard count > 0 else { throw Failure.content }
+      digest.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[..<count]))
+      remaining -= UInt64(count)
+      didRead(UInt64(count))
     }
     guard (try file.read(upToCount: 1) ?? Data()).isEmpty,
       digest.finalize().map({ String(format: "%02x", $0) }).joined() == entry.md5.lowercased() else { throw Failure.content }

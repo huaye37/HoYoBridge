@@ -69,7 +69,7 @@ struct GameClientConfiguration {
         // not a substring, unknown channel, or a dictionary claiming multiple games.
         if let entries = try? JSONDecoder().decode([String: [String: String]].self, from: Data(value.utf8)),
           let key = entries.keys.first(where: { $0 != "hyp" }),
-          ["hyg_cn","hk4e_cn","bh3_cn","nap_cn","hyg_global","bh3_global"].contains(key),
+          MiHoYoGame.allCases.contains(where: { $0.officialBiz == key }),
           Set(entries.keys) == [key, "hyp"], entries[key]?["uapc"] != nil { officialHint = key }
       case "game_biz":
         guard !value.isEmpty else { return .invalid }

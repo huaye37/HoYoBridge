@@ -7,8 +7,11 @@ struct ContentView: View {
   @ObservedObject private var globalInstaller = OfficialGameInstaller.international
   @State private var selectedGame: MiHoYoGame = MiHoYoGame.starRail.rememberedClient()
   @State private var prerequisiteIssue: String?
+  private let previewInstaller: OfficialGameInstaller?
 
-  init(miHoYoLauncher: MiHoYoGameLaunchService, initialGame: MiHoYoGame? = nil) {
+  init(miHoYoLauncher: MiHoYoGameLaunchService, initialGame: MiHoYoGame? = nil,
+    previewInstaller: OfficialGameInstaller? = nil) {
+    self.previewInstaller = previewInstaller
     self.miHoYoLauncher = miHoYoLauncher
     self._selectedGame = State(initialValue: initialGame ?? MiHoYoGame.starRail.rememberedClient())
   }
@@ -16,7 +19,8 @@ struct ContentView: View {
   var body: some View {
     ZStack(alignment: .top) {
       Group {
-        MiHoYoGameDetailView(game: selectedGame, launcher: miHoYoLauncher, selection: $selectedGame)
+        MiHoYoGameDetailView(game: selectedGame, launcher: miHoYoLauncher, selection: $selectedGame,
+          previewInstaller: previewInstaller)
       }
       .id(selectedGame)
       .transition(.opacity)
@@ -60,9 +64,9 @@ struct ContentView: View {
     } message: {
       Text(prerequisiteIssue ?? "")
     }
-    .task { await LauncherArtworkStore.shared.refreshIfNeeded() }
+    .task { if previewInstaller == nil { await LauncherArtworkStore.shared.refreshIfNeeded() } }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active {
+      if phase == .active && previewInstaller == nil {
         Task { await LauncherArtworkStore.shared.refreshIfNeeded() }
       }
     }
@@ -71,6 +75,7 @@ struct ContentView: View {
 }
 
 private struct MiHoYoGameDetailView: View {
+  @Environment(\.scenePhase) private var scenePhase
   @ObservedObject private var officialInstaller: OfficialGameInstaller
   let game: MiHoYoGame
   @ObservedObject var launcher: MiHoYoGameLaunchService
@@ -78,11 +83,14 @@ private struct MiHoYoGameDetailView: View {
   @State private var confirmSecond = false
   @State private var environmentRequest: PlanetEnvironmentRequest?
   @Binding var selection: MiHoYoGame
-  init(game: MiHoYoGame, launcher: MiHoYoGameLaunchService, selection: Binding<MiHoYoGame>) {
+  private let previewing: Bool
+  init(game: MiHoYoGame, launcher: MiHoYoGameLaunchService, selection: Binding<MiHoYoGame>,
+    previewInstaller: OfficialGameInstaller? = nil) {
     self.game = game
     self.launcher = launcher
     self._selection = selection
-    self.officialInstaller = OfficialGameInstaller.service(for: game)
+    self.officialInstaller = previewInstaller ?? OfficialGameInstaller.service(for: game)
+    self.previewing = previewInstaller != nil
   }
   @State private var refreshID = UUID()
   @State private var locationError: String?
@@ -139,7 +147,7 @@ private struct MiHoYoGameDetailView: View {
           Text(message).font(.callout).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        if let message = officialInstaller.messages[game] {
+        if let message = officialInstaller.messages[game], officialInstaller.progress[game] == nil {
           Text(message).font(.callout).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -156,23 +164,32 @@ private struct MiHoYoGameDetailView: View {
           }
         }
         HStack(spacing: 16) {
-          VStack(alignment: .leading, spacing: 7) {
-            Text(statusTitle).font(.system(size: 17, weight: .semibold))
-            Text(statusSubtitle).font(.system(size: 13)).foregroundStyle(.white.opacity(0.9))
-              .lineLimit(1).truncationMode(.middle)
-            if measuringDiskUsage || diskUsage != nil {
-              Text(diskUsageText)
-                .font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
+          if let progress = officialInstaller.progress[game] {
+            OfficialTaskProgressView(progress: progress)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          } else {
+            VStack(alignment: .leading, spacing: 7) {
+              Text(statusTitle).font(.system(size: 17, weight: .semibold))
+              if isInstalled, !launcher.occupied, let notice = officialInstaller.versionNotices[game] {
+                Text(notice).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.95))
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+              Text(statusSubtitle).font(.system(size: 13)).foregroundStyle(.white.opacity(0.9))
+                .lineLimit(1).truncationMode(.middle)
+              if measuringDiskUsage || diskUsage != nil {
+                Text(diskUsageText)
+                  .font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
+              }
+              if isInstalled, let storagePerformanceNotice {
+                Text(storagePerformanceNotice)
+                  .font(.system(size: 12))
+                  .foregroundStyle(.white.opacity(0.8))
+                  .frame(maxWidth: 520, alignment: .leading)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
             }
-            if isInstalled, let storagePerformanceNotice {
-              Text(storagePerformanceNotice)
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.8))
-                .frame(maxWidth: 520, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            }
+            Spacer()
           }
-          Spacer()
           if let migration = officialInstaller.migrationProgress[game] {
             Button(migration.phase + "…") { showMigration = true }.buttonStyle(.bordered)
           } else if officialInstaller.cleaningDownloads.contains(game) {
@@ -180,31 +197,45 @@ private struct MiHoYoGameDetailView: View {
           } else if launcher.state == .running, launcher.activeGame == game {
             Button("退出游戏") { launcher.stop() }.buttonStyle(.bordered)
           } else if officialInstaller.checking.contains(game) {
-            ProgressView("检查更新中…")
+            ProgressView().controlSize(.small).accessibilityLabel("正在检查游戏状态")
           } else if officialInstaller.busy.contains(game) {
             if officialInstaller.uninstalling.contains(game) {
               ProgressView("正在卸载…")
             } else if officialInstaller.controllableDownloads.contains(game) {
-            Button((officialInstaller.paused.contains(game) ? "继续" : "暂停") + (officialInstaller.activeOperations[game]?.label ?? "下载")) {
-              officialInstaller.togglePause()
-            }.buttonStyle(.borderedProminent).tint(LauncherTheme.accent)
+              let paused = officialInstaller.paused.contains(game)
+              let action = officialInstaller.changingDownloadState ? (paused ? "正在恢复…" : "正在暂停…")
+                : (paused ? "继续" : "暂停") + (officialInstaller.activeOperations[game]?.label ?? "下载")
+              Button { officialInstaller.togglePause() } label: {
+                Label(action, systemImage: paused ? "play.fill" : "pause.fill")
+                  .frame(minWidth: 104, minHeight: 32)
+              }
+              .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(LauncherTheme.accent)
               .disabled(officialInstaller.changingDownloadState)
             } else {
-              ProgressView("正在准备任务…")
+              ProgressView().controlSize(.small).accessibilityLabel("正在处理任务")
             }
           } else if officialInstaller.hasPendingUninstall(game) {
             Button("检查卸载结果") { officialInstaller.reconcileUninstall(game) }
               .disabled(!officialInstaller.busy.isEmpty || !officialInstaller.checking.isEmpty || launcher.state.isBusy || launcher.state == .running)
-          } else if let pending = OfficialGameInstaller.pendingOperation(for: game) {
-            Button("重新连接\(pending == .repair ? "修复" : pending == .update ? "更新" : "安装")任务") {
-              officialInstaller.resume(game)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(LauncherTheme.accent)
-            .disabled(!officialInstaller.canResume(game) || launcher.state.isBusy || launcher.state == .running)
           } else if game.installationDiskOffline {
             Button("重新检查磁盘") { refreshID = UUID() }
-              .disabled(officialInstaller.isOccupied || launcher.state.isBusy || launcher.state == .running)
+              .disabled(officialInstaller.busy.contains(game) || launcher.occupied)
+          } else if let pending = OfficialGameInstaller.pendingOperation(for: game) {
+            Button { officialInstaller.resume(game) } label: {
+              Label("继续\(pending.label)", systemImage: "arrow.down.circle.fill")
+                .font(.system(size: 17, weight: .semibold)).frame(minWidth: 160, minHeight: 40)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(LauncherTheme.accent)
+            .disabled(!officialInstaller.canResume(game) || launcher.occupied || secondBlocksMaintenance || game.installationDiskOffline)
+          } else if isInstalled && officialInstaller.updates.contains(game) {
+            Button { officialInstaller.install(game, operation: .update) } label: {
+              Label("更新游戏", systemImage: "arrow.down.circle.fill")
+                .font(.system(size: 17, weight: .semibold)).frame(minWidth: 160, minHeight: 40)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(LauncherTheme.accent)
+            .disabled(!canManage || locating)
+          } else if isInstalled && officialInstaller.versionChecks.contains(game) {
+            ProgressView("正在检查版本…").controlSize(.small)
           } else if isInstalled {
             Button { locationError = nil; launcher.launch(game) } label: {
               Label("开始游戏", systemImage: "play.fill")
@@ -239,7 +270,8 @@ private struct MiHoYoGameDetailView: View {
                 Text("第二客户端由\(owner.clientTitle)使用")
               } else {
                 Button("打开第二客户端…") { confirmSecond = true }
-                  .disabled(secondaryInstance.occupied || officialInstaller.blocksLaunch(for: game) || officialInstaller.isOccupied)
+                  .disabled(secondaryInstance.occupied || officialInstaller.blocksLaunch(for: game) || officialInstaller.isOccupied
+                    || officialInstaller.updates.contains(game) || officialInstaller.versionChecks.contains(game))
               }
               Divider()
             }
@@ -298,6 +330,14 @@ private struct MiHoYoGameDetailView: View {
       .shadow(color: .black.opacity(0.7), radius: 8, y: 2)
     }
     .id(refreshID)
+    .task(id: versionTaskID) {
+      guard !previewing, !launcher.occupied, !secondBlocksMaintenance, !locating, !Task.isCancelled else { return }
+      officialInstaller.refreshHome(game)
+      while scenePhase == .active && !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(300)) } catch { return }
+        officialInstaller.refreshHome(game)
+      }
+    }
     .task(id: game.configuredDirectory?.path ?? game.defaultDirectory.path) {
       let directory = game.configuredDirectory ?? game.defaultDirectory
       let notice = await Task.detached(priority: .utility) {
@@ -308,6 +348,7 @@ private struct MiHoYoGameDetailView: View {
     }
     .task(id: diskUsageTaskID) {
       diskUsage = nil
+      guard !previewing else { return }
       guard let root = installationDirectory else { measuringDiskUsage = false; return }
       measuringDiskUsage = true
       let scan = Task.detached(priority: .utility) { try GameDiskUsage.measure(root) }
@@ -417,7 +458,7 @@ private struct MiHoYoGameDetailView: View {
     return "\(title)：\(diskUsage.approximate ? "约 " : "")\(StatusFormatting.bytes(diskUsage.bytes))"
   }
 
-  private var isInstalled: Bool { game.displayExecutableURL != nil }
+  private var isInstalled: Bool { previewing || game.displayExecutableURL != nil }
 
   private struct PlanetEnvironmentRequest {
     let environment: PetitPlanetEnvironment
@@ -426,7 +467,12 @@ private struct MiHoYoGameDetailView: View {
 
   private var canChoosePlanetEnvironment: Bool {
     game == .petitPlanet && isInstalled && !locating && !launcher.occupied
+      && !officialInstaller.updates.contains(game) && !officialInstaller.versionChecks.contains(game)
       && !game.installationDiskOffline && !officialInstaller.blocksLaunch(for: game)
+  }
+
+  private var versionTaskID: String {
+    "\(game.rawValue):\(game.configuredDirectory?.path ?? game.defaultDirectory.path):\(scenePhase == .active):\(launcher.occupied):\(secondBlocksMaintenance):\(locating):\(refreshID)"
   }
 
   private func startPlanet(_ request: PlanetEnvironmentRequest, makeDefault: Bool) {
@@ -475,8 +521,9 @@ private struct MiHoYoGameDetailView: View {
     }
     if launcher.activeGame == game && launcher.state == .running { return "游戏运行中" }
     if launcher.stateGame == game && launcher.state == .preparing { return "正在准备启动" }
-    if OfficialGameInstaller.pendingOperation(for: game) != nil { return "任务尚未完成 · 文件已保留" }
     if game.installationDiskOffline { return "安装磁盘未连接" }
+    if let pending = OfficialGameInstaller.pendingOperation(for: game) { return "\(pending.label)尚未完成 · 文件已保留" }
+    if isInstalled && officialInstaller.updates.contains(game) { return "发现新版本" }
     if game == .petitPlanet, isInstalled, launcher.defaultPlanetEnvironment == .backup {
       return "已安装 · 默认使用备用环境"
     }
@@ -484,6 +531,7 @@ private struct MiHoYoGameDetailView: View {
   }
 
   private var statusSubtitle: String {
+    if previewing { return "~/Games/HoYoBridge/" + game.defaultDirectory.lastPathComponent }
     if game.installationDiskOffline {
       return "请重新连接磁盘后检查，安装记录已保留：\(game.configuredDirectory?.path ?? "")"
     }
@@ -532,6 +580,7 @@ private struct MiHoYoGameDetailView: View {
           locationError = "目录在校验后发生变化或与其他客户端冲突，原目录未更改。"
           return
         }
+        officialInstaller.invalidateVersion(game)
         locationError = nil
         refreshID = UUID()
       } catch {

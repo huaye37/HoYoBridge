@@ -21,6 +21,7 @@ struct OfficialDownloadStateTests {
     var onStop: (() throws -> Void)?
     var onClear: (() throws -> Void)?
     var onWait: (() -> Void)?
+    var latestVersion: @Sendable (MiHoYoGame) async throws -> String = { _ in "7.3.0" }
     lazy var service: OfficialGameInstaller = makeService()
     func restart() { events.removeAll(); service = makeService() }
     private func makeService() -> OfficialGameInstaller {
@@ -43,7 +44,7 @@ struct OfficialDownloadStateTests {
         events.isEmpty ? nil : events.removeFirst()
       }, clear: { [unowned self] _ in clearCount += 1; events.removeAll(); try onClear?() },
       availableSpace: { [unowned self] _ in free }, wait: { [unowned self] _ in onWait?(); await Task.yield() },
-      engineWasStopped: { [unowned self] in stopped }))
+      engineWasStopped: { [unowned self] in stopped }, latestVersion: latestVersion))
     }
 
     init(_ client: MiHoYoGame = .starRailGlobal) throws {
@@ -86,6 +87,17 @@ struct OfficialDownloadStateTests {
       registered = true; status = "ready"; events = [event("verifying"), event("success")]
       return nil // HYP may start a job with an empty callback.
     }
+    func installed(_ version: String, damaged: Bool = false) throws {
+      try writePackage(damaged: damaged)
+      try Data("game_biz=\(client.officialBiz)\ngame_version=\(version)".utf8)
+        .write(to: directory.appending(path: "config.ini"))
+      if !client.officialPackage.isEmpty {
+        try Data(client.officialPackage.utf8).write(to: directory.appending(path: "pkg_area_name"))
+      }
+      try #require(client.saveDirectory(directory, defaults: defaults))
+      registered = true
+      status = "ready"
+    }
     func idle() async throws {
       let end = ContinuousClock.now + .seconds(10)
       while !service.busy.isEmpty || !service.checking.isEmpty {
@@ -107,6 +119,150 @@ struct OfficialDownloadStateTests {
     #expect(f.writes.first?["voiceLangList"] as? [String] == ["zh-cn"])
     #expect(f.defaults.string(forKey: f.key + "pendingInstall") == nil)
     #expect(client.configuredDirectory(defaults: f.defaults)?.path == f.directory.path)
+  }
+
+  @Test func homepageShowsOnlyNewerVersionsWithoutLaunchingAnEngine() async throws {
+    let f = try Fixture(.genshin)
+    defer { f.clean() }
+    try f.installed("7.2.0")
+    await f.service.refreshVersion(.genshin)
+    #expect(f.service.updates == [.genshin])
+    #expect(f.service.versionNotices[.genshin] == "7.2.0 → 7.3.0")
+    #expect(!f.service.isOccupied && f.service.versionChecks.isEmpty)
+    await f.service.refreshVersion(.genshinGlobal)
+    #expect(f.service.updates == [.genshin])
+    try f.installed("7.3.0")
+    await f.service.refreshVersion(.genshin)
+    #expect(f.service.updates.isEmpty && f.calls.isEmpty)
+    #expect(f.writes.isEmpty && f.clearCount == 0)
+  }
+
+  @Test func sameVersionEnginePatchSurvivesBackgroundVersionComparison() async throws {
+    let f = try Fixture(.genshin)
+    defer { f.clean() }
+    try f.installed("7.3.0")
+    f.service.checkForUpdates(.genshin)
+    try await f.idle()
+    await f.service.refreshVersion(.genshin, force: true)
+    #expect(f.service.updates.contains(.genshin))
+    #expect(f.writes.isEmpty)
+  }
+
+  @Test func staleReadyReplyCannotHideOrCompleteKnownUpdate() async throws {
+    let f = try Fixture(.genshin)
+    defer { f.clean() }
+    try f.installed("7.2.0")
+    await f.service.refreshVersion(f.client)
+    f.update = ["result": "success", "status":"ready"]
+    f.service.checkForUpdates(f.client)
+    try await f.idle()
+    #expect(f.service.updates.contains(f.client))
+    f.service.install(f.client, operation: .update)
+    try await f.idle()
+    #expect(f.service.updates.contains(f.client))
+    f.remember("update")
+    await f.service.reviewPendingUpdateIfReady(f.client)
+    #expect(f.service.blocksLaunch(for: f.client) && f.writes.isEmpty)
+    #expect(f.service.messages[f.client]?.contains("7.3.0") == true)
+  }
+
+  @Test(arguments: ["rejected", "paused", "running", "same-version"])
+  func automaticReviewLeavesUnconfirmedTasksAlone(scenario: String) async throws {
+    let f = try Fixture(.genshin)
+    defer { f.clean() }
+    try f.installed("7.3.0")
+    f.remember("update")
+    f.update = ["result": "fail"]
+    switch scenario {
+    case "rejected": f.defaults.set(["path": f.directory.path, "operation":"update"], forKey: f.key + "retryableTask")
+    case "paused": f.events = [f.event("cancelled")]
+    case "running": f.events = [f.event("progressing")]
+    default: f.defaults.set(["path": f.directory.path, "source":"7.3.0"], forKey: f.key + "updateVersion")
+    }
+    await f.service.reviewPendingUpdateIfReady(f.client)
+    #expect(f.service.blocksLaunch(for: f.client) && f.writes.isEmpty)
+    #expect(!f.calls.contains("checkGameUpdate") && !f.calls.contains("pauseDownload"))
+  }
+
+  @Test func missingSuccessEventRecoversOnlyAfterNewVersionAndReady() async throws {
+    let f = try Fixture(.genshin)
+    defer { f.clean() }
+    try f.installed("7.2.0")
+    f.status = "need_update"
+    f.onWrite = {
+      try f.installed("7.3.0")
+      f.update = ["result":"fail"]
+      return nil
+    }
+    await f.service.refreshVersion(f.client)
+    f.service.install(f.client, operation: .update)
+    try await f.idle()
+    #expect(f.service.messages[f.client] == "更新完成")
+    #expect(f.writes.count == 1 && !f.service.blocksLaunch(for: f.client))
+    #expect(f.defaults.object(forKey: f.key + "updateVersion") == nil)
+  }
+
+  @Test(arguments: ["success", "detached", "older", "corrupt", "wrong-client", "wrong-status", "wrong-path", "untrusted", "unavailable"])
+  func updateReviewRequiresExactBindingAndEvidence(_ scenario: String) async throws {
+    let f = try Fixture(.genshin)
+    defer { f.clean() }
+    try f.installed(scenario == "older" ? "7.2.0" : "7.3.0", damaged: scenario == "corrupt")
+    f.remember("update")
+    f.update = ["result":"failed"]
+    if scenario == "wrong-client" { f.update["gameBiz"] = "hk4e_global" }
+    if scenario == "wrong-status" { f.status = "need_update" }
+    if scenario == "wrong-path" { f.overrideRecord = f.record; f.overrideRecord?["installPath"] = f.windows + "-other" }
+    if scenario == "untrusted" { f.latestVersion = { _ in throw OfficialGameVersion.Failure.untrustedPeer } }
+    if scenario == "unavailable" { f.latestVersion = { _ in throw OfficialGameVersion.Failure.unavailable } }
+    if scenario == "detached" {
+      f.defaults.set(true, forKey: f.key + "taskDetached")
+      await f.service.reviewPendingUpdateIfReady(f.client)
+      #expect(f.calls.isEmpty)
+      f.service.resume(f.client)
+      try await f.idle()
+    } else {
+      await f.service.reviewPendingUpdateIfReady(f.client)
+    }
+    let finished = ["success", "detached"].contains(scenario)
+    #expect((f.defaults.string(forKey: f.key + "pendingInstall") == nil) == finished)
+    #expect(f.service.blocksLaunch(for: f.client) == !finished)
+    if finished { #expect(f.calls.filter { $0 == "checkGameUpdate" }.count == 1) }
+    if scenario == "corrupt" { #expect(f.defaults.string(forKey: f.key + "pendingOperation") == "repair") }
+    if scenario == "wrong-client" { #expect(f.service.messages[f.client]?.contains("区服") == true) }
+    if scenario == "untrusted" { #expect(f.service.messages[f.client]?.contains("证书") == true) }
+    #expect(f.writes.isEmpty && !f.calls.contains("pauseDownload") && f.service.progress.isEmpty)
+  }
+
+  @Test(arguments: MiHoYoGame.allCases)
+  func updatingHasTransferAndVerificationProgressAndNoStaleState(client: MiHoYoGame) async throws {
+    let f = try Fixture(client)
+    defer { f.clean() }
+    try f.installed("7.2.0")
+    f.status = "need_update"
+    f.onWrite = {
+      try f.installed("7.3.0")
+      f.update = ["result": "success", "status":"ready"]
+      var transfer = f.event("progressing")
+      transfer["percent"] = 30
+      transfer["downloadSpeed"] = 3_000_000
+      var check = f.event("verifying")
+      check["percent"] = 4
+      f.events = [transfer, check, f.event("success")]
+      return nil
+    }
+    var states: [OfficialTaskProgress] = []
+    f.onWait = { if let current = f.service.progress[f.client] { states.append(current) } }
+    await f.service.refreshVersion(f.client)
+    #expect(f.service.updates == [client])
+    #expect(f.service.versionNotices[client] == "7.2.0 → 7.3.0")
+    f.service.install(f.client, operation: .update)
+    try await f.idle()
+    #expect(states.contains { $0.title == "正在下载更新" && $0.fraction == 0.3 && $0.detail == "3.00 MB/s" })
+    #expect(states.contains { $0.title == "正在校验文件" && $0.fraction == 0.04 })
+    #expect(f.service.updates.isEmpty && f.service.progress.isEmpty && f.service.activeOperations.isEmpty)
+    #expect(f.service.messages[f.client] == "更新完成" && f.writes.count == 1)
+    #expect(f.writes.first?["gameBiz"] as? String == client.officialBiz)
+    #expect(f.writes.first?["package"] as? String == client.officialPackage)
   }
 
   @Test func failedDownloadRetainsChunksAndRebuildsOnlyItsExactTask() async throws {

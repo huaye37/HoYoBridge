@@ -59,7 +59,18 @@ struct GameClientLayoutTests {
         service.presentPlanetExitForTesting(exit)
       }
 #endif
-      let view = NSHostingView(rootView: ContentView(miHoYoLauncher: service, initialGame: game)
+      var preview: OfficialGameInstaller?
+#if DEBUG
+      if let scenario = ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_UPDATE"] {
+        let commands = OfficialEngineCommands(query: { _, _ in Issue.record("Preview reached an engine"); return nil }, stop: {})
+        preview = OfficialGameInstaller(region: game.region, storageRoot: output, commands: commands)
+        let transfer = OfficialTaskProgress(event: ["status":"progressing", "percent":42.6,
+          "processedBytes":5_325_000_000, "totalBytes":12_500_000_000, "downloadSpeed":32_700_000], operation:.update)
+        preview?.previewUpdate(game, current: "7.2.0", latest: "7.3.0",
+          transfer: scenario == "transfer" ? transfer : nil)
+      }
+#endif
+      let view = NSHostingView(rootView: ContentView(miHoYoLauncher: service, initialGame: game, previewInstaller: preview)
         .frame(width: CGFloat(width), height: CGFloat(height)))
       let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
         styleMask: [.borderless], backing: .buffered, defer: false)

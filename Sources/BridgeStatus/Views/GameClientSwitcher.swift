@@ -9,8 +9,10 @@ struct GameClientSwitcher: View {
       Picker("客户端版本", selection: $selection) {
         ForEach(GameClientRegion.allCases) { region in
           let client = selection.client(in: region)
-          Text(client.regionDescription + (OfficialGameInstaller.pendingOperation(for: client) != nil
-            ? " · 下载未完成" : client.executableURL != nil ? " · 已安装" : ""))
+          let pending = OfficialGameInstaller.pendingOperation(for: client)
+          let installer = OfficialGameInstaller.service(for: client)
+          Text(client.regionDescription + (pending.map { " · " + $0.label + (installer.paused.contains(client) ? "已暂停" : "未完成") }
+            ?? (installer.updates.contains(client) ? " · 有更新" : client.executableURL != nil ? " · 已安装" : "")))
             .tag(client)
         }
       }
