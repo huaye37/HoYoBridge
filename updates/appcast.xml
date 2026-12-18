@@ -4,41 +4,41 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.25</title>
-            <pubDate>Sun, 13 Dec 2026 18:59:50 +0800</pubDate>
-            <sparkle:version>0.1.25</sparkle:version>
-            <sparkle:shortVersionString>0.1.25</sparkle:shortVersionString>
+            <title>0.1.26</title>
+            <pubDate>Fri, 18 Dec 2026 21:29:20 +0800</pubDate>
+            <sparkle:version>0.1.26</sparkle:version>
+            <sparkle:shortVersionString>0.1.26</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.25
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.26
 
 ## 新增功能
 
-- 星布谷地国服新增「… → 用备用环境启动…」。能到登录页却遇到验证白窗时，先退出游戏，再从这里切换。无须等待退出码 5，无须重下游戏或手动移动文件夹。
-- 选「仅本次启动」可以先试用。选「设为默认并启动」后，下次点「开始游戏」会沿用这套环境。需要切回时，选「… → 用原环境启动… → 设为默认并启动」。
+- 五款游戏的国服和国际服都能在主页检查游戏版本。发现正式新版后，「开始游戏」会变成「更新游戏」，并显示当前版本和目标版本。点击后才会开始更新。崩坏 3 国际服仅限欧美官服。
+- 安装、更新和修复时，主页会显示当前阶段、进度条和百分比。官方服务提供下载量、总量和速度时一并显示。下载可以暂停和继续，本地复核按实际读取的清单文件字节数显示进度。
 
 ## 改进与修复
 
-- 每款游戏的国服和国际服原本就有各自的 Wine 环境。新版额外为星布谷地国服主窗口提供环境选择，保留原配置、国际服和第二客户端。两套环境共用游戏文件，分别保存 Wine 设置和登录状态，首次切换可能需要重新登录。
-- 若用过 0.1.24 的「用独立环境重试」，新版会复用这套备用环境。主窗口出现退出码 5 时可一键切换到另一套环境重试，不改变默认选择。游戏页会显示正在使用的环境。
+- 修复游戏下载完成后因官方版本查询失败而反复提示「重新连接更新任务」的问题。后台已确认该区服和目录就绪时，星桥可用官方正式版本与本地清单再次核对。证据不足时保留任务和游戏文件。
+- 区服菜单区分下载、更新、修复和暂停状态。网络查询失败与区服记录不符会给出不同提示。等待进度时不再用 0% 代替缺失的数字。
 
 ## 升级方式
 
-- 在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。升级不会主动切换环境。安装前请退出游戏并暂停下载。
-- 适用于 Apple Silicon、macOS 26 或更新版本。使用 ad-hoc 签名，未经 Apple 公证。
+- 在「设置 → 应用更新 → 检查更新…」安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。若旧任务阻止升级，先退出游戏并暂停下载。仍有未完成的任务时，可选「… → 结束任务，保留文件」，升级后回到对应区服点「继续更新」。
+- 适用于 Apple Silicon、macOS 26 或更新版本。应用为 ad-hoc 签名，未经 Apple 公证。
 
 ## 验证情况与已知问题
 
-- [M1 玩家反馈](https://github.com/huaye37/HoYoBridge/discussions/1#discussioncomment-20354750)来自 0.1.24。该玩家在 macOS 26.6.2 上手动新建环境后完成验证并进入游戏。白窗的具体原因仍未确定，0.1.25 的新入口尚待该设备复测。
-- 本机用 M5 Pro、macOS 27.3、CrossOver Wine 11.0-1 和 DXMT 0.80，在星布谷地国服 1.0.0 的临时副本上测试，窗口 1024 × 576，目标 60 FPS。首轮第三次启动进入登录场景后提前退出，原因未确定。复测时临时使用备用环境、设为默认、重新加载默认配置、切回原环境四次均出现窗口并进入登录场景，每次观察约 70 秒。
-- 构建、离线测试和界面离屏渲染通过。实机测试调用启动服务，未操作账号、短信或人机验证，未验证持续游玩、性能或双开。
+- 10 个客户端的官方正式版本查询均已实测。使用模拟任务逐区服验证新版识别、更新请求、下载和校验阶段切换、完成后恢复启动入口。检查了常规及紧凑窗口的新版提示和进度条布局。
+- 本机原神国服 7.3.0 已实际复核完成，确认原任务解除，主页恢复「开始游戏」。未重新下载整包、登录或游玩。其他客户端尚未逐一实测完整版本升级。
+- 网络不可用或证书验证不通过时，星桥可能无法确认最新版本。可稍后从「… → 检查更新」重试。阶段切换时进度会重新计数，下载进度到达 100% 后还需等待复核。
 
-[查看 v0.1.24 → v0.1.25 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.24...v0.1.25)
+[查看 v0.1.25 → v0.1.26 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.25...v0.1.26)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.25/HoYoBridge-macOS-arm64.zip" length="8759842" type="application/octet-stream" sparkle:edSignature="9KKoznfdIcpOD6ur78vxgUijmTj+6cOCU4tJaOqxESKsT5ubOUn/4OKuOmILiBfUAnF3jEB2c2Vip8LEqN3PCw=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.26/HoYoBridge-macOS-arm64.zip" length="8842483" type="application/octet-stream" sparkle:edSignature="NQiTtWg0KopIj+tL72MLGX24Jvqod57oBc4bMg956I1zEG62MYjJMV1gGwCGWobQN5xmezpXqYhYqRVRvCBiCw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 0wvIIkUcjlBrsmRv/P2bqme1Enay26IlKIM9k8cP342374iaLGunUCJB4jRwPP/uw6WpSkmDghkJXDKaoIEQCw==
-length: 3542
+edSignature: MJZhCQIuCJVXEIXZtUKYMCklksExR08d8sAZjnnbTZrwni3QhBYxzcyZmssiZ70wa5WrZ1yDLnOBXnVMCR/ADw==
+length: 3463
 -->
