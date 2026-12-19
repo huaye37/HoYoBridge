@@ -4,37 +4,35 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.28</title>
-            <pubDate>Sun, 20 Dec 2026 00:16:53 +0800</pubDate>
-            <sparkle:version>0.1.28</sparkle:version>
-            <sparkle:shortVersionString>0.1.28</sparkle:shortVersionString>
+            <title>0.1.29</title>
+            <pubDate>Sun, 20 Dec 2026 02:08:31 +0800</pubDate>
+            <sparkle:version>0.1.29</sparkle:version>
+            <sparkle:shortVersionString>0.1.29</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.28
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.29
 
 ## 改进与修复
 
-- 安装、更新和修复时，星桥每秒读取一次进度。百分比显示到小数点后两位，旁边显示本阶段用时。
-- 下载和写入分别显示速度。下载暂时为零时，可以看到写入是否还在继续。下载完成后，如果还有待写入的文件，进度条下方会切换为已写入量和总量。
-- 解压、校验和本地复核显示各自的处理量与速度。进入新阶段后重新计数。连续 5 秒没有新进度时，原来的速度读数会变成等待秒数。
+- 修复星布谷地国服已经是最新版本，点「检查更新」却提示「后台安装记录尚未就绪」的问题。现在先核对本地版本与当前区服的官方正式版本。确认一致且下载服务还在等待登记目录时，直接显示「当前已是最新版本」。
+- 点「更新游戏」时也会重新核对版本。若本地已经更新到目标版本，星桥会清除过期的更新提示。已知的同版本补丁、未完成的更新和文件修复仍按各自流程处理。
 
 ## 升级方式
 
-- 等当前游戏任务完成后，在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。已安装的游戏和账号环境保留。
+- 在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。已有游戏和账号环境保留，无需为这条提示重新安装游戏。
 - 适用于 Apple Silicon、macOS 26 或更新版本。使用 ad-hoc 签名，未经 Apple 公证。
 
 ## 验证情况与已知问题
 
-- 使用原神国服 7.2.0 更新到 7.3.0 时采集的进度记录，回放了分批下载、写入和校验。验证了小窗口和常规窗口布局、暂停与继续、速度过期提示及本地复核计速。构建与离线回归通过。
-- 速度优先按最近约 3 秒的任务字节变化计算。首个样本或缺少计数时参考官方服务的读数，数据不全时只显示可用项。分批处理会让速度波动，写入速度反映补丁处理进度。此次只改进进度反馈，未调整下载带宽或并发数。
-- 未在新版逐一执行全部客户端的整包更新，未测试游戏启动、登录、持续游玩或帧率。
+- 在星布谷地国服 1.0.0 实际安装目录上点击「检查更新」，确认显示「当前已是最新版本」，仍可点「开始游戏」。官方版本查询偶尔会暂时不可用，可稍后重试。
+- 构建、离线回归和安装包校验通过。已用模拟任务覆盖「更新游戏」、同版本补丁、新版本、区服不符及查询失败。未逐一执行各游戏的完整更新，也未测试本版游戏启动、登录、持续游玩或性能。
 
-[查看 v0.1.27 → v0.1.28 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.27...v0.1.28)
+[查看 v0.1.28 → v0.1.29 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.28...v0.1.29)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.28/HoYoBridge-macOS-arm64.zip" length="8881895" type="application/octet-stream" sparkle:edSignature="w9KnWprmkfThp+GvrnZ9t5MeGxTeY/rNYcjoUC6ppzdT2G7rrsl+V4MnrF1yYbuxRmQw7TvF+r/Lj9oZUxl5CA=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.29/HoYoBridge-macOS-arm64.zip" length="8885909" type="application/octet-stream" sparkle:edSignature="BFuPu52hhJDi9QS4zrcbog+04b17e3Tc/U3YyeLDYTrx5PGyw0bog61M7R60aU4juxBgmI19/F5iib4lDpyAAg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 9P9aJNuZANgki9rI9k3jLcoeQhtjHAwLqrC05i3hNFNNB50EqQiL0kRwwydYq5t9q8dT/F+fCtyNLMUrYzy4AA==
-length: 2892
+edSignature: IoEhE4bJ16f9cybqHKJLv0ylC6+LdMLi/ppYKDeM1Ig+GXpHVxw7rPmYYy9FxQ35LAsHoEyAmobcf2Kf0CT1Bw==
+length: 2714
 -->
