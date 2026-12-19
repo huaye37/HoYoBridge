@@ -64,10 +64,16 @@ struct GameClientLayoutTests {
       if let scenario = ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_UPDATE"] {
         let commands = OfficialEngineCommands(query: { _, _ in Issue.record("Preview reached an engine"); return nil }, stop: {})
         preview = OfficialGameInstaller(region: game.region, storageRoot: output, commands: commands)
+        var meter = OfficialProgressTracker()
         let transfer = OfficialTaskProgress(event: ["status":"progressing", "percent":42.6,
-          "processedBytes":5_325_000_000, "totalBytes":12_500_000_000, "downloadSpeed":32_700_000], operation:.update)
+          "processedBytes":5_325_000_000, "totalBytes":12_500_000_000, "downloadSpeed":32_700_000,
+          "writeBytes":5_320_000_000, "writeSpeed":108_600_000], operation:.update)
+        let writing = meter.update(["status":"progressing", "percent":99.8888,
+          "processedBytes":10_993_018_635, "totalBytes":10_993_018_635, "downloadSpeed":0,
+          "writeBytes":10_980_800_875, "totalWriteBytes":10_993_018_635, "writeSpeed":5_566_092],
+          operation:.update, at: .now - .seconds(scenario == "stalled" ? 10 : 0))
         preview?.previewUpdate(game, current: "7.2.0", latest: "7.3.0",
-          transfer: scenario == "transfer" ? transfer : nil)
+          transfer: scenario == "transfer" ? transfer : ["writing", "stalled"].contains(scenario) ? writing : nil)
       }
 #endif
       let view = NSHostingView(rootView: ContentView(miHoYoLauncher: service, initialGame: game, previewInstaller: preview)

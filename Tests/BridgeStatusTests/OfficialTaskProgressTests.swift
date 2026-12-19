@@ -4,7 +4,7 @@ import Testing
 
 struct OfficialTaskProgressTests {
   @Test func percentageDoesNotRoundUpToComplete() {
-    #expect(OfficialTaskProgress(title: "校验", fraction: 0.99999).percentText == "99.9%")
+    #expect(OfficialTaskProgress(title: "校验", fraction: 0.99999).percentText == "99.99%")
     #expect(OfficialTaskProgress(title: "校验", fraction: 1).percentText == "100%")
     #expect(OfficialTaskProgress(title: "校验").percentText == nil)
   }
@@ -17,7 +17,8 @@ struct OfficialTaskProgressTests {
     let progress = OfficialTaskProgress(event: event, operation: .update)
     #expect(progress.title == "正在下载更新")
     #expect(progress.fraction == 0.0075)
-    #expect(progress.detail == "80.00 MB / 10.00 GB · 650.00 KB/s")
+    #expect(progress.detail == "80.00 MB / 10.00 GB")
+    #expect(progress.rates == "下载 650.00 KB/s")
   }
 
   @Test func byteFallbackRequiresConsistentCounters() {
@@ -45,6 +46,7 @@ struct OfficialTaskProgressTests {
       ], operation: .update)
       #expect(progress.fraction == nil)
       #expect(progress.detail == nil)
+      #expect(progress.rates == nil)
     }
     let json = #"{"status":"progressing","percent":true,"processedBytes":false,"totalBytes":1,"downloadSpeed":false}"#
     let event = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
@@ -81,12 +83,13 @@ struct OfficialTaskProgressTests {
   @Test func pauseSuppressesSpeedAndReviewNeverReportsCompletion() {
     var event: [String: Any] = ["status": "progressing", "percent": 45, "downloadSpeed": 1_500_000]
     let transfer = OfficialTaskProgress(event: event, operation: .repair)
-    #expect(transfer.detail == "1.50 MB/s")
+    #expect(transfer.rates == "下载 1.50 MB/s")
     event["status"] = "cancelled"
     let paused = OfficialTaskProgress(event: event, operation: .repair)
     #expect(transfer.paused() == paused)
     #expect(paused.fraction == 0.45)
     #expect(paused.detail == nil)
+    #expect(paused.rates == nil && paused.lastAdvance == nil)
     event["status"] = "success"
     event["percent"] = 99.0448
     let reviewing = OfficialTaskProgress(event: event, operation: .repair)
@@ -99,5 +102,64 @@ struct OfficialTaskProgressTests {
       #expect(pending.fraction == nil)
       #expect(pending.detail == nil)
     }
+  }
+
+  @Test func downloadBurstsAndPatchWritesHaveIndependentSpeeds() {
+    let start = ContinuousClock.now
+    var meter = OfficialProgressTracker()
+    var event: [String: Any] = ["status":"progressing", "percent":84.95, "processedBytes":"9385313050",
+      "totalBytes":"10993018635", "downloadSpeed":"5878370", "writeBytes":"9300000000", "writeSpeed":"9000000"]
+    _ = meter.update(event, operation: .update, at: start)
+    event["writeBytes"] = "9306000000"
+    let writing = meter.update(event, operation: .update, at: start + .seconds(2))
+    #expect(writing.title == "正在下载并写入更新" && writing.percentText == "84.95%")
+    #expect(writing.detail == "9.39 GB / 10.99 GB")
+    #expect(writing.rates == "下载 0 B/s   写入 3.00 MB/s")
+    event["processedBytes"] = "9438113050"
+    let burst = meter.update(event, operation: .update, at: start + .seconds(3))
+    #expect(burst.rates == "下载 17.60 MB/s   写入 2.00 MB/s")
+    event["downloadSpeed"] = "1900000"
+    let quiet = meter.update(event, operation: .update, at: start + .seconds(6))
+    #expect(quiet.title == writing.title && burst.title == writing.title)
+    #expect(quiet.rates == "下载 0 B/s   写入 0 B/s")
+    #expect(quiet.liveDetail(at: start + .seconds(9)) == "6 秒未收到新进度")
+    event["writeBytes"] = "9306000127"
+    let small = meter.update(event, operation: .update, at: start + .seconds(9))
+    #expect(small.lastAdvance == start + .seconds(9) && small.rates?.contains("写入 42 B/s") == true)
+    #expect(small.elapsed(at: start + .seconds(10)) == "00:10")
+    #expect(small.elapsed(at: start + .seconds(3661)) == "1:01:01")
+  }
+
+  @Test func verificationUsesItsOwnCounterEvenWhenDownloadIsFull() {
+    let start = ContinuousClock.now
+    var meter = OfficialProgressTracker()
+    var event: [String: Any] = ["status":"progressing", "percent":99.8888, "processedBytes":"10993018635",
+      "totalBytes":"10993018635", "writeBytes":"10980800875", "totalWriteBytes":"10993018635",
+      "downloadSpeed":"0", "writeSpeed":"5566092"]
+    let patch = meter.update(event, operation: .update, at: start)
+    #expect(patch.percentText == "99.89%")
+    #expect(patch.title == "正在写入文件" && patch.detail == "已写入 10.98 GB / 10.99 GB")
+    event = ["status":"verifying", "processedBytes":"20695208770", "totalBytes":"20695208770",
+      "totalWriteBytes":"157811833543", "writeBytes":"0", "writeSpeed":"0"]
+    let check = meter.update(event, operation: .update, at: start + .seconds(1))
+    #expect(check.fraction == 0 && check.detail == "0 B / 157.81 GB")
+    event["writeBytes"] = "190000000"
+    let next = meter.update(event, operation: .update, at: start + .seconds(3))
+    #expect(next.rates == "校验 95.00 MB/s")
+    #expect(next.elapsed(at: start + .seconds(3)) == "00:02")
+    #expect(next.detail == "190.00 MB / 157.81 GB")
+    event["writeBytes"] = "1000"
+    event.removeValue(forKey: "writeSpeed")
+    #expect(meter.update(event, operation: .update, at: start + .seconds(4)).rates == nil)
+  }
+
+  @Test func localReviewMeasuresActualElapsedTimeAndExpiresWithoutCallbacks() {
+    let start = ContinuousClock.now
+    var meter = OfficialProgressTracker()
+    let first = meter.review(processed: 0, total: 300_000_000, at: start)
+    #expect(first.rates == nil)
+    let reading = meter.review(processed: 26_000_000, total: 300_000_000, at: start + .milliseconds(250))
+    #expect(reading.rates == "复核 104.00 MB/s")
+    #expect(reading.liveDetail(at: start + .seconds(8)) == "7 秒未收到新进度")
   }
 }

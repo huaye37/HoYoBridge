@@ -257,7 +257,7 @@ struct OfficialDownloadStateTests {
     #expect(f.service.versionNotices[client] == "7.2.0 → 7.3.0")
     f.service.install(f.client, operation: .update)
     try await f.idle()
-    #expect(states.contains { $0.title == "正在下载更新" && $0.fraction == 0.3 && $0.detail == "3.00 MB/s" })
+    #expect(states.contains { $0.title == "正在下载更新" && $0.fraction == 0.3 && $0.rates == "下载 3.00 MB/s" })
     #expect(states.contains { $0.title == "正在校验文件" && $0.fraction == 0.04 })
     #expect(f.service.updates.isEmpty && f.service.progress.isEmpty && f.service.activeOperations.isEmpty)
     #expect(f.service.messages[f.client] == "更新完成" && f.writes.count == 1)

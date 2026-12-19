@@ -52,7 +52,7 @@ final class OfficialGameInstaller: ObservableObject {
   @Published private(set) var versionChecks: Set<MiHoYoGame> = []
   @Published private(set) var versionNotices: [MiHoYoGame: String] = [:]
   @Published private(set) var progress: [MiHoYoGame: OfficialTaskProgress] = [:]
-  private var reviewIDs: [MiHoYoGame: UUID] = [:]
+  private var reviews: [MiHoYoGame: (id: UUID, tracker: OfficialProgressTracker)] = [:]
   private var refreshIDs: [MiHoYoGame: UUID] = [:]
   private var versionCache: [MiHoYoGame: (path: String, version: String, latest: String, time: ContinuousClock.Instant)] = [:]
   @Published private(set) var uninstalling: Set<MiHoYoGame> = []
@@ -1012,11 +1012,11 @@ final class OfficialGameInstaller: ObservableObject {
   private func finish(_ game: MiHoYoGame, target: URL, operation: Operation,
     confirmation: (info: [String: Any], tag: String?)? = nil) async throws {
     let reviewID = UUID()
-    reviewIDs[game] = reviewID
+    reviews[game] = (reviewID, OfficialProgressTracker())
     progress[game] = OfficialTaskProgress(title: "正在确认\(operation.label)结果")
     defer {
-      if reviewIDs[game] == reviewID {
-        reviewIDs.removeValue(forKey: game)
+      if reviews[game]?.id == reviewID {
+        reviews.removeValue(forKey: game)
         progress.removeValue(forKey: game)
       }
     }
@@ -1050,11 +1050,10 @@ final class OfficialGameInstaller: ObservableObject {
       let report: OfficialPackageReceipt.Progress = { [weak self] processed, total in
         guard total > 0 else { return }
         Task { @MainActor in
-          guard let self, self.reviewIDs[game] == reviewID else { return }
+          guard let self, self.reviews[game]?.id == reviewID else { return }
           let fraction = Double(processed) / Double(total)
           guard fraction >= (self.progress[game]?.fraction ?? 0) else { return }
-          self.progress[game] = OfficialTaskProgress(title: "正在复核本地文件", fraction: fraction,
-            detail: "\(StatusFormatting.bytes(processed)) / \(StatusFormatting.bytes(total))")
+          self.progress[game] = self.reviews[game]?.tracker.review(processed: processed, total: total)
         }
       }
       let work = Task.detached(priority: .utility) {
@@ -1532,19 +1531,23 @@ final class OfficialGameInstaller: ObservableObject {
           throw Failure("官方服务未确认\(operation.label)任务，已保留文件。请检查原目录并重新连接。")
         }
         messages[game] = "官方下载任务已提交，等待进度…"
-        progress[game] = OfficialTaskProgress(title: "等待官方服务返回\(operation.label)进度")
+        progress[game] = OfficialTaskProgress(title: "等待官方服务返回\(operation.label)进度", lastAdvance: .now)
         controllableDownloads.insert(game)
         var connectionFailures = 0
         var silentPolls = 0
-        var previousSnapshot: OfficialTaskProgress?
-        var unchangedPolls = 0
+        var tracker = OfficialProgressTracker()
         var controlPolls = 0
-        for _ in 0..<28800 {
-          try await wait(.seconds(3))
+        // One-second sampling, retaining the 24 h observation limit, 90 s control
+        // acknowledgement and 6 min progress timeout of the old three-second loop.
+        for _ in 0..<86_400 {
+          try await wait(.seconds(1))
           if toggleRequested {
             toggleRequested = false
             let wasPaused = paused.contains(game)
             controlPolls = 0
+            tracker = OfficialProgressTracker()
+            progress[game] = .init(title: wasPaused ? "正在恢复\(operation.label)" : "正在暂停\(operation.label)",
+              fraction: progress[game]?.fraction, detail: progress[game]?.detail, lastAdvance: .now)
             try await clearEvent(game)
             _ = try await query(wasPaused ? "resumeDownload" : "pauseDownload", ["gameBiz": identity, "package": game.officialPackage])
           }
@@ -1565,12 +1568,12 @@ final class OfficialGameInstaller: ObservableObject {
           }
           if changingDownloadState {
             controlPolls += 1
-            guard controlPolls < 30 else { throw Failure("后台未确认暂停或恢复，文件保留。请重新连接原任务。") }
+            guard controlPolls < 90 else { throw Failure("后台未确认暂停或恢复，文件保留。请重新连接原任务。") }
           }
           guard let snapshot else {
             silentPolls += 1
             if operation == .update, !changingDownloadState, !paused.contains(game),
-              silentPolls.isMultiple(of: 5),
+              silentPolls.isMultiple(of: 15),
               let context = defaults.dictionary(forKey: "games.\(game.rawValue).updateVersion"),
               context["path"] as? String == target.path, let old = context["source"] as? String,
               let installed = OfficialGameVersion.installed(at: target, for: game),
@@ -1581,7 +1584,7 @@ final class OfficialGameInstaller: ObservableObject {
               try await finish(game, target: target, operation: operation)
               return
             }
-            guard silentPolls < 120 else { throw Failure("后台未返回此客户端的进度，尚未确认完成。请重新连接原任务。") }
+            guard silentPolls < 360 else { throw Failure("后台未返回此客户端的进度，尚未确认完成。请重新连接原任务。") }
             continue
           }
           silentPolls = 0
@@ -1593,20 +1596,15 @@ final class OfficialGameInstaller: ObservableObject {
             paused.remove(game)
             changingDownloadState = false
           }
-          let next = OfficialTaskProgress(event: snapshot, operation: operation)
-          unchangedPolls = next == previousSnapshot && !paused.contains(game) ? unchangedPolls + 1 : 0
-          previousSnapshot = next
-          if unchangedPolls >= 20 && !changingDownloadState && status != "success" && status != "failed" {
-            progress[game] = OfficialTaskProgress(title: "等待官方服务刷新进度", fraction: next.fraction,
-              detail: "最近一分钟没有新进度，已保留文件")
-            messages[game] = progress[game]?.title
-            if unchangedPolls >= 120 { throw Failure("后台长时间未返回新进度。请继续原任务，已保留文件。") }
-            continue
+          let next = tracker.update(snapshot, operation: operation)
+          if !changingDownloadState, !paused.contains(game), let last = next.lastAdvance,
+            ContinuousClock.now - last >= .seconds(360) {
+            throw Failure("后台长时间未返回新进度。请继续原任务，已保留文件。")
           }
           if paused.contains(game), !changingDownloadState {
             progress[game] = next.fraction == nil ? (progress[game]?.paused() ?? next) : next.paused()
-          } else if !changingDownloadState { progress[game] = next }
-          messages[game] = progress[game]?.title
+          } else if !changingDownloadState, next != progress[game] { progress[game] = next }
+          if messages[game] != progress[game]?.title { messages[game] = progress[game]?.title }
           if status == "success" {
             controllableDownloads.remove(game)
             let key = "games.\(game.rawValue).updateVersion"
