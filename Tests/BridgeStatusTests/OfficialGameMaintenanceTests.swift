@@ -11,6 +11,13 @@ struct OfficialGameMaintenanceTests {
     #expect(!OfficialEngineOwnership.matches("wine HYP.exe LANG=C", prefix: prefix))
     let executable = prefix + "/drive_c/MacGameBridge/miHoYo Launcher/1.18.0.380/HYP.exe"
     #expect(OfficialEngineOwnership.matchesExecutable(executable, prefix: prefix))
+    let global = prefix.replacingOccurrences(of: "/Installer/", with: "/Installer-Global/")
+    let upgraded = "/drive_c/MacGameBridge/HoYoPlay Global/1.20.1.392/HYP.exe"
+    #expect(OfficialEngineOwnership.matchesExecutable(global + upgraded, prefix: global))
+    #expect(!OfficialEngineOwnership.matchesExecutable(prefix + upgraded, prefix: prefix))
+    #expect(!OfficialEngineOwnership.matchesExecutable(global + upgraded, prefix: prefix))
+    #expect(OfficialEngineOwnership.matchesExecutable(executable.replacingOccurrences(
+      of: "/Installer/", with: "/Installer-Global/"), prefix: global))
     #expect(!OfficialEngineOwnership.matchesExecutable(executable, prefix: prefix + "-other"))
     #expect(!OfficialEngineOwnership.matchesExecutable("/Applications/HYP.exe", prefix: prefix))
     #expect(!OfficialEngineOwnership.matchesExecutable(nil, prefix: prefix))

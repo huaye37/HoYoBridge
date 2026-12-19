@@ -492,6 +492,21 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   #if DEBUG
+  /// Probe a copy of an already-linked prefix without associating a game or submitting a download.
+  func inspectIsolatedGlobalUpdate(_ game: MiHoYoGame, at target: URL) async throws -> [String: Any] {
+    guard region == .global, game.region == region, !isOccupied,
+      engineStorageRoot.resolvingSymlinksInPath().path != GameRuntimePaths.userStorageRoot.resolvingSymlinksInPath().path,
+      enginePort != GameClientRegion.china.enginePort, enginePort != GameClientRegion.global.enginePort else {
+      throw Failure("只能在独立的国际服下载环境中查询更新。")
+    }
+    busy.insert(game)
+    defer { busy.remove(game); progress[game] = nil }
+    try await prepareGlobalEngineForNewTask(game)
+    try await connect()
+    try await requireLinkedDirectory(game, target: target, automaticallyAssociate: false)
+    return try await checkedUpdate(game)
+  }
+
   // Offscreen previews use an isolated installer with mock commands only.
   func previewUpdate(_ game: MiHoYoGame, current: String, latest: String, transfer: OfficialTaskProgress?) {
     guard commands != nil, engineStorageRoot != GameRuntimePaths.userStorageRoot else { return }
@@ -748,11 +763,12 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   private enum UpdateQueryError: LocalizedError {
-    case unavailable, mismatch
+    case unavailable, mismatch, engineUpgrade
     var errorDescription: String? {
       switch self {
       case .unavailable: "官方服务暂时无法查询更新。请检查网络后重试，已保留游戏文件。"
       case .mismatch: "官方更新记录与所选区服或安装包不符。请核对区服和游戏目录。"
+      case .engineUpgrade: "官方要求升级下载组件。请先在设置中检查星桥更新，再重试游戏更新。"
       }
     }
   }
@@ -767,6 +783,7 @@ final class OfficialGameInstaller: ObservableObject {
     guard let info = response as? [String: Any]
       else { throw UpdateQueryError.unavailable }
     guard OfficialDownloadPolicy.metadataMatches(info, client: game) else { throw UpdateQueryError.mismatch }
+    if info["result"] as? String == "need_self_update" { throw UpdateQueryError.engineUpgrade }
     guard info["result"] as? String == "success" else { throw UpdateQueryError.unavailable }
     return info
   }
@@ -1325,8 +1342,12 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   private func installPlan(_ game: MiHoYoGame, windows: String) async throws -> (required: UInt64, resumeMinimum: UInt64, voices: [String]) {
-    guard let info = try await query("getGameInstallInfo", ["gameBiz": biz(game), "package": game.officialPackage, "dir": windows]) as? [String: Any],
-      info["result"] as? String == "success", OfficialDownloadPolicy.metadataMatches(info, client: game),
+    let reply = try await query("getGameInstallInfo", ["gameBiz": biz(game), "package": game.officialPackage, "dir": windows])
+    guard let info = reply as? [String: Any], OfficialDownloadPolicy.metadataMatches(info, client: game) else {
+      throw Failure("官方服务未返回此客户端的有效安装信息，请稍后再试。")
+    }
+    if info["result"] as? String == "need_self_update" { throw UpdateQueryError.engineUpgrade }
+    guard info["result"] as? String == "success",
       let package = info["gamePackage"] as? [String: Any],
       info["voicePackages"] == nil || info["voicePackages"] is [[String: Any]] else {
       throw Failure("官方服务未返回此客户端的有效安装信息，请稍后再试。")
@@ -1431,6 +1452,9 @@ final class OfficialGameInstaller: ObservableObject {
         if operation == .install && pendingPath == nil && target == game.defaultDirectory {
           try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
+        if !approvedResume && region == .global && commands == nil {
+          try await prepareGlobalEngineForNewTask(game)
+        }
         try await connect()
         let identity = biz(game)
         progress[game] = OfficialTaskProgress(title: "正在准备\(operation.label)")
@@ -1471,6 +1495,9 @@ final class OfficialGameInstaller: ObservableObject {
           try await requireLinkedDirectory(game, target: target)
           var required = OfficialDownloadPolicy.reserve
           if operation == .update {
+            if region == .global {
+              progress[game] = .init(title: "正在核对国际服更新文件", detail: "正在计算补丁大小和磁盘空间", lastAdvance: .now)
+            }
             let info: [String: Any]
             if let knownUpdate { info = knownUpdate } else { info = try await checkedUpdate(game) }
             guard Self.updateStatus(info) == .available else {
@@ -1681,6 +1708,33 @@ final class OfficialGameInstaller: ObservableObject {
     }
   }
 
+  // Never switch engines when polling, resuming or reconciling a previous job.
+  // An older HoYoPlay can outlive a launcher update and still own the same port.
+  private func prepareGlobalEngineForNewTask(_ game: MiHoYoGame) async throws {
+    let prefix = enginePrefix
+    let occupied = OfficialEngineDiagnostics.portIsOccupied(enginePort)
+    if occupied {
+      guard await OfficialEngineOwnership.legacyGlobalIsRunning(port: enginePort, prefix: prefix.path) else { return }
+      try await connect()
+    }
+    progress[game] = .init(title: "正在准备国际服下载组件", detail: "HoYoPlay \(region.engineVersion)", lastAdvance: .now)
+    _ = try await prepareEngine(prefix: prefix)
+    try Task.checkCancellation()
+    if occupied {
+      guard busy == [game], taskGames.isSubset(of: [game]),
+        Self.outstandingGames(defaults: defaults).isEmpty,
+        await OfficialEngineOwnership.legacyGlobalIsRunning(port: enginePort, prefix: prefix.path),
+        try await evaluate("""
+          (()=>{\(Self.scopedListener) return Object.values(window.__mgbScopedEventsV2).every(
+            e=>['success','failed'].includes(e.status))})()
+          """) as? Bool == true else {
+        throw Failure("国际服下载服务还有任务或连接已变化。请先处理原任务，再重试。")
+      }
+      try await stopDownloadEngine()
+    }
+    progress[game] = .init(title: "正在连接国际服下载服务")
+  }
+
   private func connect() async throws {
     if commands != nil { return }
     if socket != nil { return }
@@ -1752,8 +1806,9 @@ final class OfficialGameInstaller: ObservableObject {
 
   private func prepareEngine(prefix: URL) async throws -> URL {
     let engineRuntime = try await IsolatedWine.shared.prepare(.installer(region))
-    let destination = prefix.appending(path: "drive_c/MacGameBridge/miHoYo Launcher")
-    let executable = destination.appending(path: "1.18.0.380/HYP.exe")
+    let destination = prefix.appending(path: region.engineInstallPath)
+    let version = region.engineVersion
+    let executable = prefix.appending(path: region.engineExecutablePath)
     if FileManager.default.isReadableFile(atPath: executable.path) { return executable }
     let bundledExtractor = Bundle.main.resourceURL?.appending(path: "RuntimeAssets/7zz")
     let extractor: URL
@@ -1765,8 +1820,13 @@ final class OfficialGameInstaller: ObservableObject {
     try FileManager.default.createDirectory(at: prefix, withIntermediateDirectories: true)
     let url = region.engineDownloadURL
     let temporary: URL
+    let cached = region == .global && engineArchiveOverride == nil
     if let engineArchiveOverride {
       temporary = engineArchiveOverride
+    } else if cached {
+      temporary = try await RuntimeAssetDownload.shared.obtain(DownloadableRuntimeAsset(
+        name: "HoYoPlay-\(version)-global.exe", url: url, size: UInt64(region.engineByteSize),
+        sha256: region.engineSHA256))
     } else {
       let (download, response) = try await URLSession.shared.download(from: url)
       guard (response as? HTTPURLResponse)?.statusCode == 200 else {
@@ -1775,14 +1835,14 @@ final class OfficialGameInstaller: ObservableObject {
       }
       temporary = download
     }
-    defer { if engineArchiveOverride == nil { try? FileManager.default.removeItem(at: temporary) } }
-    let data = try Data(contentsOf: temporary, options: .mappedIfSafe)
-    guard data.count == region.engineByteSize,
-      SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == region.engineSHA256 else {
-      throw Failure("官方下载组件校验不匹配，已停止安装。请更新 MacGameBridge 后重试。")
-    }
+    defer { if engineArchiveOverride == nil && !cached { try? FileManager.default.removeItem(at: temporary) } }
     let wine = engineRuntime.appending(path: "wine/bin/wine")
-    try await Task.detached {
+    try await Task.detached { [region] in
+      let data = try Data(contentsOf: temporary, options: .mappedIfSafe)
+      guard data.count == region.engineByteSize,
+        SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == region.engineSHA256 else {
+        throw Failure("官方下载组件校验不匹配，已停止安装。请更新星桥后重试。")
+      }
       func run(_ program: URL, _ arguments: [String], warningAllowed: Bool = false) throws {
         let process = Process()
         process.executableURL = program
@@ -1794,8 +1854,25 @@ final class OfficialGameInstaller: ObservableObject {
         process.waitUntilExit()
         guard process.terminationStatus == 0 || (warningAllowed && process.terminationStatus == 1) else { throw Failure("下载组件准备失败（\(process.terminationStatus)），请重试。") }
       }
-      try run(wine, ["wineboot", "-u"])
-      try run(extractor, ["x", temporary.path, "-o" + destination.path, "-y"], warningAllowed: true)
+      let manager = FileManager.default
+      let old = prefix.appending(path: GameClientRegion.legacyEngineExecutablePath)
+      if !manager.isReadableFile(atPath: old.path) { try run(wine, ["wineboot", "-u"]) }
+      if region == .global {
+        // Publish only the verified version directory. Preserve the previous
+        // version, shared launcher config and installation records in place.
+        try manager.createDirectory(at: destination, withIntermediateDirectories: true)
+        let staging = destination.appending(path: ".prepare-\(UUID().uuidString)")
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: staging) }
+        try run(extractor, ["x", temporary.path, "-o" + staging.path, "-y"], warningAllowed: true)
+        let folder = staging.appending(path: version)
+        guard manager.isReadableFile(atPath: folder.appending(path: "HYP.exe").path) else {
+          throw Failure("国际服下载组件解压不完整，原组件已保留。")
+        }
+        try manager.moveItem(at: folder, to: destination.appending(path: version))
+      } else {
+        try run(extractor, ["x", temporary.path, "-o" + destination.path, "-y"], warningAllowed: true)
+      }
     }.value
     guard FileManager.default.isReadableFile(atPath: executable.path) else { throw Failure("下载组件解压不完整，请重试。") }
     return executable
@@ -1805,7 +1882,9 @@ final class OfficialGameInstaller: ObservableObject {
     if let commands { return try await commands.query(action, arguments) }
     let json = String(data: try JSONSerialization.data(withJSONObject: ["action": action, "data": arguments]), encoding: .utf8)!
     let literal = String(data: try JSONSerialization.data(withJSONObject: [json]), encoding: .utf8)!
-    let timeout = action == "checkGameUpdate" ? 25 : 180
+    // Global HoYoPlay may rebuild several manifests before returning a patch
+    // estimate. On a network volume one successful size check took 88 seconds.
+    let timeout = action == "checkGameUpdate" ? (region == .global ? 150 : 25) : 180
     return try await evaluate("Promise.race([new Promise((resolve,reject)=>window.CefViewQuery({request:\(literal)[0],onSuccess:r=>resolve(r?JSON.parse(r):null),onFailure:c=>reject(Error(String(c)))})),new Promise((_,reject)=>setTimeout(()=>reject(Error('official-query-timeout')),\(timeout * 1000)))])", timeoutSeconds: timeout + 10)
   }
 

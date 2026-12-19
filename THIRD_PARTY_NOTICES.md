@@ -74,7 +74,9 @@
 
 ## 官方引擎与 7-Zip
 
-- 官方安装器按需从厂商 CDN 获取，不嵌入应用；引导版本 1.18.0.380，SHA-256 `674ff7201b42058cd569889ccbdc15cdd97709b1442876757a0f81785d716517`。
+- 官方下载组件按需从厂商 CDN 获取，不嵌入应用。组件为厂商专有软件，适用各自的许可与服务条款。
+- [国服官方安装器 1.18.0.380](https://hyp-webstatic.mihoyo.com/hyp-client/miHoYoLauncher_1.18.exe) 的 SHA-256 为 `674ff7201b42058cd569889ccbdc15cdd97709b1442876757a0f81785d716517`。
+- [国际服 HoYoPlay 1.20.1.392](https://download-porter.hoyoverse.com/download-porter/2026/11/27/VYTpXlbWo8_1.20.1.392_1_0_hyp_hoyoverse_prod_202611031554_CDEphjwx.exe) 的 SHA-256 为 `03b3ab79cab39ca5ae9754ef46cf23fbd06f05ed78fa760b1b50a5cf06bd551c`。安装包来自 [HoYoPlay 官网](https://hoyoplay.hoyoverse.com/)，以上校验值由本项目对下载文件计算。
 - 后台适配使用未公开承诺稳定的本地接口，不是官方集成授权。客户端、服务和账号条款仍由其权利人提供。
 - [7-Zip](https://www.7-zip.org/) 的 7zz 21.07（Igor Pavlov）取自固定 YAAGL sidecar，用于解包；SHA-256 `10bba361f87be5882e362df8f283646fb5fff1a7f63246149a5809be286897f5`。
 - LGPL / unRAR 限制 / BSD 的完整声明：[7-Zip.txt](LICENSES/7-Zip.txt)，应用内保留同名文件。对应源码及适用分发义务仍需核对。

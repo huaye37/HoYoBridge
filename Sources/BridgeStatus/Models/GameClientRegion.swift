@@ -6,16 +6,25 @@ enum GameClientRegion: String, CaseIterable, Identifiable, Sendable {
   var title: String { self == .china ? "国服" : "国际服" }
   var enginePort: UInt16 { self == .china ? 19223 : 19224 }
   var engineDirectory: String { self == .china ? "Installer" : "Installer-Global" }
+  static let legacyEngineVersion = "1.18.0.380"
+  static let legacyEngineExecutablePath = "drive_c/MacGameBridge/miHoYo Launcher/" + legacyEngineVersion + "/HYP.exe"
+  var engineVersion: String { self == .china ? Self.legacyEngineVersion : "1.20.1.392" }
+  // HoYoPlay removes older version folders on startup. Keep the new global
+  // binaries outside the legacy launcher's directory, in the same Wine prefix.
+  var engineInstallPath: String {
+    "drive_c/MacGameBridge/" + (self == .china ? "miHoYo Launcher" : "HoYoPlay Global")
+  }
+  var engineExecutablePath: String { engineInstallPath + "/" + engineVersion + "/HYP.exe" }
   var frontendHost: String { self == .china ? "hyp-api.mihoyo.com" : "sg-hyp-api.hoyoverse.com" }
   var engineDownloadURL: URL {
     URL(string: self == .china
       ? "https://hyp-webstatic.mihoyo.com/hyp-client/miHoYoLauncher_1.18.exe"
-      : "https://download-porter.hoyoverse.com/download-porter/2026/09/03/VYTpXlbWo8_1.18.0.380_1_0_hyp_hoyoverse_prod_202608121905_ULWMhGsg.exe")!
+      : "https://download-porter.hoyoverse.com/download-porter/2026/11/27/VYTpXlbWo8_1.20.1.392_1_0_hyp_hoyoverse_prod_202611031554_CDEphjwx.exe")!
   }
-  var engineByteSize: Int { self == .china ? 209_837_072 : 203_175_872 }
+  var engineByteSize: Int { self == .china ? 209_837_072 : 204_838_832 }
   var engineSHA256: String { self == .china
     ? "674ff7201b42058cd569889ccbdc15cdd97709b1442876757a0f81785d716517"
-    : "c15852937fb9f3a3f66646df5ba4c8fdb08e9611d2bf42a3bd87ea71294a751c" }
+    : "03b3ab79cab39ca5ae9754ef46cf23fbd06f05ed78fa760b1b50a5cf06bd551c" }
 }
 
 extension MiHoYoGame {

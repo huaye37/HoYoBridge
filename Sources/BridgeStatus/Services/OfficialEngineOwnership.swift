@@ -2,7 +2,31 @@ import Foundation
 
 enum OfficialEngineOwnership {
   static func matchesExecutable(_ executable: String?, prefix: String) -> Bool {
-    executable == prefix + "/drive_c/MacGameBridge/miHoYo Launcher/1.18.0.380/HYP.exe"
+    executable == prefix + "/" + GameClientRegion.legacyEngineExecutablePath
+      || (prefix.hasSuffix("/Installer-Global/prefix")
+        && executable == prefix + "/" + GameClientRegion.global.engineExecutablePath)
+  }
+
+  // The listener can belong to wineserver, so confirm the exact old HYP
+  // executable separately before stopping a previously attached service.
+  static func legacyGlobalIsRunning(port: UInt16, prefix: String) async -> Bool {
+    guard prefix.hasSuffix("/Installer-Global/prefix"),
+      await ownsListener(port: port, prefix: prefix) else { return false }
+    return await Task.detached {
+      let process = Process()
+      let pipe = Pipe()
+      process.executableURL = URL(fileURLWithPath: "/bin/ps")
+      process.arguments = ["-axww", "-o", "comm="]
+      process.standardOutput = pipe
+      process.standardError = FileHandle.nullDevice
+      do { try process.run() } catch { return false }
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      let names = String(decoding: output, as: UTF8.self).split(separator: "\n")
+      return process.terminationStatus == 0
+        && names.contains(Substring(prefix + "/" + GameClientRegion.legacyEngineExecutablePath))
+        && !names.contains(Substring(prefix + "/" + GameClientRegion.global.engineExecutablePath))
+    }.value
   }
   // Process environments are inspected in memory only, never written to diagnostics.
   static func matches(_ environment: String, prefix: String) -> Bool {

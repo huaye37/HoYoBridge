@@ -4,6 +4,51 @@ import Testing
 
 @MainActor
 struct InternationalEngineLiveTests {
+  private var resources: URL {
+    URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_RESOURCES"]
+      ?? "/Applications/HoYoBridge.app/Contents/Resources")
+  }
+
+  private var archive: URL? {
+    ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_ARCHIVE"].map { URL(fileURLWithPath: $0) }
+  }
+
+  #if DEBUG
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_UPGRADE_ROOT"] != nil))
+  func upgradesOnlyAnIsolatedLegacyServiceAndReadsTheExistingUpdatePlan() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let root = URL(fileURLWithPath: try #require(env["MGB_TEST_GLOBAL_UPGRADE_ROOT"]))
+    let target = URL(fileURLWithPath: try #require(env["MGB_TEST_GLOBAL_GAME_DIR"]))
+    let prefix = root.appending(path: "Installer-Global/prefix")
+    let folder = prefix.appending(path: "drive_c/MacGameBridge/miHoYo Launcher")
+    let old = folder.appending(path: GameClientRegion.legacyEngineVersion + "/HYP.exe")
+    let current = prefix.appending(path: GameClientRegion.global.engineExecutablePath)
+    let port: UInt16 = 19274
+    try #require(root.resolvingSymlinksInPath().path.hasPrefix(FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/"))
+    try #require(await OfficialEngineOwnership.legacyGlobalIsRunning(port: port, prefix: prefix.path))
+    let suite = "GlobalUpgrade.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let service = OfficialGameInstaller(resourceURL: resources, region: .global, storageRoot: root,
+      port: port, engineArchive: archive, defaults: defaults)
+    do {
+      let reply = try await service.inspectIsolatedGlobalUpdate(.zenlessZoneZeroGlobal, at: target)
+      #expect(reply["gameBiz"] as? String == "nap_global")
+      #expect(reply["installPath"] as? String == "Z:" + target.path.replacingOccurrences(of: "/", with: "\\"))
+      #expect(OfficialGameInstaller.updateStatus(reply) == .available)
+      #expect(FileManager.default.isReadableFile(atPath: old.path))
+      #expect(FileManager.default.isReadableFile(atPath: current.path))
+      #expect(OfficialGameInstaller.outstandingGames(defaults: defaults).isEmpty)
+      #expect(await OfficialEngineOwnership.ownsListener(port: port, prefix: prefix.path))
+      #expect(!(await OfficialEngineOwnership.legacyGlobalIsRunning(port: port, prefix: prefix.path)))
+      try await service.stopIsolatedDiagnosticEngine()
+    } catch {
+      try? await service.stopIsolatedDiagnosticEngine()
+      throw error
+    }
+  }
+  #endif
+
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_CLEANUP"] == "1"))
   func cancelsAndCleansIsolatedRealPartialDownload() async throws {
     let project = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -13,9 +58,9 @@ struct InternationalEngineLiveTests {
     let defaults = try #require(UserDefaults(suiteName: name))
     defer { defaults.removePersistentDomain(forName: name) }
     let target = root.appending(path: "HonkaiGlobal-\(UUID().uuidString)", directoryHint: .isDirectory)
-    let engine = OfficialGameInstaller(resourceURL: project.appending(path: "dist/public-update-0.1.7/HoYoBridge.app/Contents/Resources"),
+    let engine = OfficialGameInstaller(resourceURL: resources,
       region: .global, storageRoot: root, port: 19235,
-      engineArchive: project.appending(path: "LocalRuntimes/Downloads/HoYoPlay-1.18.0.380-global.exe"), defaults: defaults)
+      engineArchive: archive, defaults: defaults)
     do {
       try await engine.startIsolatedDiagnosticDownload(.honkaiImpact3Global, directory: target)
       print("GLOBAL_PARTIAL_CREATED \(FileManager.default.fileExists(atPath: target.path))")
@@ -41,13 +86,13 @@ struct InternationalEngineLiveTests {
   }
 
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_GLOBAL_ENGINE"] == "1"))
-  func readsAllFourPackagesUsingIsolatedOfficialEngine() async throws {
+  func readsAllGlobalPackagesUsingIsolatedOfficialEngine() async throws {
     let project = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let root = project.appending(path: "LocalRuntimes/Experiments/global-engine-validation")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let engine = OfficialGameInstaller(resourceURL: project.appending(path: "dist/public-update-0.1.7/HoYoBridge.app/Contents/Resources"),
+    let engine = OfficialGameInstaller(resourceURL: resources,
       region: .global, storageRoot: root, port: 19234,
-      engineArchive: project.appending(path: "LocalRuntimes/Downloads/HoYoPlay-1.18.0.380-global.exe"))
+      engineArchive: archive)
     do {
       for base in MiHoYoGame.navigationGames {
         let game = base.client(in: .global)

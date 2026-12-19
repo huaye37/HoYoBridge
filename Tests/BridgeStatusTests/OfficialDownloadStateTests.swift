@@ -208,6 +208,35 @@ struct OfficialDownloadStateTests {
     if scenario == "newer" { #expect(f.calls.isEmpty) }
   }
 
+  @Test(arguments: ["update", "install", "mismatch", "review"])
+  func engineSelfUpdateIsNotNetworkFailureOrPermissionToDownload(_ scenario: String) async throws {
+    let f = try Fixture(.zenlessZoneZeroGlobal)
+    defer { f.clean() }
+    f.latestVersion = { _ in "3.4.0" }
+    f.update = ["result":"need_self_update", "status":"need_update", "gameBiz":f.client.officialBiz,
+      "package":"", "installPath":f.windows, "unzipSpace":"7337024608"]
+    if scenario == "install" {
+      f.info = f.update
+      f.service.install(f.client, at: f.directory)
+    } else if scenario == "review" {
+      try f.installed("3.4.0")
+      f.remember("update")
+      f.update["status"] = "ready"
+      await f.service.reviewPendingUpdateIfReady(f.client)
+      #expect(f.service.blocksLaunch(for: f.client))
+    } else {
+      try f.installed("3.3.0")
+      f.status = "need_update"
+      if scenario == "mismatch" { f.update["gameBiz"] = "nap_cn" }
+      f.service.install(f.client, operation: .update)
+    }
+    try await f.idle()
+    let message = try #require(f.service.messages[f.client])
+    #expect(message.contains(scenario == "mismatch" ? "区服" : "升级下载组件"))
+    #expect(!message.contains("检查网络") && f.writes.isEmpty && f.clearCount == 0)
+    #expect((f.defaults.string(forKey: f.key + "pendingInstall") != nil) == (scenario == "review"))
+  }
+
   @Test func staleReadyReplyCannotHideOrCompleteKnownUpdate() async throws {
     let f = try Fixture(.genshin)
     defer { f.clean() }
