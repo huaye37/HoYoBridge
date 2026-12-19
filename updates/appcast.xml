@@ -1,43 +1,40 @@
-<?xml version="1.0" standalone="yes"?>
-<!-- sparkle-sign-warning:
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
--->
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.27</title>
-            <pubDate>Sat, 19 Dec 2026 01:56:31 +0800</pubDate>
-            <sparkle:version>0.1.27</sparkle:version>
-            <sparkle:shortVersionString>0.1.27</sparkle:shortVersionString>
+            <title>0.1.28</title>
+            <pubDate>Sun, 20 Dec 2026 00:16:53 +0800</pubDate>
+            <sparkle:version>0.1.28</sparkle:version>
+            <sparkle:shortVersionString>0.1.28</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.27
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.28
 
 ## 改进与修复
 
-- 针对原神国服 7.3.0 主窗口启动后出现退出码 5 的问题，调整启动顺序。星桥会等待显示设置写入和 Wine 准备会话结束，再启动游戏。原生窗口适配仍立即启用，窗口辅助程序延后 32 秒启动。
-- 开启 120 FPS 实验功能后，若原神国服 7.3.0 主窗口仍报告退出码 5，可点「本次用 60 FPS 重试」。仅此次启动关闭实验解帧，不改已保存的偏好。启动日志增加退出原因与耗时，便于区分主动退出和异常结束。
-- 原神国际服、第二客户端和其他游戏保留既有启动方式。
+- 安装、更新和修复时，星桥每秒读取一次进度。百分比显示到小数点后两位，旁边显示本阶段用时。
+- 下载和写入分别显示速度。下载暂时为零时，可以看到写入是否还在继续。下载完成后，如果还有待写入的文件，进度条下方会切换为已写入量和总量。
+- 解压、校验和本地复核显示各自的处理量与速度。进入新阶段后重新计数。连续 5 秒没有新进度时，原来的速度读数会变成等待秒数。
 
 ## 升级方式
 
-- 退出游戏后，在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。更新星桥后直接点「开始游戏」，不需要重新下载原神或重建账号环境。
+- 等当前游戏任务完成后，在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。已安装的游戏和账号环境保留。
 - 适用于 Apple Silicon、macOS 26 或更新版本。使用 ad-hoc 签名，未经 Apple 公证。
 
 ## 验证情况与已知问题
 
-- 在 Apple M5 Pro、macOS 27.3、CrossOver Wine 11.0-1、DXMT 0.80 和 2560 × 1440 窗口下测试。旧启动顺序在 60 和 120 FPS 目标下均复现过退出码 5。调整顺序的独立对照中，60 FPS 目标 4 次都出现游戏窗口，120 FPS 目标 3 次有 2 次出现窗口，另一次仍以退出码 5 退出。
-- 集成后，使用独立游戏副本和临时 Wine 环境，60 FPS 目标启动一次，120 FPS 目标启动两次（含使用本版安装包组件复测一次）。三次均记录到窗口绑定、延后启动窗口辅助及协议或登录流程，各观察 75 秒。构建与离线回归通过。
-- 未使用玩家账号登录，未验证原有账号环境、持续游玩或实际帧率。若仍失败，请提供「… → 查看启动日志」中的退出码、耗时、最后看到的界面和本次重试结果，避免公开账号或完整日志。
+- 使用原神国服 7.2.0 更新到 7.3.0 时采集的进度记录，回放了分批下载、写入和校验。验证了小窗口和常规窗口布局、暂停与继续、速度过期提示及本地复核计速。构建与离线回归通过。
+- 速度优先按最近约 3 秒的任务字节变化计算。首个样本或缺少计数时参考官方服务的读数，数据不全时只显示可用项。分批处理会让速度波动，写入速度反映补丁处理进度。此次只改进进度反馈，未调整下载带宽或并发数。
+- 未在新版逐一执行全部客户端的整包更新，未测试游戏启动、登录、持续游玩或帧率。
 
-[查看 v0.1.26 → v0.1.27 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.26...v0.1.27)
+[查看 v0.1.27 → v0.1.28 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.27...v0.1.28)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.27/HoYoBridge-macOS-arm64.zip" length="8852132" type="application/octet-stream" sparkle:edSignature="dtzpq/zIJfoZVxurwk2X+8E/gTLRnNbHZDFCYaHjlFw59JszM+05fHOrZ+l7+6wfQnYqXaBWhxho4PRb1SjXAA=="/>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.28/HoYoBridge-macOS-arm64.zip" length="8881895" type="application/octet-stream" sparkle:edSignature="w9KnWprmkfThp+GvrnZ9t5MeGxTeY/rNYcjoUC6ppzdT2G7rrsl+V4MnrF1yYbuxRmQw7TvF+r/Lj9oZUxl5CA=="></enclosure>
         </item>
     </channel>
-</rss>
-<!-- sparkle-signatures:
-edSignature: ntM5XtkNMhCnJYQKjwcMuQRmUtJfEwwP43ZwddJCVQDE8S5yXVTDs4+SINCZKONI11TqXghmBW5Gl45YBgjXCQ==
-length: 3239
+</rss><!-- sparkle-signatures:
+edSignature: 9P9aJNuZANgki9rI9k3jLcoeQhtjHAwLqrC05i3hNFNNB50EqQiL0kRwwydYq5t9q8dT/F+fCtyNLMUrYzy4AA==
+length: 2892
 -->
