@@ -148,6 +148,66 @@ struct OfficialDownloadStateTests {
     #expect(f.writes.isEmpty)
   }
 
+  @Test(arguments: ["check", "update", "stale-button"])
+  func currentPlanetDoesNotWaitForAnEmptyEnginePath(_ entry: String) async throws {
+    let f = try Fixture(.petitPlanet)
+    defer { f.clean() }
+    f.latestVersion = { client in
+      #expect(client == .petitPlanet)
+      return "1.0.0"
+    }
+    if entry == "stale-button" {
+      try f.installed("0.9.0")
+      await f.service.refreshVersion(f.client)
+      #expect(f.service.updates.contains(f.client))
+    }
+    try f.installed("1.0.0")
+    f.registered = false
+    f.status = "waiting"
+    f.onWait = { Issue.record("Version-only check must not poll installation readiness") }
+    if entry == "check" { f.service.checkForUpdates(f.client) }
+    else { f.service.install(f.client, operation: .update) }
+    try await f.idle()
+    #expect(f.service.messages[f.client] == "当前已是最新版本")
+    #expect(f.service.versionNotices[f.client] == "版本 1.0.0")
+    #expect(f.calls == ["getLocalGameInfo"] && f.writes.isEmpty && f.clearCount == 0)
+    #expect(!f.service.blocksLaunch(for: f.client) && f.service.progress.isEmpty && f.service.updates.isEmpty)
+    #expect(f.client.configuredDirectory(defaults: f.defaults)?.path == f.directory.path)
+  }
+
+  @Test(arguments: ["newer", "offline", "other-client", "known-patch", "known-target"])
+  func waitingDoesNotProveThatPlanetIsCurrent(_ scenario: String) async throws {
+    let f = try Fixture(.petitPlanet)
+    defer { f.clean() }
+    try f.installed("1.0.0")
+    f.latestVersion = { _ in
+      if scenario == "offline" { throw OfficialGameVersion.Failure.unavailable }
+      return scenario == "newer" ? "1.1.0" : "1.0.0"
+    }
+    if scenario == "known-patch" {
+      f.service.checkForUpdates(f.client)
+      try await f.idle()
+      #expect(f.calls.contains("checkGameUpdate") && f.service.updates.contains(f.client))
+    }
+    if scenario == "known-target" {
+      f.defaults.set(["path":f.directory.path, "target":"1.1.0"], forKey: f.key + "updateVersion")
+    }
+    f.registered = false
+    f.status = "waiting"
+    if scenario == "other-client" {
+      f.overrideRecord = f.record
+      f.overrideRecord?["gameBiz"] = "hyg_global"
+    }
+    f.service.checkForUpdates(f.client)
+    try await f.idle()
+    #expect(f.service.messages[f.client] != "当前已是最新版本")
+    #expect(f.writes.isEmpty && f.clearCount == 0)
+    if scenario == "newer" || scenario == "known-patch" {
+      #expect(f.service.updates.contains(f.client))
+    }
+    if scenario == "newer" { #expect(f.calls.isEmpty) }
+  }
+
   @Test func staleReadyReplyCannotHideOrCompleteKnownUpdate() async throws {
     let f = try Fixture(.genshin)
     defer { f.clean() }

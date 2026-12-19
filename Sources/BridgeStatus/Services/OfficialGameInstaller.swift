@@ -613,7 +613,7 @@ final class OfficialGameInstaller: ObservableObject {
       versionCache[game] = (target.path, version, latest, .now)
       switch order {
       case .orderedAscending:
-        if messages[game] == "当前游戏已是最新版本" || messages[game] == "更新完成" {
+        if messages[game] == Self.currentVersionMessage || messages[game] == "更新完成" {
           messages.removeValue(forKey: game)
         }
         updates.insert(game)
@@ -634,6 +634,7 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   private var engineUpdates: Set<MiHoYoGame> = []
+  private static let currentVersionMessage = "当前已是最新版本"
 
   private func knownTarget(_ game: MiHoYoGame, at root: URL) -> String? {
     if let receipt = defaults.dictionary(forKey: "games.\(game.rawValue).updateVersion"),
@@ -654,6 +655,47 @@ final class OfficialGameInstaller: ObservableObject {
     }
   }
 
+  // The public main branch can answer a version question even when the download
+  // service has no installation path. Never use it to finalize existing work.
+  private func resolveManualVersion(_ game: MiHoYoGame, at target: URL, checkOnly: Bool) async throws -> Bool {
+    guard !engineUpdates.contains(game),
+      defaults.string(forKey: "games.\(game.rawValue).pendingInstall") == nil,
+      let local = OfficialGameVersion.installed(at: target, for: game) else { return false }
+    func revalidate() throws {
+      try Task.checkCancellation()
+      guard updateDirectory(game)?.path == target.path,
+        OfficialGameVersion.installed(at: target, for: game) == local else {
+        throw Failure("游戏目录或版本已变化，请重新检查更新。")
+      }
+    }
+    let latest = try? await latestVersion(game)
+    try revalidate()
+    guard let latest, let order = OfficialGameVersion.compare(local: local, latest: latest) else { return false }
+    if order == .orderedAscending {
+      versionCache[game] = (target.path, local, latest, .now)
+      versionNotices[game] = "\(local) → \(latest)"
+      updates.insert(game)
+      if checkOnly { messages[game] = "发现新版本，点击「更新游戏」即可更新。" }
+      return checkOnly
+    }
+    guard order == .orderedSame else { return false }
+    try checkRequiredVersion(game, at: target)
+
+    // A linked engine may still know about a same-version patch. An empty
+    // waiting/unregistered record has no such evidence and needs no association.
+    if commands != nil || socket != nil || OfficialEngineDiagnostics.portIsOccupied(enginePort) {
+      try await connect()
+      guard let record = try await localRecord(game), record["installPath"] as? String == "",
+        let status = record["status"] as? String, ["waiting", "need_get_game"].contains(status) else { return false }
+    }
+    try revalidate()
+    updates.remove(game)
+    versionCache[game] = (target.path, local, latest, .now)
+    versionNotices[game] = "版本 \(local)"
+    messages[game] = Self.currentVersionMessage
+    return true
+  }
+
   func checkForUpdates(_ game: MiHoYoGame) {
     guard game.region == region, !isOccupied else { return }
     refreshIDs.removeValue(forKey: game)
@@ -663,8 +705,10 @@ final class OfficialGameInstaller: ObservableObject {
     Task {
       defer { checking.remove(game) }
       do {
-        try await connect()
         guard let target = updateDirectory(game) else { throw Failure("请先定位游戏目录。") }
+        try checkTarget(target, game: game)
+        if try await resolveManualVersion(game, at: target, checkOnly: true) { return }
+        try await connect()
         try await requireLinkedDirectory(game, target: target)
         let info = try await checkedUpdate(game)
         if Self.updateStatus(info) == .available {
@@ -674,7 +718,7 @@ final class OfficialGameInstaller: ObservableObject {
         } else if Self.updateStatus(info) == .current {
           try checkRequiredVersion(game, at: target)
           invalidateVersion(game)
-          messages[game] = "当前游戏已是最新版本"
+          messages[game] = Self.currentVersionMessage
         } else {
           messages[game] = "当前状态需要校验修复，未确认已是最新版本"
         }
@@ -1364,8 +1408,10 @@ final class OfficialGameInstaller: ObservableObject {
     do { try checkTarget(target, game: game) } catch { messages[game] = error.localizedDescription; return }
     busy.insert(game)
     activeOperations[game] = operation
-    progress[game] = OfficialTaskProgress(title: "正在连接官方下载服务")
-    messages[game] = "正在连接官方下载服务…"
+    let checkVersion = operation == .update && !approvedResume
+    let initialTitle = checkVersion ? "正在检查更新" : "正在连接官方下载服务"
+    progress[game] = OfficialTaskProgress(title: initialTitle)
+    messages[game] = initialTitle + "…"
     downloadTasks[game] = Task {
       defer {
         downloadTasks.removeValue(forKey: game)
@@ -1378,6 +1424,10 @@ final class OfficialGameInstaller: ObservableObject {
         changingDownloadState = false
       }
       do {
+        if checkVersion {
+          if try await resolveManualVersion(game, at: target, checkOnly: false) { return }
+          progress[game] = OfficialTaskProgress(title: "正在连接官方下载服务")
+        }
         if operation == .install && pendingPath == nil && target == game.defaultDirectory {
           try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
@@ -1427,7 +1477,7 @@ final class OfficialGameInstaller: ObservableObject {
               if Self.updateStatus(info) == .current, !resumingMaintenance {
                 try checkRequiredVersion(game, at: target)
                 invalidateVersion(game)
-                messages[game] = "官方服务报告当前已是最新版本。"
+                messages[game] = Self.currentVersionMessage
               } else {
                 messages[game] = "官方服务尚未就绪，请检查游戏目录或稍后重试。"
               }
