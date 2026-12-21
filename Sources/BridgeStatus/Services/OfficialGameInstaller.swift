@@ -13,6 +13,7 @@ struct OfficialEngineCommands {
   var engineWasStopped: @MainActor () -> Bool = { false }
   var fetchReceipt: PetitPlanetReceipt.Fetch = { _ in throw PetitPlanetReceipt.Failure.unavailable }
   var latestVersion: @Sendable (MiHoYoGame) async throws -> String = { _ in throw OfficialGameVersion.Failure.unavailable }
+  var release: (@Sendable (MiHoYoGame) async throws -> OfficialGameVersion.Release)?
 }
 
 /// Bridges the official install engine; each request is scoped to one game client and region.
@@ -52,7 +53,11 @@ final class OfficialGameInstaller: ObservableObject {
   @Published private(set) var versionChecks: Set<MiHoYoGame> = []
   @Published private(set) var versionNotices: [MiHoYoGame: String] = [:]
   @Published private(set) var progress: [MiHoYoGame: OfficialTaskProgress] = [:]
+  @Published private(set) var preDownloads: [MiHoYoGame: GamePreDownload] = [:]
+  @Published private(set) var preDownloadOwner: MiHoYoGame?
+  private var pausePreDownloadRequested = false
   private var reviews: [MiHoYoGame: (id: UUID, tracker: OfficialProgressTracker)] = [:]
+  private var attemptedSelectionReview = Set<MiHoYoGame>()
   private var refreshIDs: [MiHoYoGame: UUID] = [:]
   private var versionCache: [MiHoYoGame: (path: String, version: String, latest: String, time: ContinuousClock.Instant)] = [:]
   @Published private(set) var uninstalling: Set<MiHoYoGame> = []
@@ -76,7 +81,7 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   func canEndTask(_ game: MiHoYoGame) -> Bool {
-    game.region == region && taskGames.isSubset(of: [game])
+    !preDownloadActive && game.region == region && taskGames.isSubset(of: [game])
       && (busy.isEmpty || paused.contains(game)) && checking.isEmpty && cleaningDownloads.isEmpty
       && !defaults.bool(forKey: "games.\(game.rawValue).taskDetached") && (
       defaults.string(forKey: "games.\(game.rawValue).pendingInstall") != nil || hasPendingUninstall(game))
@@ -109,7 +114,7 @@ final class OfficialGameInstaller: ObservableObject {
 
   /// Invoked only after the user accepts installation of a launcher update.
   func preparePausedDownloadsForUpdate() async throws -> Bool {
-    guard checking.isEmpty, cleaningDownloads.isEmpty, uninstalling.isEmpty,
+    guard preDownloadOwner == nil, checking.isEmpty, cleaningDownloads.isEmpty, uninstalling.isEmpty,
       !changingDownloadState, busy.isSubset(of: paused) else { return false }
     let unconfirmed = Self.outstandingGames(defaults: defaults)
       .filter { $0.region == region && !paused.contains($0) }
@@ -139,7 +144,7 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   func canDiscardDownload(_ game: MiHoYoGame) -> Bool {
-    game.region == region && incompleteDownloadDirectory(game) != nil
+    !preDownloadActive && game.region == region && incompleteDownloadDirectory(game) != nil
       && taskGames.isSubset(of: [game]) && !checking.contains(game)
       && !cleaningDownloads.contains(game) && !uninstalling.contains(game)
   }
@@ -294,7 +299,14 @@ final class OfficialGameInstaller: ObservableObject {
       || (status == "need_get_game" && path.isEmpty)
   }
 
-  var isOccupied: Bool { !busy.isEmpty || !checking.isEmpty || !taskGames.isEmpty }
+  // Exclude pre-download from taskGames and blocksLaunch. It occupies the
+  // downloader and must not overlap another writer, but never owns the game.
+  private var preDownloadActive: Bool {
+    if preDownloadOwner != nil { return true }
+    guard engineStorageRoot.standardizedFileURL == GameRuntimePaths.userStorageRoot.standardizedFileURL else { return false }
+    return Self.shared.preDownloadOwner != nil || Self.international.preDownloadOwner != nil
+  }
+  var isOccupied: Bool { preDownloadActive || !busy.isEmpty || !checking.isEmpty || !taskGames.isEmpty }
 
   /// Playing uses a separate prefix from the download engine. Only this
   /// client's maintenance (including detached unfinished work) blocks launch.
@@ -318,7 +330,7 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   func canResume(_ game: MiHoYoGame) -> Bool {
-    game.region == region && taskGames.isSubset(of: [game]) && busy.isEmpty && checking.isEmpty
+    !preDownloadActive && game.region == region && taskGames.isSubset(of: [game]) && busy.isEmpty && checking.isEmpty
       && cleaningDownloads.isEmpty
       && defaults.string(forKey: "games.\(game.rawValue).pendingUninstall") == nil
   }
@@ -492,6 +504,20 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   #if DEBUG
+  func previewPreDownload(_ game: MiHoYoGame, running: Bool) {
+    guard commands != nil, engineStorageRoot != GameRuntimePaths.userStorageRoot else { return }
+    versionNotices[game] = "版本 4.7.0"
+    var offer = GamePreDownload(path: game.defaultDirectory.path, current: "4.7.0", target: "4.8.0")
+    if running {
+      preDownloadOwner = game
+      offer.phase = .downloading
+      offer.progress = OfficialTaskProgress(event: ["status":"progressing", "type":"pre_download",
+        "percent":5.91, "processedBytes":268_300_000, "totalBytes":4_533_391_635,
+        "downloadSpeed":45_000_000], operation:.install)
+    }
+    preDownloads[game] = offer
+  }
+
   /// Probe a copy of an already-linked prefix without associating a game or submitting a download.
   func inspectIsolatedGlobalUpdate(_ game: MiHoYoGame, at target: URL) async throws -> [String: Any] {
     guard region == .global, game.region == region, !isOccupied,
@@ -563,6 +589,7 @@ final class OfficialGameInstaller: ObservableObject {
   #endif
 
   func invalidateVersion(_ game: MiHoYoGame) {
+    if preDownloadOwner != game { preDownloads[game] = nil }
     engineUpdates.remove(game)
     refreshIDs.removeValue(forKey: game)
     versionChecks.remove(game)
@@ -576,7 +603,7 @@ final class OfficialGameInstaller: ObservableObject {
   func refreshHome(_ game: MiHoYoGame) {
     guard game.region == region else { return }
     Task {
-      if Self.pendingOperation(for: game, defaults: defaults) == .update {
+      if Self.pendingOperation(for: game, defaults: defaults) == .update || game == .zenlessZoneZeroGlobal {
         await reviewPendingUpdateIfReady(game)
       }
       await refreshVersion(game)
@@ -586,6 +613,14 @@ final class OfficialGameInstaller: ObservableObject {
   private func latestVersion(_ game: MiHoYoGame) async throws -> String {
     if let commands { return try await commands.latestVersion(game) }
     return try await OfficialGameVersion.latest(for: game)
+  }
+
+  private func release(_ game: MiHoYoGame) async throws -> OfficialGameVersion.Release {
+    if let commands {
+      if let release = commands.release { return try await release(game) }
+      return .init(main: try await commands.latestVersion(game), preDownload: nil)
+    }
+    return try await OfficialGameVersion.release(for: game)
   }
 
   private func updateDirectory(_ game: MiHoYoGame) -> URL? {
@@ -623,8 +658,10 @@ final class OfficialGameInstaller: ObservableObject {
         && OfficialGameVersion.installed(at: target, for: game) == version
     }
     do {
-      let latest = try await latestVersion(game)
+      let versions = try await release(game)
+      let latest = versions.main
       guard valid(), let order = OfficialGameVersion.compare(local: version, latest: latest) else { return }
+      updatePreDownloadOffer(game, root: target, installed: version, versions: versions)
       versionCache[game] = (target.path, version, latest, .now)
       switch order {
       case .orderedAscending:
@@ -683,9 +720,11 @@ final class OfficialGameInstaller: ObservableObject {
         throw Failure("游戏目录或版本已变化，请重新检查更新。")
       }
     }
-    let latest = try? await latestVersion(game)
+    let versions = try? await release(game)
     try revalidate()
-    guard let latest, let order = OfficialGameVersion.compare(local: local, latest: latest) else { return false }
+    guard let versions, let order = OfficialGameVersion.compare(local: local, latest: versions.main) else { return false }
+    updatePreDownloadOffer(game, root: target, installed: local, versions: versions)
+    let latest = versions.main
     if order == .orderedAscending {
       versionCache[game] = (target.path, local, latest, .now)
       versionNotices[game] = "\(local) → \(latest)"
@@ -695,6 +734,13 @@ final class OfficialGameInstaller: ObservableObject {
     }
     guard order == .orderedSame else { return false }
     try checkRequiredVersion(game, at: target)
+    if preDownloads[game] != nil, checkOnly {
+      updates.remove(game)
+      versionCache[game] = (target.path, local, latest, .now)
+      versionNotices[game] = "版本 \(local)"
+      messages[game] = nil
+      return true
+    }
 
     // A linked engine may still know about a same-version patch. An empty
     // waiting/unregistered record has no such evidence and needs no association.
@@ -1190,9 +1236,12 @@ final class OfficialGameInstaller: ObservableObject {
   // checkGameUpdate failed. Reconcile only an idle, already-running engine.
   // Never start, pause or resubmit an operation from the homepage.
   func reviewPendingUpdateIfReady(_ game: MiHoYoGame) async {
-    guard canResume(game), Self.pendingOperation(for: game, defaults: defaults) == .update,
+    let operation = Self.pendingOperation(for: game, defaults: defaults)
+    let isSelectionReview = operation == .repair && game == .zenlessZoneZeroGlobal
+      && !attemptedSelectionReview.contains(game)
+    guard canResume(game), operation == .update || isSelectionReview,
       !defaults.bool(forKey: "games.\(game.rawValue).taskDetached"),
-      defaults.object(forKey: "games.\(game.rawValue).retryableTask") == nil,
+      isSelectionReview || defaults.object(forKey: "games.\(game.rawValue).retryableTask") == nil,
       let path = defaults.string(forKey: "games.\(game.rawValue).pendingInstall"),
       let target = GameClientDirectoryPolicy.recordedDirectory(path),
       game.configuredDirectory(defaults: defaults)?.path == path,
@@ -1205,7 +1254,23 @@ final class OfficialGameInstaller: ObservableObject {
       if commands == nil, socket == nil {
         guard try await attachEngine(hideWindow: false) else { return }
       }
-      if let event = try await latestEvent(game), event["status"] as? String != "success" { return }
+      let event = try await latestEvent(game)
+      if let event, event["status"] as? String != "success" { return }
+      if isSelectionReview {
+        // Older versions classified a failed full-list review as a repair.
+        // Recheck the actual selected files once, without submitting a new job.
+        guard isRetryable(game, path: path, operation: .repair),
+          let receipt = defaults.dictionary(forKey: "games.\(game.rawValue).updateVersion"),
+          receipt["path"] as? String == path, receipt["target"] as? String == "3.4.0",
+          OfficialGameVersion.installed(at: target, for: game) == "3.4.0",
+          let record = try await localRecord(game), record["status"] as? String == "ready",
+          record["version"] as? String == "3.4.0",
+          record["installPath"] as? String == "Z:" + path.replacingOccurrences(of: "/", with: "\\")
+        else { return }
+        attemptedSelectionReview.insert(game)
+        try await finish(game, target: target, operation: .repair)
+        return
+      }
       if let context = defaults.dictionary(forKey: "games.\(game.rawValue).updateVersion"),
         context["confirmed"] as? Bool != true {
         guard context["path"] as? String == path, let old = context["source"] as? String, !old.isEmpty,
@@ -1311,34 +1376,247 @@ final class OfficialGameInstaller: ObservableObject {
   /// (several regional HI3 distributions share a gameBiz), and clear only this generation.
   private static let scopedListener = """
     if (!window.HYPClient) return null;
-    if (!window.__mgbScopedEventsV2) {
+    if (!window.__mgbScopedEventsV3) {
       const events = Object.create(null);
       window.HYPClient.addEventListener('updateDownloadStatus', raw => {
         let d; try { d = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return; }
         if (!d || typeof d.gameBiz !== 'string' || ('package' in d && typeof d.package !== 'string')) return;
-        events[JSON.stringify([d.gameBiz, d.package ?? ''])] = d;
+        events[JSON.stringify([d.gameBiz, d.package ?? '', d.type === 'pre_download'])] = d;
       });
-      window.__mgbScopedEventsV2 = events;
+      window.__mgbScopedEventsV3 = events;
     }
     """
 
-  private func eventKey(_ game: MiHoYoGame) throws -> String {
-    String(decoding: try JSONSerialization.data(withJSONObject: [biz(game), game.officialPackage]), as: UTF8.self)
+  private func eventKey(_ game: MiHoYoGame, preDownload: Bool) throws -> String {
+    String(decoding: try JSONSerialization.data(withJSONObject: [biz(game), game.officialPackage, preDownload] as [Any]), as: UTF8.self)
   }
 
-  private func clearEvent(_ game: MiHoYoGame) async throws {
+  private func clearEvent(_ game: MiHoYoGame, preDownload: Bool = false) async throws {
     if let commands { try await commands.clear(game); return }
-    let cleared = try await evaluate("(()=>{\(Self.scopedListener) delete window.__mgbScopedEventsV2[JSON.stringify(\(try eventKey(game)))];return true})()")
+    let cleared = try await evaluate("(()=>{\(Self.scopedListener) delete window.__mgbScopedEventsV3[JSON.stringify(\(try eventKey(game, preDownload: preDownload)))];return true})()")
     guard cleared as? Bool == true else { throw Failure("下载进度监听尚未就绪，未重复提交任务。请稍后重试。") }
   }
 
-  private func latestEvent(_ game: MiHoYoGame) async throws -> [String: Any]? {
+  private func latestEvent(_ game: MiHoYoGame, preDownload: Bool = false) async throws -> [String: Any]? {
     let event: [String: Any]?
     if let commands { event = try await commands.latest(game) } else {
-      event = try await evaluate("(()=>{\(Self.scopedListener) return window.__mgbScopedEventsV2[JSON.stringify(\(try eventKey(game)))] ?? null})()") as? [String: Any]
+      event = try await evaluate("(()=>{\(Self.scopedListener) return window.__mgbScopedEventsV3[JSON.stringify(\(try eventKey(game, preDownload: preDownload)))] ?? null})()") as? [String: Any]
     }
-    guard let event, Self.matchesClient(event, game: game) else { return nil }
+    guard let event, Self.matchesClient(event, game: game),
+      (event["type"] as? String == "pre_download") == preDownload else { return nil }
     return event
+  }
+
+  // MARK: - Official pre-download. No pendingInstall, version change or finish().
+
+  private func updatePreDownloadOffer(_ game: MiHoYoGame, root: URL, installed: String,
+    versions: OfficialGameVersion.Release) {
+    guard preDownloadOwner != game else { return }
+    let key = "games.\(game.rawValue).preDownload"
+    guard installed == versions.main, let next = versions.preDownload,
+      !engineUpdates.contains(game) else {
+      preDownloads[game] = nil
+      if installed != versions.main || versions.preDownload == nil { defaults.removeObject(forKey: key) }
+      return
+    }
+    var offer = GamePreDownload(path: root.path, current: installed, target: next)
+    if preDownloads[game]?.keyFields == offer.keyFields { return }
+    if let saved = defaults.dictionary(forKey: key) as? [String: String],
+      offer.keyFields.allSatisfy({ saved[$0.key] == $0.value }),
+      let state = saved["phase"].flatMap(GamePreDownload.Phase.init(rawValue:)) {
+      offer.phase = state == .ready || state == .paused ? state : .interrupted
+    }
+    preDownloads[game] = offer
+  }
+
+  private func savePreDownload(_ game: MiHoYoGame, phase: GamePreDownload.Phase) {
+    guard var offer = preDownloads[game] else { return }
+    var item = offer.keyFields
+    item["phase"] = phase.rawValue
+    defaults.set(item, forKey: "games.\(game.rawValue).preDownload")
+    offer.phase = phase
+    if phase == .ready { offer.progress = nil; offer.notice = nil }
+    preDownloads[game] = offer
+  }
+
+  func pausePreDownload(_ game: MiHoYoGame) {
+    guard preDownloadOwner == game, preDownloads[game]?.phase == .downloading else { return }
+    preDownloads[game]?.phase = .pausing
+    pausePreDownloadRequested = true
+  }
+
+  func startPreDownload(_ game: MiHoYoGame) {
+    guard game.region == region, !isOccupied, !blocksLaunch(for: game), !updates.contains(game),
+      let offer = preDownloads[game], [.available, .paused, .interrupted].contains(offer.phase),
+      let root = updateDirectory(game), root.path == offer.path else { return }
+    refreshIDs[game] = nil
+    versionChecks.remove(game)
+    preDownloadOwner = game
+    pausePreDownloadRequested = false
+    preDownloads[game]?.phase = .preparing
+    preDownloads[game]?.notice = nil
+    messages[game] = nil
+    Task {
+      defer {
+        preDownloadOwner = nil
+        pausePreDownloadRequested = false
+        if let cached = versionCache[game], cached.latest != offer.current { preDownloads[game] = nil }
+      }
+      do {
+        try await runPreDownload(game, offer: offer, root: root)
+      } catch {
+        if preDownloads[game]?.phase == .preparing {
+          preDownloads[game]?.phase = offer.phase
+        } else if preDownloads[game] != nil {
+          savePreDownload(game, phase: .interrupted)
+        }
+        preDownloads[game]?.progress = nil
+        let message = error is OfficialGameVersion.Failure ? "暂时无法确认预下载版本，请稍后重试。" : error.localizedDescription
+        if preDownloads[game] != nil { preDownloads[game]?.notice = message }
+        else { messages[game] = message }
+      }
+    }
+  }
+
+  private func runPreDownload(_ game: MiHoYoGame, offer: GamePreDownload, root: URL) async throws {
+    let identity = Self.directoryIdentity(root)
+    func validate() throws {
+      try Task.checkCancellation()
+      try checkTarget(root, game: game)
+      guard let identity, Self.directoryIdentity(root) == identity,
+        updateDirectory(game)?.path == offer.path,
+        OfficialGameVersion.installed(at: root, for: game) == offer.current,
+        !blocksLaunch(for: game), !updates.contains(game) else {
+        throw Failure("游戏目录或版本已变化，请重新检查更新。")
+      }
+    }
+    try validate()
+    let versions = try await release(game)
+    guard versions.main == offer.current, versions.preDownload == offer.target else {
+      invalidateVersion(game)
+      preDownloads[game] = nil
+      refreshHome(game)
+      throw Failure("预下载版本已变更，正在重新检查更新。")
+    }
+    try validate()
+    let warm = commands.map { !$0.engineWasStopped() } ?? OfficialEngineDiagnostics.portIsOccupied(enginePort)
+    if region == .global && commands == nil && offer.phase == .available {
+      defer { progress[game] = nil }
+      try await prepareGlobalEngineForNewTask(game)
+    }
+    try await connect()
+    // A newly started launcher can report "waiting" until the first explicit
+    // check. Link only an unregistered, exact client after a user click.
+    if let record = try await localRecord(game), record["status"] as? String == "waiting",
+      record["installPath"] as? String == "" { _ = try await checkedUpdate(game) }
+    try await requireLinkedDirectory(game, target: root)
+    let state = try await checkedUpdate(game)
+    if Self.updateStatus(state) == .available {
+      engineUpdates.insert(game)
+      updates.insert(game)
+      preDownloads[game] = nil
+      throw Failure("请先完成当前游戏更新。")
+    }
+    guard offer.matches(state, game: game), let info = state["preDownloadInfo"] as? [String: Any],
+      info["version"] as? String == offer.target else {
+      throw Failure("下载服务尚未确认这个预下载版本，请重新检查更新。")
+    }
+    if offer.confirmed(state, game: game) { savePreDownload(game, phase: .ready); return }
+    guard GamePreDownload.flag(info["needPreDownload"]) == true else {
+      throw Failure("官方暂未开放此客户端的预下载。")
+    }
+    let pair: [String: Any] = ["gameBiz": biz(game), "package": game.officialPackage]
+    var control = pair
+    control["isPreDownload"] = true
+    guard let plan = try await query("checkGamePredownloadInfo", pair) as? [String: Any],
+      Self.matchesClient(plan, game: game) else { throw UpdateQueryError.mismatch }
+    if plan["result"] as? String == "need_self_update" { throw UpdateQueryError.engineUpgrade }
+    guard plan["result"] as? String == "success", GamePreDownload.flag(plan["needPreDownload"]) == true,
+      plan["version"] == nil || plan["version"] as? String == offer.target else {
+      throw Failure("预下载计划暂不可用，当前游戏仍可启动。")
+    }
+    let required = try OfficialDownloadPolicy.requiredSpace(unzip: [plan["unzipSpace"]], staging: plan["extraStagingSize"])
+    try checkFreeSpace(root, required: required)
+    guard let fresh = try await localRecord(game), offer.matches(fresh, game: game),
+      let pre = fresh["preDownloadInfo"] as? [String: Any], pre["version"] as? String == offer.target else {
+      throw Failure("预下载计划或目录已变化，请重新检查更新。")
+    }
+    if offer.confirmed(fresh, game: game) { savePreDownload(game, phase: .ready); return }
+    guard GamePreDownload.flag(pre["needPreDownload"]) == true else { throw Failure("当前预下载已关闭。") }
+    let previous = try await latestEvent(game, preDownload: true)?["status"] as? String
+    let reconnect = offer.phase == .interrupted && warm && previous != "failed" && previous != "cancelled"
+    if !reconnect {
+      try await clearEvent(game, preDownload: true)
+      try validate()
+      let resume = warm && offer.phase != .available && (offer.phase == .paused || previous == "cancelled")
+      var args = control
+      if !resume { args["isInterrupted"] = offer.phase != .available }
+      savePreDownload(game, phase: .downloading)
+      if let result = try await query(resume ? "resumeDownload" : "startDownload", args) as? [String: Any],
+        let outcome = result["result"] as? String, outcome != "success" {
+        if outcome == "need_self_update" { throw UpdateQueryError.engineUpgrade }
+        throw Failure("官方服务未接受预下载，请稍后再试。")
+      }
+    }
+
+    savePreDownload(game, phase: .downloading)
+    preDownloads[game]?.progress = .init(title: "正在预下载 \(offer.target)", lastAdvance: .now)
+    var tracker = OfficialProgressTracker()
+    var silent = 0, failures = 0, pausePolls = 0
+    while true {
+      try await wait(.seconds(1))
+      if pausePreDownloadRequested {
+        pausePreDownloadRequested = false
+        try await clearEvent(game, preDownload: true)
+        _ = try await query("pauseDownload", control)
+      }
+      if preDownloads[game]?.phase == .pausing {
+        pausePolls += 1
+        if pausePolls >= 90 { throw Failure("尚未确认暂停，请重新连接预下载。") }
+      }
+      let event: [String: Any]?
+      do {
+        event = try await latestEvent(game, preDownload: true)
+        failures = 0
+      } catch {
+        failures += 1
+        guard failures < 3 else { throw Failure("预下载连接中断，请重新连接。") }
+        resetConnection()
+        try await connect()
+        continue
+      }
+      guard let event else {
+        silent += 1
+        if silent.isMultiple(of: 15), let record = try await localRecord(game),
+          offer.confirmed(record, game: game) {
+          savePreDownload(game, phase: .ready)
+          return
+        }
+        guard silent < 120 else { throw Failure("暂未收到预下载进度。可重新连接，游戏仍可启动。") }
+        continue
+      }
+      silent = 0
+      let snapshot = tracker.update(event, operation: .install)
+      switch event["status"] as? String {
+      case "success":
+        for attempt in 0..<10 {
+          if attempt > 0 { try await wait(.seconds(1)) }
+          if let record = try await localRecord(game), offer.confirmed(record, game: game) {
+            savePreDownload(game, phase: .ready)
+            return
+          }
+        }
+        throw Failure("正在等待官方确认缓存，请稍后重新连接。")
+      case "cancelled":
+        preDownloads[game]?.progress = snapshot.paused()
+        savePreDownload(game, phase: .paused)
+        return
+      case "failed":
+        throw Failure("预下载失败，缓存已保留，可继续预下载。")
+      default:
+        preDownloads[game]?.progress = snapshot
+      }
+    }
   }
 
   private func installPlan(_ game: MiHoYoGame, windows: String) async throws -> (required: UInt64, resumeMinimum: UInt64, voices: [String]) {
@@ -1674,7 +1952,7 @@ final class OfficialGameInstaller: ObservableObject {
             changingDownloadState = false
           }
           let next = tracker.update(snapshot, operation: operation)
-          if !changingDownloadState, !paused.contains(game), let last = next.lastAdvance,
+          if !changingDownloadState, !paused.contains(game), let last = tracker.lastAdvance,
             ContinuousClock.now - last >= .seconds(360) {
             throw Failure("后台长时间未返回新进度。请继续原任务，已保留文件。")
           }
@@ -1721,11 +1999,11 @@ final class OfficialGameInstaller: ObservableObject {
     _ = try await prepareEngine(prefix: prefix)
     try Task.checkCancellation()
     if occupied {
-      guard busy == [game], taskGames.isSubset(of: [game]),
+      guard busy == [game] || preDownloadOwner == game, taskGames.isSubset(of: [game]),
         Self.outstandingGames(defaults: defaults).isEmpty,
         await OfficialEngineOwnership.legacyGlobalIsRunning(port: enginePort, prefix: prefix.path),
         try await evaluate("""
-          (()=>{\(Self.scopedListener) return Object.values(window.__mgbScopedEventsV2).every(
+          (()=>{\(Self.scopedListener) return Object.values(window.__mgbScopedEventsV3).every(
             e=>['success','failed'].includes(e.status))})()
           """) as? Bool == true else {
         throw Failure("国际服下载服务还有任务或连接已变化。请先处理原任务，再重试。")

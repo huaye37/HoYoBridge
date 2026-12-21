@@ -25,11 +25,20 @@ enum OfficialGameVersion {
     }
   }
 
+  struct Release: Sendable, Equatable {
+    let main: String
+    let preDownload: String?
+  }
+
   static func latest(for game: MiHoYoGame) async throws -> String {
+    try await release(for: game).main
+  }
+
+  static func release(for game: MiHoYoGame) async throws -> Release {
     try Task.checkCancellation()
     let data = try await Requests.shared.response(for: game.region)
     try Task.checkCancellation()
-    return try version(from: data, for: game)
+    return try release(from: data, for: game)
   }
 
   // Each response already describes all games in a region. Share concurrent
@@ -147,13 +156,17 @@ enum OfficialGameVersion {
   }
 
   static func version(from data: Data, for game: MiHoYoGame) throws -> String {
+    try release(from: data, for: game).main
+  }
+
+  static func release(from data: Data, for game: MiHoYoGame) throws -> Release {
     guard data.count <= responseLimit,
       let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
       let code = reply["retcode"] as? NSNumber, CFGetTypeID(code) != CFBooleanGetTypeID(), code == 0,
       let payload = reply["data"] as? [String: Any],
       let branches = payload["game_branches"] as? [[String: Any]] else { throw Failure.invalidResponse }
     let id = gameID(for: game)
-    var result: String?
+    var result: Release?
     for branch in branches {
       guard let identity = branch["game"] as? [String: Any],
         let candidateID = identity["id"] as? String, let biz = identity["biz"] as? String
@@ -172,7 +185,22 @@ enum OfficialGameVersion {
           guard record[field] as? String == game.officialPackage else { throw Failure.invalidResponse }
         }
       }
-      result = tag
+      // Pre-download data is optional. Never promote it to a main release or
+      // let a bad preview invalidate a valid regular update.
+      var upcoming: String?
+      if let pre = branch["pre_download"] as? [String: Any],
+        main["branch"] as? String == "main", pre["branch"] as? String == "predownload",
+        let packageID = main["package_id"] as? String, !packageID.isEmpty,
+        pre["package_id"] as? String == packageID,
+        let next = pre["tag"] as? String, compare(local: tag, latest: next) == .orderedAscending,
+        (pre["diff_tags"] as? [String])?.contains(tag) == true
+          || GamePreDownload.flag(branch["enable_base_pkg_predownload"]) == true,
+        ["package", "package_name", "pkg_area_name"].allSatisfy({
+          pre[$0] == nil || pre[$0] as? String == game.officialPackage
+        }) {
+        upcoming = next
+      }
+      result = Release(main: tag, preDownload: upcoming)
     }
     guard let result else { throw Failure.invalidResponse }
     return result

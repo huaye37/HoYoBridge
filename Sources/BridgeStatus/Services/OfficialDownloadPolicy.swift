@@ -81,7 +81,7 @@ enum OfficialPackageReceipt {
     fetch: PetitPlanetReceipt.Fetch = PetitPlanetReceipt.fetch, progress: Progress? = nil) async throws {
     try Task.checkCancellation()
     guard client == .petitPlanet, PetitPlanetReceipt.needsManifest(at: root) else {
-      return try verify(at: root, client: client, progress: progress)
+      return try verify(at: root, client: client, progress: progress, enginePrefix: enginePrefix)
     }
     try PetitPlanetReceipt.requireSupportedGame(at: root)
     let files = try await PetitPlanetReceipt.load(prefix: enginePrefix, fetch: fetch)
@@ -94,18 +94,31 @@ enum OfficialPackageReceipt {
     }
   }
 
-  static func verify(at root: URL, client: MiHoYoGame, progress: Progress? = nil) throws {
+  static func verify(at root: URL, client: MiHoYoGame, progress: Progress? = nil, enginePrefix: URL? = nil) throws {
     try Task.checkCancellation()
     let dir = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard dir >= 0 else { throw Failure.content }
     defer { close(dir) }
-    let files = try readManifest(directory: dir)
+    let manifest = try readList("pkg_version", directory: dir)
+    let files = try readManifest(manifest)
     let executables = Set(client.executableNames.map { $0.lowercased() })
+    if client == .zenlessZoneZeroGlobal, let enginePrefix,
+      let categories = try? readList("file_category_launcher", directory: dir) {
+      let excluded = ZenlessGlobalReceipt.exclusions(root: root, prefix: enginePrefix, files: files,
+        manifest: manifest, categories: categories)
+      if !excluded.isEmpty {
+        return try verify(files.filter { !excluded.contains($0.remoteName) }, directory: dir,
+          executables: executables, progress: progress) {
+            guard let selected = ZenlessGlobalReceipt.selectedFiles(root: root, prefix: enginePrefix),
+              Set(files.map(\.remoteName)).subtracting(selected) == excluded else { throw Failure.manifest }
+          }
+      }
+    }
     try verify(files, directory: dir, executables: executables, progress: progress)
   }
 
-  private static func readManifest(directory dir: Int32) throws -> [Entry] {
-    let manifest = try regularFile(at: ["pkg_version"], root: dir, failure: .manifest)
+  private static func readList(_ name: String, directory dir: Int32) throws -> Data {
+    let manifest = try regularFile(at: [name], root: dir, failure: .manifest)
     defer { try? manifest.close() }
     let limit = 32 * 1_024 * 1_024
     var contents = Data()
@@ -114,6 +127,11 @@ enum OfficialPackageReceipt {
       guard contents.count + block.count <= limit else { throw Failure.manifest }
       contents.append(block)
     }
+    return contents
+  }
+
+  private static func readManifest(_ data: Data) throws -> [Entry] {
+    var contents = data
     if contents.starts(with: [0xef, 0xbb, 0xbf]) { contents.removeFirst(3) }
     // Decode once without allocating a second collection of all line slices.
     // Release the bounded manifest buffer before hashing the game files.

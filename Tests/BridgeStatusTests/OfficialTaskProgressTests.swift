@@ -3,6 +3,19 @@ import Testing
 @testable import BridgeStatus
 
 struct OfficialTaskProgressTests {
+  @Test func cacheAndRepairPreparationUseTheirOwnStages() {
+    var meter = OfficialProgressTracker()
+    let start = ContinuousClock.now
+    let preparing = meter.update(["status":"pre_processing"], operation:.repair, at:start)
+    #expect(preparing.title == "正在准备修复" && preparing.detail == "正在获取官方文件清单")
+    #expect(preparing.liveDetail(at: start + .seconds(11)) == nil && meter.lastAdvance == start)
+    let preview = meter.update(["status":"progressing", "type":"pre_download", "processedBytes":"77306978",
+      "totalBytes":"4533391635", "percent":1.705279, "writeBytes":"0", "writeSpeed":"0"],
+      operation:.install, at:start + .seconds(12))
+    #expect(preview.title == "正在预下载" && preview.percentText == "1.71%")
+    #expect(preview.rates == nil && preview.detail == "77.31 MB / 4.53 GB")
+  }
+
   @Test func percentageDoesNotRoundUpToComplete() {
     #expect(OfficialTaskProgress(title: "校验", fraction: 0.99999).percentText == "99.99%")
     #expect(OfficialTaskProgress(title: "校验", fraction: 1).percentText == "100%")

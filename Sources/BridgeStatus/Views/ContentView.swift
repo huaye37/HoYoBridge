@@ -163,6 +163,11 @@ private struct MiHoYoGameDetailView: View {
           default: EmptyView()
           }
         }
+        if let offer = officialInstaller.preDownloads[game], isInstalled, !game.installationDiskOffline,
+          !officialInstaller.blocksLaunch(for: game),
+          (!officialInstaller.updates.contains(game) || officialInstaller.preDownloadOwner == game) {
+          GamePreDownloadView(game: game, offer: offer, installer: officialInstaller)
+        }
         HStack(spacing: 16) {
           if let progress = officialInstaller.progress[game] {
             OfficialTaskProgressView(progress: progress)
@@ -234,8 +239,6 @@ private struct MiHoYoGameDetailView: View {
             }
             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(LauncherTheme.accent)
             .disabled(!canManage || locating)
-          } else if isInstalled && officialInstaller.versionChecks.contains(game) {
-            ProgressView("正在检查版本…").controlSize(.small)
           } else if isInstalled {
             Button { locationError = nil; launcher.launch(game) } label: {
               Label("开始游戏", systemImage: "play.fill")
@@ -331,7 +334,7 @@ private struct MiHoYoGameDetailView: View {
     }
     .id(refreshID)
     .task(id: versionTaskID) {
-      guard !previewing, !launcher.occupied, !secondBlocksMaintenance, !locating, !Task.isCancelled else { return }
+      guard !previewing, !locating, !Task.isCancelled else { return }
       officialInstaller.refreshHome(game)
       while scenePhase == .active && !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(300)) } catch { return }

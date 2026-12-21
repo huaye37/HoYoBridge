@@ -90,16 +90,17 @@ struct OfficialProgressTracker {
   private var write = ByteRate()
   private var previous: Sample?
   private var phaseStart: ContinuousClock.Instant?
-  private var lastAdvance: ContinuousClock.Instant?
+  private(set) var lastAdvance: ContinuousClock.Instant?
 
   mutating func update(_ event: [String: Any], operation: OfficialGameInstaller.Operation,
     at now: ContinuousClock.Instant = .now) -> OfficialTaskProgress {
     let status = event["status"] as? String ?? ""
-    let transferring = status == "progressing" || status == "cancelled"
+    let transferring = ["progressing", "cancelled", "repair_file_downloading", "repair_package_downloading"].contains(status)
+    let preview = event["type"] as? String == "pre_download"
     let verifying = status == "verifying"
     let received = transferring ? OfficialDownloadPolicy.bytes(event["processedBytes"]) : nil
     let total = transferring ? OfficialDownloadPolicy.bytes(event["totalBytes"]) : nil
-    let written = OfficialDownloadPolicy.bytes(event["writeBytes"])
+    let written = preview && transferring ? nil : OfficialDownloadPolicy.bytes(event["writeBytes"])
     let writeTotal = OfficialDownloadPolicy.bytes(event["totalWriteBytes"])
     let amount = transferring ? received : written
     let size = transferring ? total : writeTotal
@@ -121,12 +122,13 @@ struct OfficialProgressTracker {
     if sample != previous { lastAdvance = now }
     previous = sample
     let downloadRate = download.update(received, at: now) ?? OfficialDownloadPolicy.bytes(event["downloadSpeed"])
-    let writeRate = write.update(written, at: now) ?? OfficialDownloadPolicy.bytes(event["writeSpeed"])
+    let writeRate = preview && transferring ? nil :
+      write.update(written, at: now) ?? OfficialDownloadPolicy.bytes(event["writeSpeed"])
 
     switch status {
     case "cancelled":
       return .init(title: "已暂停", fraction: fraction, detail: detail)
-    case "progressing":
+    case "progressing", "repair_file_downloading", "repair_package_downloading":
       let resource = switch operation {
       case .install: "游戏"
       case .update: "更新"
@@ -134,7 +136,7 @@ struct OfficialProgressTracker {
       }
       // Alternate network and patch bursts share a phase. Keep the same counter
       // on screen until all download bytes have arrived, even during quiet polls.
-      var title = written == nil ? "正在下载\(resource)" : "正在下载并写入\(resource)"
+      var title = preview ? "正在预下载" : written == nil ? "正在下载\(resource)" : "正在下载并写入\(resource)"
       let downloadComplete = (total ?? 0) > 0 && total == received
       if downloadComplete, let written, let writeTotal, writeTotal > 0, written <= writeTotal {
         title = "正在写入文件"
@@ -144,8 +146,14 @@ struct OfficialProgressTracker {
         writeRate.map { "写入 \(Self.bytes($0))/s" }].compactMap { $0 }
       return .init(title: title, fraction: fraction, detail: detail,
         rates: rates.isEmpty ? nil : rates.joined(separator: "   "), phaseStart: phaseStart, lastAdvance: lastAdvance)
-    case "unzipping", "decompressing", "extracting", "verifying":
-      let action = verifying ? "校验" : "解压"
+    case "waiting", "pre_processing":
+      return .init(title: "正在准备\(preview ? "预下载" : operation.label)", fraction: fraction,
+        detail: "正在获取官方文件清单", phaseStart: phaseStart)
+    case "unzipping", "decompressing", "extracting", "verifying", "pre_repair_validation",
+      "repair_file_checking", "repair_package_checking", "post_repair_validation", "repair_package_unziping",
+      "repair_package_merging", "merging":
+      let action = verifying || status.contains("validation") || status.hasSuffix("checking") ? "校验"
+        : status.hasSuffix("merging") ? "合并" : "解压"
       return .init(title: "正在\(action)文件", fraction: fraction, detail: detail,
         rates: writeRate.map { "\(action) \(Self.bytes($0))/s" }, phaseStart: phaseStart, lastAdvance: lastAdvance)
     case "success":
@@ -153,7 +161,7 @@ struct OfficialProgressTracker {
     case "failed":
       return .init(title: "\(operation.label)失败")
     default:
-      return .init(title: "正在等待\(operation.label)进度", lastAdvance: lastAdvance)
+      return .init(title: "正在等待\(preview ? "预下载" : operation.label)进度", lastAdvance: lastAdvance)
     }
   }
 

@@ -72,8 +72,12 @@ struct GameClientLayoutTests {
           "processedBytes":10_993_018_635, "totalBytes":10_993_018_635, "downloadSpeed":0,
           "writeBytes":10_980_800_875, "totalWriteBytes":10_993_018_635, "writeSpeed":5_566_092],
           operation:.update, at: .now - .seconds(scenario == "stalled" ? 10 : 0))
-        preview?.previewUpdate(game, current: "7.2.0", latest: "7.3.0",
-          transfer: scenario == "transfer" ? transfer : ["writing", "stalled"].contains(scenario) ? writing : nil)
+        if scenario.hasPrefix("pre-download") {
+          preview?.previewPreDownload(game, running: scenario == "pre-download-active")
+        } else {
+          preview?.previewUpdate(game, current: "7.2.0", latest: "7.3.0",
+            transfer: scenario == "transfer" ? transfer : ["writing", "stalled"].contains(scenario) ? writing : nil)
+        }
       }
 #endif
       let view = NSHostingView(rootView: ContentView(miHoYoLauncher: service, initialGame: game, previewInstaller: preview)

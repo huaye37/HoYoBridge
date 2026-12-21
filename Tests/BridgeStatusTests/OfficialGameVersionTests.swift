@@ -62,6 +62,24 @@ struct OfficialGameVersionTests {
     }
   }
 
+  @Test(arguments: [MiHoYoGame.starRail, .starRailGlobal])
+  func previewRequiresOfficialBranchAndMatchingBase(_ game: MiHoYoGame) throws {
+    let id = game == .starRail ? "64kMb5iAWu" : "4ziysqXOQ8"
+    var row = branch(id, game.officialBiz)
+    row["main"] = ["tag":"4.7.0", "branch":"main", "package_id":"one"]
+    let pre: Record = ["tag":"4.8.0", "branch":"predownload", "package_id":"one", "diff_tags":["4.7.0"]]
+    row["pre_download"] = pre
+    let versions = try OfficialGameVersion.release(from: reply([row]), for: game)
+    #expect(versions.main == "4.7.0" && versions.preDownload == "4.8.0")
+    let invalid: [Record] = [["tag":"4.7.0"], ["tag":"4.6.0"], ["tag":"4.8.0-beta"], ["branch":"main"],
+      ["diff_tags":["4.6.0"]], ["package_id":"two"], ["package_name":"wrong"]]
+    for change in invalid {
+      row["pre_download"] = pre.merging(change, uniquingKeysWith: { _, new in new })
+      let result = try OfficialGameVersion.release(from: reply([row]), for: game)
+      #expect(result.main == "4.7.0" && result.preDownload == nil)
+    }
+  }
+
   @Test func onlySuccessfulVerifiedHTTP200WithoutRedirectsCanSupplyABranch() throws {
     let body = try reply([branch()])
     let success = body + Data("\n200:0:0".utf8)
