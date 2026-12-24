@@ -612,6 +612,94 @@ struct OfficialDownloadStateTests {
     #expect(f.service.messages[f.client]?.contains("空间不足") == true)
   }
 
+  @Test(arguments: ["zero", "numeric-zero", "blank", "null", "missing", "blank-staging", "null-staging"])
+  func cachedStarRailUpdateRechecksSpaceWithoutReplacingCache(_ scenario: String) async throws {
+    let f = try Fixture(.starRail); defer { f.clean() }
+    f.latestVersion = { _ in "4.8.0" }
+    try f.installed("4.7.0")
+    f.status = "need_update"
+    let cache = f.directory.appending(path: "ldiff")
+    try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
+    let chunk = cache.appending(path: "preloaded")
+    try Data("cached".utf8).write(to: chunk)
+    let ini = f.directory.appending(path: "config.ini")
+    let config = Data("game_biz=hkrpg_cn\ngame_version=4.7.0\ndownloading_mode=ldiff\n".utf8)
+    try config.write(to: ini)
+    switch scenario {
+    case "zero": f.update["unzipSpace"] = "0"
+    case "numeric-zero": f.update["unzipSpace"] = 0
+    case "blank": f.update["unzipSpace"] = ""
+    case "null": f.update["unzipSpace"] = NSNull()
+    case "blank-staging", "null-staging":
+      f.update["unzipSpace"] = "30"
+      f.update["extraStagingSize"] = scenario == "blank-staging" ? "" as Any : NSNull()
+    default: break
+    }
+    f.free = OfficialDownloadPolicy.reserve + (scenario.hasSuffix("staging") ? 50 : 150)
+    f.onWrite = {
+      #expect(try Data(contentsOf: chunk) == Data("cached".utf8))
+      #expect(try Data(contentsOf: ini) == config)
+      try f.installed("4.8.0")
+      f.update = ["result":"success", "status":"ready"]
+      f.events = [f.event("success")]
+      return nil
+    }
+    f.service.install(f.client, operation: .update)
+    try await f.idle()
+    #expect(f.service.messages[f.client] == "更新完成")
+    #expect(f.calls.filter { $0 == "getGameInstallInfo" }.count == 1)
+    #expect(f.writes.count == 1)
+    #expect(f.writes.first?["gameBiz"] as? String == "hkrpg_cn")
+    #expect(f.writes.first?["packageType"] == nil && f.writes.first?["isPreDownload"] == nil)
+    #expect(f.writes.first?["isInterrupted"] == nil && f.writes.first?["path"] == nil)
+    #expect(f.defaults.object(forKey:f.key + "pendingInstall") == nil)
+  }
+
+  @Test(arguments: ["low-space", "invalid-plan", "wrong-client", "wrong-path", "overflow", "negative", "malformed", "boolean"])
+  func cachedUpdateStillRequiresAValidBudget(_ scenario: String) async throws {
+    let f = try Fixture(.starRail); defer { f.clean() }
+    f.latestVersion = { _ in "4.8.0" }
+    try f.installed("4.7.0")
+    f.status = "need_update"
+    f.update["unzipSpace"] = "0"
+    switch scenario {
+    case "low-space":
+      f.update["extraStagingSize"] = 80
+      f.free = OfficialDownloadPolicy.reserve + 209 // 100 main + 30 voice + max(80, 20) staging
+    case "invalid-plan": f.info["gamePackage"] = ["unzipSpace": 0]
+    case "wrong-client": f.info["gameBiz"] = "hkrpg_global"
+    case "wrong-path": f.info["installPath"] = f.windows + "-other"
+    case "overflow": f.update["extraStagingSize"] = UInt64.max
+    case "negative": f.update["unzipSpace"] = "-1"
+    case "malformed": f.update["unzipSpace"] = "5 GB"
+    default: f.update["unzipSpace"] = false
+    }
+    f.service.install(f.client, operation: .update)
+    try await f.idle()
+    #expect(f.writes.isEmpty && f.clearCount == 0)
+    #expect(f.defaults.object(forKey:f.key + "pendingInstall") == nil)
+    if scenario == "low-space" { #expect(f.service.messages[f.client]?.contains("空间不足") == true) }
+  }
+
+  @Test(arguments: ["4.7.0", "4.6.0"])
+  func onlyExactPatchEstimateCanReplaceAZeroSize(_ recorded: String) async throws {
+    let f = try Fixture(.starRail); defer { f.clean() }
+    f.latestVersion = { _ in "4.8.0" }
+    try f.installed("4.7.0")
+    f.status = "need_update"
+    f.update["unzipSpace"] = "0"
+    f.update["extraStagingSize"] = "20"
+    f.overrideRecord = f.record
+    f.overrideRecord?["version"] = recorded
+    f.overrideRecord?["unzipSpace"] = "60"
+    f.free = OfficialDownloadPolicy.reserve + 80
+    f.onWrite = { f.events = [f.event("failed")]; return nil }
+    f.service.install(f.client, operation: .update)
+    try await f.idle()
+    #expect(f.calls.contains("getGameInstallInfo") == (recorded != "4.7.0"))
+    #expect(f.writes.count == (recorded == "4.7.0" ? 1 : 0))
+  }
+
   @Test(arguments: ["wrong-size", "missing", "duplicate", "escape", "linked-file", "linked-dir", "linked-manifest", "no-exe", "invalid-md5"])
   func malformedAndUnsafeLocalReceiptsAreNotInstallProof(scenario: String) throws {
     let f = try Fixture(); defer { f.clean() }

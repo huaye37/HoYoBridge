@@ -51,16 +51,16 @@ struct GameClientLayoutTests {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     for (name, width, height) in [("regular", 960, 640), ("compact", 720, 560)] {
       let service = MiHoYoGameLaunchService()
+      var preview: OfficialGameInstaller?
 #if DEBUG
       if game == .petitPlanet, ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_EXIT"] == "5",
         let exe = game.displayExecutableURL?.resolvingSymlinksInPath(),
         let exit = PetitPlanetExit(game: game, secondaryInstance: false, state: .running,
           reason: .exit, status: 5, executable: exe, isolatedRetry: false, elapsed: .seconds(17)) {
         service.presentPlanetExitForTesting(exit)
+        let commands = OfficialEngineCommands(query: { _, _ in Issue.record("Preview reached an engine"); return nil }, stop: {})
+        preview = OfficialGameInstaller(region: game.region, storageRoot: output, commands: commands)
       }
-#endif
-      var preview: OfficialGameInstaller?
-#if DEBUG
       if let scenario = ProcessInfo.processInfo.environment["MGB_TEST_LAYOUT_UPDATE"] {
         let commands = OfficialEngineCommands(query: { _, _ in Issue.record("Preview reached an engine"); return nil }, stop: {})
         preview = OfficialGameInstaller(region: game.region, storageRoot: output, commands: commands)

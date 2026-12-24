@@ -4,6 +4,7 @@ import Foundation
 /// Public event vocabulary. The export never contains the timestamp, code (which can
 /// be a PID/port), client suffix, or any other substring copied from the engine log.
 enum DiagnosticEngineEvent: String, Encodable, CaseIterable, Sendable {
+  case localUpdateSpace = "update_space_local", fullPlanUpdateSpace = "update_space_full_plan"
   case reconnected = "engine_reconnected", portConflict = "debug_port_conflict"
   case prepareFailed = "engine_prepare_failed", started = "engine_started", exited = "engine_exited"
   case connected = "engine_connected", connectionTimedOut = "engine_connect_timeout"

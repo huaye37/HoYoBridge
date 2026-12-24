@@ -55,6 +55,36 @@ enum OfficialDownloadPolicy {
     return total
   }
 
+  /// A cached patch can have no remaining download. That does not tell us
+  /// how much space the installer will need to apply it. Only a missing
+  /// estimate can be replaced; malformed or overflowing sizes stay errors.
+  static func updateSpace(unzip: Any?, staging: Any?, resuming: Bool,
+    fullPlan: (required: UInt64, resumeMinimum: UInt64)? = nil) throws -> UInt64? {
+    func estimate(_ value: Any?) throws -> UInt64? {
+      guard let value, !(value is NSNull), (value as? String) != "" else { return nil }
+      guard let result = bytes(value) else {
+        throw Failure("官方服务返回的更新空间无效，未开始写入。请重新检查更新。")
+      }
+      return result
+    }
+    // Absent staging is optional in the original schema. Explicit blanks
+    // need a second source instead of silently turning into zero.
+    let stagingBytes = try staging == nil ? 0 : estimate(staging)
+    let unpack = try resuming ? nil : estimate(unzip)
+    if let stagingBytes, resuming || (unpack ?? 0) > 0 {
+      return try requiredSpace(unzip: unpack.map { [$0] } ?? [], staging: stagingBytes)
+    }
+    guard let fullPlan else { return nil }
+    guard fullPlan.resumeMinimum >= reserve, fullPlan.required > fullPlan.resumeMinimum else {
+      throw Failure("无法确认更新所需的磁盘空间，请稍后重试。")
+    }
+    let fallbackStaging = fullPlan.resumeMinimum - reserve
+    let temporary = max(stagingBytes ?? 0, fallbackStaging)
+    if resuming { return try requiredSpace(unzip: [], staging: temporary) }
+    let payload = unpack.flatMap { $0 > 0 ? $0 : nil } ?? (fullPlan.required - fullPlan.resumeMinimum)
+    return try requiredSpace(unzip: [payload], staging: temporary)
+  }
+
   static func availableSpace(at url: URL) throws -> UInt64 {
     let volume: InstallVolumeSelection
     do { volume = try InstallVolumeProbe.inspect(url, isDefaultPreview: false) }

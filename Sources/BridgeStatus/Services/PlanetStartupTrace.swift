@@ -1,0 +1,64 @@
+import Darwin
+import Foundation
+
+/// The game launched through Steam may not inherit the launcher's stdout.
+/// During a basic-window retry only, keep a few known startup milestones.
+/// Do not copy any free-form Unity text, URLs, paths or player data to diagnostics.
+final class PlanetStartupTrace {
+  private let directory: URL
+  private let url: URL
+  private var reader: FileHandle?
+  private var remaining = 4 * 1_024 * 1_024
+  private var suffix = Data()
+  private var seen = Set<String>()
+  private var reported: String?
+
+  init?() {
+    directory = FileManager.default.temporaryDirectory.appending(path: "hb-planet-\(UUID())")
+    url = directory.appending(path: "startup.log")
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700])
+    } catch { return nil }
+  }
+
+  var windowsPath: String { "Z:" + url.path.replacingOccurrences(of: "/", with: "\\") }
+
+  private static let markers = [
+    ("unity", "Initialize engine version:"), ("graphics", "GfxDevice: creating device"),
+    ("dispatch", "GetFirstDispatch"),
+    ("http", "HTTP interceptors initialized"), ("login", "登录场景"), ("crash", "Crash!!!"),
+  ]
+
+  func sample(final: Bool) -> String? {
+    if reader == nil {
+      let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+      if fd >= 0 {
+        var info = stat()
+        if fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_size > 0 {
+          reader = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+          // Unity can continue writing through its existing descriptor.
+          unlink(url.path)
+        } else { close(fd) }
+      }
+    }
+    while remaining > 0, let chunk = try? reader?.read(upToCount: min(remaining, 65_536)), !chunk.isEmpty {
+      remaining -= chunk.count
+      suffix.append(chunk)
+      for (label, marker) in Self.markers where !seen.contains(label) {
+        if suffix.range(of: Data(marker.utf8)) != nil { seen.insert(label) }
+      }
+      suffix = Data(suffix.suffix(64))
+    }
+    let flags = Self.markers.compactMap { seen.contains($0.0) ? $0.0 : nil }.joined(separator: ",")
+    guard flags != reported, !flags.isEmpty || final else { return nil }
+    reported = flags
+    return "MGB_PLANET_STAGE observed=" + (flags.isEmpty ? "unknown" : flags) + "\n"
+  }
+
+  deinit {
+    try? reader?.close()
+    unlink(url.path)
+    rmdir(directory.path)
+  }
+}

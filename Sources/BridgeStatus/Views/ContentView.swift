@@ -502,16 +502,27 @@ private struct MiHoYoGameDetailView: View {
         if game == .petitPlanet, locationError == nil, case .failed = launcher.state,
           let exit = launcher.petitPlanetExit {
           HStack(spacing: 12) {
+            if !exit.basicWindow {
+              Button("用简化窗口重试") { launcher.retryPetitPlanetInBasicWindow() }
+                .buttonStyle(.borderedProminent).tint(LauncherTheme.accent)
+                .disabled(!canChoosePlanetEnvironment)
+            }
             Button("用\(exit.environment.other.title)重试") { launcher.retryPetitPlanetInSeparateEnvironment() }
               .disabled(!canChoosePlanetEnvironment)
             Button("查看启动日志") { launcher.openLatestLog() }
-            Text("切换后可能需要重新登录。本次重试不更改默认环境。")
-              .font(.caption)
-              .fixedSize(horizontal: false, vertical: true)
           }
+          Text(exit.basicWindow ? "切换环境后可能需要重新登录，不改变默认环境。" :
+            "简化窗口沿用当前环境，仅本次关闭窗口增强和 Metal HUD，目标 60 FPS。")
+            .font(.caption).fixedSize(horizontal: false, vertical: true)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(game == .petitPlanet ? 12 : 0)
+      .background {
+        if game == .petitPlanet {
+          RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.58))
+        }
+      }
     }
   }
 

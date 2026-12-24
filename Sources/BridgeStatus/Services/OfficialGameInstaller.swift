@@ -1619,9 +1619,46 @@ final class OfficialGameInstaller: ObservableObject {
     }
   }
 
-  private func installPlan(_ game: MiHoYoGame, windows: String) async throws -> (required: UInt64, resumeMinimum: UInt64, voices: [String]) {
+  /// Ask for sizes only. No cache edits, new install or pre-download request.
+  private func recheckUpdateSpace(_ game: MiHoYoGame, target: URL, windows: String,
+    unzip: Any?, staging: Any?, resuming: Bool) async throws -> UInt64 {
+    progress[game] = .init(title: "正在重新核对更新所需空间", detail: "正在读取官方安装信息")
+    let identity = Self.directoryIdentity(target)
+    let version = OfficialGameVersion.installed(at: target, for: game)
+    let local = try await localRecord(game)
+    guard let identity, let local, local["installPath"] as? String == windows else {
+      throw Failure("更新目录发生变化，已保留游戏文件。请重新检查更新。")
+    }
+    let budget: UInt64
+    // A local patch estimate must describe this exact version and directory.
+    // Never substitute a cached download length or a different game's record.
+    if !resuming, let version, local["version"] as? String == version,
+      local["status"] as? String == "need_update",
+      let localSize = OfficialDownloadPolicy.bytes(local["unzipSpace"]), localSize > 0,
+      let stagingSize = OfficialDownloadPolicy.bytes(staging) {
+      diagnostics.record("update_space_local")
+      budget = try OfficialDownloadPolicy.requiredSpace(unzip: [localSize], staging: stagingSize)
+    } else {
+      diagnostics.record("update_space_full_plan")
+      let plan = try await installPlan(game, windows: windows, forUpdate: true)
+      guard let size = try OfficialDownloadPolicy.updateSpace(unzip: unzip, staging: staging,
+        resuming: resuming, fullPlan: (plan.required, plan.resumeMinimum)) else {
+        throw Failure("无法确认更新所需的磁盘空间，请稍后重试。")
+      }
+      try await requireLinkedDirectory(game, target: target, automaticallyAssociate: false)
+      budget = size
+    }
+    try Task.checkCancellation()
+    guard Self.directoryIdentity(target) == identity, OfficialGameVersion.installed(at: target, for: game) == version else {
+      throw Failure("核对空间时游戏目录或版本发生变化，未提交更新。请重新检查更新。")
+    }
+    return budget
+  }
+
+  private func installPlan(_ game: MiHoYoGame, windows: String, forUpdate: Bool = false) async throws -> (required: UInt64, resumeMinimum: UInt64, voices: [String]) {
     let reply = try await query("getGameInstallInfo", ["gameBiz": biz(game), "package": game.officialPackage, "dir": windows])
-    guard let info = reply as? [String: Any], OfficialDownloadPolicy.metadataMatches(info, client: game) else {
+    guard let info = reply as? [String: Any], OfficialDownloadPolicy.metadataMatches(info, client: game),
+      !forUpdate || info["installPath"] == nil || info["installPath"] as? String == "" || info["installPath"] as? String == windows else {
       throw Failure("官方服务未返回此客户端的有效安装信息，请稍后再试。")
     }
     if info["result"] as? String == "need_self_update" { throw UpdateQueryError.engineUpgrade }
@@ -1790,14 +1827,12 @@ final class OfficialGameInstaller: ObservableObject {
             }
             let diskBackedResume = resumingMaintenance && knownLocal?["installPath"] as? String == windows
               && knownLocal?["status"] as? String == "need_update"
-            if diskBackedResume {
-              required = try OfficialDownloadPolicy.requiredSpace(unzip: [], staging: info["extraStagingSize"])
-            } else if let size = info["unzipSpace"] {
-              required = try OfficialDownloadPolicy.requiredSpace(unzip: [size], staging: info["extraStagingSize"])
+            let unzip = info["unzipSpace"], staging = info["extraStagingSize"]
+            if let budget = try OfficialDownloadPolicy.updateSpace(unzip: unzip, staging: staging, resuming: diskBackedResume) {
+              required = budget
             } else {
-              // Some HYP builds return only the update state. Full install size is a safe
-              // upper bound; a missing/invalid size must never become a 10 GB-only check.
-              required = try await installPlan(game, windows: windows).required
+              required = try await recheckUpdateSpace(game, target: target, windows: windows,
+                unzip: unzip, staging: staging, resuming: diskBackedResume)
             }
           }
           try checkFreeSpace(target, required: required)

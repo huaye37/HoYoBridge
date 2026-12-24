@@ -23,7 +23,9 @@ struct PetitPlanetRetryTests {
     launcher.capturePlanetTestLog = true
     try #require(MiHoYoGame.petitPlanet.saveDirectory(copy, defaults: prefs))
     let manual = env["MGB_TEST_PLANET_MANUAL"] == "1"
-    prefs.set(manual ? "1024x576" : "2304x1296", forKey: LauncherPreferenceKeys.resolution)
+    let basic = env["MGB_TEST_PLANET_BASIC"] == "1"
+    try #require(!manual || !basic)
+    prefs.set(manual || basic ? "1024x576" : "2304x1296", forKey: LauncherPreferenceKeys.resolution)
     prefs.set("windowed", forKey: LauncherPreferenceKeys.windowMode)
     prefs.set("disabled", forKey: LauncherPreferenceKeys.fpsUnlockMode)
     prefs.set(false, forKey: LauncherPreferenceKeys.hideAfterLaunch)
@@ -35,11 +37,17 @@ struct PetitPlanetRetryTests {
     defer { if !launcher.occupied { try? fm.removeItem(at: storage) } }
     let executable = copy.appending(path: "PetitPlanet.exe")
     for attempt in 1...(manual ? 4 : 3) {
-      let retry = manual ? attempt != 4 : attempt == 3
+      let useBasic = basic && attempt <= 2
+      let retry = basic ? attempt == 2 : manual ? attempt != 4 : attempt == 3
       let prefix = storage.appending(path: "Prefixes/custom-petitPlanet\(retry ? "-retry" : "")-generic-dxmt-r1")
       let unity = prefix.appending(path: "drive_c/planet-test.log")
       if fm.fileExists(atPath: unity.path) { try fm.removeItem(at: unity) }
-      if manual {
+      if useBasic {
+        let exit = try #require(PetitPlanetExit(game: .petitPlanet, secondaryInstance: false, state: .running,
+          reason: .exit, status: 5, executable: executable, isolatedRetry: retry, elapsed: .seconds(17)))
+        launcher.presentPlanetExitForTesting(exit)
+        launcher.retryPetitPlanetInBasicWindow()
+      } else if manual {
         switch attempt {
         case 1, 2:
           launcher.launchPetitPlanet(in: .backup, makeDefault: attempt == 2, expectedExecutable: executable)
@@ -69,8 +77,10 @@ struct PetitPlanetRetryTests {
       let gameLog = read(unity)
       let bound = log.contains("MGB_WINDOW attached")
       let helper = log.contains("MGB_WINDOW helper_started_after_initialization")
-      let login = gameLog.contains("登录场景")
-      let crash = gameLog.contains("Crash!!!")
+      let stages = log.split(separator: "\n").filter { $0.hasPrefix("MGB_PLANET_STAGE observed=") }
+      let login = useBasic ? stages.contains { $0.contains("login") } : gameLog.contains("登录场景")
+      let crash = useBasic ? stages.contains { $0.contains("crash") } : gameLog.contains("Crash!!!")
+      if useBasic { print("BASIC_RETRY \(stages.last ?? "no stages")") }
       print("PLANET_RETRY attempt=\(attempt) elapsed=\(launchedAt.duration(to: .now).components.seconds) running=\(launcher.state == .running) ready=\(launcher.state == .ready) exit5=\(launcher.petitPlanetExit != nil) window=\(bound) helper=\(helper) loginScene=\(login) crash=\(crash)")
       let running = launcher.state == .running
       let preferred: PetitPlanetEnvironment = manual && [2, 3].contains(attempt) ? .backup : .original
@@ -78,13 +88,44 @@ struct PetitPlanetRetryTests {
       #expect(PetitPlanetEnvironment.preferred(in: prefs) == preferred)
       await stop()
       #expect(launcher.currentPlanetEnvironment == nil)
-      #expect(running && bound && helper && !crash)
+      if useBasic {
+        #expect(log.contains(MiHoYoLaunchPlan.basicPlanetProfile) && log.contains("native_window=0 window_helper=0"))
+        #expect(running && !bound && !helper && !crash)
+      } else {
+        #expect(running && bound && helper && !crash)
+      }
       #expect(login)
       #expect(launcher.state == .ready)
       if launcher.state != .ready { break }
     }
   }
 #endif
+
+  @Test func stageSummaryOnlyContainsFixedMarkersAndDetectsSplitLines() throws {
+    let trace = try #require(PlanetStartupTrace())
+    let path = String(trace.windowsPath.dropFirst(2)).replacingOccurrences(of: "\\", with: "/")
+    let url = URL(fileURLWithPath: path)
+    try Data("private-data: GetFirstDis".utf8).write(to: url)
+    let writer = try FileHandle(forWritingTo: url)
+    defer { try? writer.close() }
+    try writer.seekToEnd()
+    #expect(trace.sample(final: false) == nil)
+    #expect(!FileManager.default.fileExists(atPath: path))
+    try writer.write(contentsOf: Data("patch\nHTTP interceptors initialized\n登录场景\n".utf8))
+    #expect(trace.sample(final: true) == "MGB_PLANET_STAGE observed=dispatch,http,login\n")
+    #expect(trace.sample(final: true) == nil)
+  }
+
+  @Test func basicWindowIsOptInAndOnlyForTheMainChinesePlanetClient() throws {
+    let exe = URL(fileURLWithPath: "/unavailable/PetitPlanet.exe")
+    for game in MiHoYoGame.allCases {
+      for secondary in [true, false] where secondary || game != .petitPlanet {
+        #expect(throws: MiHoYoLaunchError.unsupportedProfile) {
+          try MiHoYoLaunchPlan.resolve(game: game, executable: exe, secondaryInstance: secondary, basicPlanetWindow: true)
+        }
+      }
+    }
+  }
 
   @Test func offersRetryOnlyAfterPrimaryChineseProcessReturnsFive() throws {
     let exe = URL(fileURLWithPath: "/example/private/PetitPlanet.exe")

@@ -88,8 +88,14 @@ final class MiHoYoGameLaunchService: ObservableObject {
       expectedExecutable: petitPlanetExit.executable)
   }
 
+  func retryPetitPlanetInBasicWindow() {
+    guard !isSecondary, stateGame == .petitPlanet, case .failed = state, let petitPlanetExit else { return }
+    launch(.petitPlanet, environment: petitPlanetExit.environment, makeDefault: false,
+      expectedExecutable: petitPlanetExit.executable, basicPlanetWindow: true)
+  }
+
   private func launch(_ game: MiHoYoGame, environment: PetitPlanetEnvironment,
-    makeDefault: Bool, expectedExecutable: URL?, standardFPS: Bool = false) {
+    makeDefault: Bool, expectedExecutable: URL?, standardFPS: Bool = false, basicPlanetWindow: Bool = false) {
     guard !isSecondary || SecondaryClientCopy.supports(game) else { return }
     guard launchTask == nil, gameProcess?.isRunning != true, !state.isBusy, state != .running else { return }
     petitPlanetExit = nil
@@ -151,7 +157,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
         let preparation = Task.detached(priority: .userInitiated) {
           let path = second ? try SecondaryClientCopy.prepare(source: executable.deletingLastPathComponent(), game: game, storage: storage, progress: report) : executable
           let plan = try MiHoYoLaunchPlan.resolve(game: game, executable: path, resourceURL: resources,
-            secondaryInstance: second, storage: storage, isolatedRetry: isolatedRetry)
+            secondaryInstance: second, storage: storage, isolatedRetry: isolatedRetry, basicPlanetWindow: basicPlanetWindow)
           try await plan.prepareIfNeeded()
           return plan
         }
@@ -268,21 +274,28 @@ final class MiHoYoGameLaunchService: ObservableObject {
     launched.currentDirectoryURL = plan.executable.deletingLastPathComponent()
     var environment = plan.environment
     let preferences = GameLaunchPreferences.load(defaults: clientDefaults)
+    let basic = plan.isBasicPlanetWindow
+    let windowMode: GameWindowMode = basic ? .windowed : preferences.windowMode
+    let frameRate: GameFPSUnlockMode = basic ? .disabled : preferences.fpsUnlockMode
     launched.arguments = NativeGameWindowSupport.applyingResolution(preferences.resolution, to: plan.arguments)
+    var trace = basic ? PlanetStartupTrace() : nil
+    if let path = trace?.windowsPath { launched.arguments?.append(contentsOf: ["-logFile", path]) }
 #if DEBUG
-    if capturePlanetTestLog, plan.game == .petitPlanet,
+    if capturePlanetTestLog, !basic, plan.game == .petitPlanet,
       plan.prefix.resolvingSymlinksInPath().path.hasPrefix(FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/") {
       launched.arguments?.append(contentsOf: ["-logFile", "C:\\planet-test.log"])
     }
 #endif
-    environment["MTL_HUD_ENABLED"] = preferences.metalHUDEnabled ? "1" : "0"
-    NativeGameWindowSupport.applyDisplayMode(preferences.windowMode, to: &environment, resolution: preferences.resolution)
-    NativeGameWindowSupport.applyFrameRate(preferences.fpsUnlockMode, to: &environment)
+    environment["MTL_HUD_ENABLED"] = !basic && preferences.metalHUDEnabled ? "1" : "0"
+    if !basic { NativeGameWindowSupport.applyDisplayMode(windowMode, to: &environment, resolution: preferences.resolution) }
+    NativeGameWindowSupport.applyFrameRate(frameRate, to: &environment)
     try handle.write(contentsOf: Data(
-      "MGB_CONFIG window=\(preferences.windowMode.rawValue) resolution=\(preferences.resolution.rawValue) fps_target=\(preferences.fpsUnlockMode.targetFPS ?? 60) graphics=game-managed\n".utf8
+      "MGB_CONFIG window=\(windowMode.rawValue) resolution=\(preferences.resolution.rawValue) fps_target=\(frameRate.targetFPS ?? 60) graphics=game-managed\n".utf8
     ))
     try handle.write(contentsOf: Data("MGB_COMPAT timeout_fix=\(environment["WINE_ENABLE_TIMEOUT_FIX"] == "1" ? "1" : "0")\n".utf8))
-    if GameStartupReadiness.requiresFreshServer(for: plan.game) {
+    if basic {
+      try handle.write(contentsOf: Data("MGB_COMPAT fresh_session=1 native_window=0 window_helper=0\n".utf8))
+    } else if GameStartupReadiness.requiresFreshServer(for: plan.game) {
       try handle.write(contentsOf: Data("MGB_COMPAT fresh_session=1 window_helper_delay=32\n".utf8))
     }
     launched.environment = environment
@@ -338,13 +351,22 @@ final class MiHoYoGameLaunchService: ObservableObject {
 
     Task { [weak self, weak launched] in
       guard let launched else { return }
-      while launched.isRunning { try? await Task.sleep(for: .seconds(1)) }
+      while launched.isRunning {
+        try? await Task.sleep(for: .seconds(1))
+        if trace != nil {
+          let final = startedAt.duration(to: .now) >= .seconds(60)
+          if let line = trace?.sample(final: final) { try? handle.write(contentsOf: Data(line.utf8)) }
+          if final { trace = nil }
+        }
+      }
+      if let line = trace?.sample(final: true) { try? handle.write(contentsOf: Data(line.utf8)) }
+      trace = nil
       guard let self, self.state != .stopping, self.gameProcess === launched else { return }
       // A stop that timed out may already have transitioned from .stopping to .failed.
       if let failure = PetitPlanetExit(
         game: plan.game, secondaryInstance: self.isSecondary, state: self.state, reason: launched.terminationReason,
         status: launched.terminationStatus, executable: plan.executable, isolatedRetry: isolatedRetry,
-        elapsed: startedAt.duration(to: ContinuousClock.now)) {
+        elapsed: startedAt.duration(to: ContinuousClock.now), basicWindow: basic) {
         self.petitPlanetExit = failure
         try? handle.write(contentsOf: Data(failure.logLine.utf8))
         if preferences.hideAfterLaunch { NSApp?.unhideWithoutActivation() }
@@ -391,6 +413,8 @@ struct MiHoYoLaunchPlan {
   let dispatchScript: URL?
   let windowHelperArguments: [String]?
   let profileName: String
+  static let basicPlanetProfile = "petitplanet-cn-steam-basic-window-r1"
+  var isBasicPlanetWindow: Bool { game == .petitPlanet && profileName == Self.basicPlanetProfile }
 
   static func applyStartupCompatibility(for game: MiHoYoGame, to environment: inout [String: String]) {
     // The pinned Wine includes the upstream GI/ZZZ curl-timeout compatibility patch.
@@ -485,7 +509,10 @@ struct MiHoYoLaunchPlan {
 
   static func resolve(game: MiHoYoGame, executable: URL, resourceURL: URL? = Bundle.main.resourceURL,
     secondaryInstance: Bool = false, storage: URL = GameRuntimePaths.userStorageRoot,
-    isolatedRetry: Bool = false) throws -> Self {
+    isolatedRetry: Bool = false, basicPlanetWindow: Bool = false) throws -> Self {
+    guard !basicPlanetWindow || (game == .petitPlanet && !secondaryInstance) else {
+      throw MiHoYoLaunchError.unsupportedProfile
+    }
     let instanceID = try Self.instanceID(for: game, secondaryInstance: secondaryInstance, isolatedRetry: isolatedRetry)
     if game == .starRail,
       let project = locateProjectRoot(),
@@ -508,6 +535,19 @@ struct MiHoYoLaunchPlan {
       if game.region == .china {
         environment["LANG"] = "zh_CN.UTF-8"
         environment["LC_ALL"] = "zh_CN.UTF-8"
+      }
+      if basicPlanetWindow {
+        // Same prefix and Steam entry. Change only this run's display path;
+        // never edit boot.config, saved preferences or game binaries.
+        for name in ["DYLD_INSERT_LIBRARIES", "MGB_NATIVE_WINDOW", "MGB_NATIVE_WINDOW_TITLE",
+          "MGB_NATIVE_FULLSCREEN", "MGB_TARGET_DISPLAY_UUID", "MGB_STARTUP_PIXEL_WIDTH", "MGB_STARTUP_PIXEL_HEIGHT"] {
+          environment.removeValue(forKey: name)
+        }
+        return Self(game: game, wine: generic.wine, prefix: generic.prefix, executable: executable,
+          arguments: ["C:\\windows\\system32\\steam.exe", generic.windowsExecutablePath,
+            "-screen-fullscreen", "0"], environment: environment,
+          diagnosticsDirectory: generic.diagnosticsDirectory, dispatchScript: nil, windowHelperArguments: nil,
+          profileName: Self.basicPlanetProfile)
       }
       window.apply(to: &environment, game: game)
       let entry = game == .petitPlanet
