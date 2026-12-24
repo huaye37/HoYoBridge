@@ -4,41 +4,41 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.31</title>
-            <pubDate>Mon, 21 Dec 2026 15:56:14 +0800</pubDate>
-            <sparkle:version>0.1.31</sparkle:version>
-            <sparkle:shortVersionString>0.1.31</sparkle:shortVersionString>
+            <title>0.1.32</title>
+            <pubDate>Thu, 24 Dec 2026 14:12:38 +0800</pubDate>
+            <sparkle:version>0.1.32</sparkle:version>
+            <sparkle:shortVersionString>0.1.32</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.31
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.32
 
 ## 新增功能
 
-- 官方开放下一版本预下载后，已安装当前正式版的游戏会显示独立的「预下载」按钮。五款游戏的国服和国际服分别检查，崩坏 3 国际服仅指欧美官服。
-- 预下载可暂停和继续，单独显示进度、速度和用时。下载期间保留「开始游戏」，游戏运行时也可以发起预下载。预下载只缓存资源，正式上线后再点「更新游戏」。
+- 星布谷地国服主窗口以退出码 5 关闭时，可选「用简化窗口重试」。本次沿用发生问题的环境和分辨率，改为窗口模式、60 FPS 目标，关闭星桥窗口增强、窗口辅助程序和 Metal HUD。下次正常启动恢复原设置。
+- 简化窗口会在启动初期提取固定阶段标记。若仍然闪退，可点「查看启动日志」，只反馈最后的 `MGB_PLANET_STAGE` 和 `MGB_EXIT` 两行及是否看到登录画面。
 
 ## 改进与修复
 
-- 修复绝区零国际服 3.4.0 官方已修复成功、星桥却因未选择的资源反复提示修复的问题。仅在清单与官方实际安装记录相符时排除对应选装资源，必需文件继续核对大小和摘要。
-- 细分准备修复、校验、解压和合并等阶段的进度提示。
+- 修复预下载后正式更新时，补丁空间返回零值或空值就直接报「安装空间无效」的问题。星桥会核对对应游戏、版本和安装目录，必要时用官方安装信息估算所需空间，再提交普通更新。
+- 保留预下载文件和原配置。空间不足、区服不符或无法取得有效估算时仍会停止提交。完整安装估算可能高于实际补丁需要的空间。
 
 ## 升级方式
 
-- 在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。进入已安装的游戏页面查看预下载，也可点「… → 检查更新」。星桥不会主动下载游戏资源。
+- 在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。星穹铁道已完成预下载的玩家可直接重试「更新游戏」，无需删除缓存或修改配置。
 - 适用于 Apple Silicon、macOS 26 或更新版本。使用 ad-hoc 签名，未经 Apple 公证。
 
 ## 验证情况与已知问题
 
-- 已识别崩坏：星穹铁道国服和国际服 4.8.0 预下载。国服在独立目录实测部分下载、暂停和续传，版本仍为 4.7.0。模拟任务覆盖十个客户端、正式版上线、预下载关闭、区服不符、空间不足和完成确认。
-- 已在绝区零国际服 3.4.0 的网络磁盘安装目录完成所选主清单复核。构建、离线回归和小窗口布局检查通过。
-- 未实测整包预下载、正式上线后的缓存复用、边下载边登录游玩或帧率。预下载仍会占用网络和磁盘带宽，其他客户端的实际下载情况待验证。
+- 星布谷地国服 1.0.0 在 M5 Pro、macOS 27.3、CrossOver Wine 11.0-1 与 DXMT 0.80 上使用隔离副本测试。模拟退出码 5 后，原环境和备用环境各实测一次简化窗口，再恢复正常启动一次，均记录到登录场景，每次观察 72 秒。未操作账号登录或持续游玩，未测试帧率。[M4 玩家反馈的登录前闪退](https://github.com/huaye37/HoYoBridge/discussions/1#discussioncomment-20680967)仍需在原设备上复测。
+- [星穹铁道国服 4.8.0 更新反馈](https://github.com/huaye37/HoYoBridge/issues/2)未保留当时的接口原文。已实测官方安装空间查询，并用模拟任务验证缓存保留、空间重新估算和异常拦截。未在报告者的原缓存上重现完整更新。
+- 构建、离线回归、窗口布局和安装包校验通过。
 
-[查看 v0.1.30 → v0.1.31 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.30...v0.1.31)
+[查看 v0.1.31 → v0.1.32 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.31...v0.1.32)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.31/HoYoBridge-macOS-arm64.zip" length="8957986" type="application/octet-stream" sparkle:edSignature="3cLewjDbrA+H6N7AlMjTjWs4Xl3ORMsJTogNN/RnaTTf1oKzyOMXfebkUF6v1PDJpjB4VeEIEg9aJ+agCwS9AQ=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.32/HoYoBridge-macOS-arm64.zip" length="8973499" type="application/octet-stream" sparkle:edSignature="O/3ukleSIlrkOAB/djIcf2QKV36FCU32xpQfcgnodIoxmHn3geOpx9H7AqVjQW28mi5dJS7lFCh2Vkt2zw68AQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: +Xz7osDM4ri8aziy5Od+ET5F30OkynPBDEA7Mq8RDTXKRASznMud3NIlErgE/q4nEBOj39+iEyiZGB4mB+j4Dw==
-length: 3123
+edSignature: IL0i69Sv7mEDSOUwtTEIAsneWdfvuH0tGqUYVIT9CrIr2fyO2UmU9B7xl+RWEXOBiAt73FBIZ+UfdaWObSX1AA==
+length: 3499
 -->
