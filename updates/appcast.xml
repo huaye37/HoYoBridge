@@ -4,40 +4,42 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.34</title>
-            <pubDate>Sun, 27 Dec 2026 20:02:29 +0800</pubDate>
-            <sparkle:version>0.1.34</sparkle:version>
-            <sparkle:shortVersionString>0.1.34</sparkle:shortVersionString>
+            <title>0.1.35</title>
+            <pubDate>Sun, 27 Dec 2026 23:52:16 +0800</pubDate>
+            <sparkle:version>0.1.35</sparkle:version>
+            <sparkle:shortVersionString>0.1.35</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.34
-
-## 新增功能
-
-- 星铁国服装在网络盘时，点「更新游戏」可先把正式补丁下载到 Mac，逐包校验后传到网络盘，再由官方组件合并。仅在中文语音、官方清单和补丁大小都匹配，且两端空间充足时启用。
-- 可暂停或继续。重试会复用已校验的本机补丁包。需要跳过本机缓存时，选「… → 直接更新（跳过本机缓存）」。
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.35
 
 ## 改进与修复
 
-- 本机下载、网络盘传输、补丁合并和文件校验分别显示进度与速度。合并期间不再把下载速度为零当成主要提示。
-- 已有预下载目录、进行中的更新和续传任务继续走原流程。其他游戏和国际服的下载方式保持不变。
+- 正常安装、更新在官方确认成功后，星桥核对区服、版本、目录、主程序和数据目录，不再重复读取整套游戏。官方校验到 100% 后如还在收尾，会显示正在等待官方确认。手动修复和缺少成功记录的异常恢复保留完整检查。
+- 需要更新或修复时，星桥自动识别并登记已选的游戏目录。已移除手动关联按钮，保留「重新定位游戏目录」。
+- 精简运行环境设置和游戏主页，移除旧版游玩记录及测试说明。
+
+## 新增功能
+
+- 星布谷地国服主窗口点「开始游戏」即可。若启动初期 Wine 明确报告接口未实现并异常退出，星桥自动换另一版重试一次。首次准备 Wine 11.8 约需下载 417 MB，使用独立环境，可能需要重新登录。
+- 只有识别到游玩场景帧率报告并稳定运行 10 秒后，才会记住新配置。仅到登录页或未识别出场景时不保存新选择。原有环境和游戏文件保留。
 
 ## 升级方式
 
-- 在「设置 → 应用更新 → 检查更新…」安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。如果游戏正在更新，建议等更新和校验结束后再升级星桥。
+- 在「设置 → 应用更新 → 检查更新…」安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。请让当前游戏任务完成后再升级。
 - 适用于 Apple Silicon、macOS 26 和 27。使用 ad-hoc 签名，未经 Apple 公证。
 
 ## 验证情况与已知问题
 
-- 星铁国服 4.7.0 → 4.8.0，中文语音。独立下载并校验共 71 个补丁，约 4.53 GB。星桥将已下载的补丁传到独立 SMB 目录，服务端逐包校验通过。HoYoPlay 1.18 独立环境识别到全部缓存。
-- 已验证取消、损坏文件、路径变化和已有缓存保护。未在原游戏上用新流程完成整轮合并、校验和启动。网络盘读取旧文件及全量校验仍可能耗时较长。
+- 离线回归通过。使用实际 NAS 星铁国服 4.8.0 目录、独立偏好和回放的官方成功记录验证了更新确认流程，没有再次下载游戏。
+- 自动重试、停止和配置记忆已通过模拟进程验证。尚未在真实账号进入游玩场景后验证自动保存。其他游戏、国际服和第二窗口保留原启动方式。
+- [M4 玩家复测](https://github.com/huaye37/HoYoBridge/discussions/1#discussioncomment-20798054)中，两版 Wine 都在登录前闪退。仅退出码 5 不会触发切换，该问题仍在排查。
 
-[查看 v0.1.33 → v0.1.34 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.33...v0.1.34)
+[查看 v0.1.34 → v0.1.35 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.34...v0.1.35)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.34/HoYoBridge-macOS-arm64.zip" length="9079871" type="application/octet-stream" sparkle:edSignature="cX8aOTEygKZhHcbcf7VDPXBZOBKSNWwKIkpL3rWI7T/uMPhL972cwY6k/wzX5M3NbetLzx9dZPTaXlTgwAy4Dw=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.35/HoYoBridge-macOS-arm64.zip" length="9061011" type="application/octet-stream" sparkle:edSignature="nZnIc/Dqkq5G8j76up9/W3il1STRQ+mTWyNH8WAawwkiW3jPUSmpD0W5cMs7GyY7twzrukQQTWzWECCDLH7qDA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: FiU7CBIGvw24GB19zfxYPG/QTHldwgd17bR8/JL1sp2f0wONAsttTnLGUI3rPzwS/fNu5baj6xVOvXfoNJ10Dw==
-length: 2853
+edSignature: OIHJOcPi4n2sluhVSIwWHBI1wD4ax+tc1907d4NDe5YMlWrHVuOxW4HkjC+BMXA2jqdzKs023IK9vt58AWGxAA==
+length: 3237
 -->
