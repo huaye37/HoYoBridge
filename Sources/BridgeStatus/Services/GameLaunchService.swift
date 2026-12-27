@@ -65,6 +65,8 @@ final class GameLaunchService: ObservableObject {
   private var windowHelperProcess: Process?
   private let deferredWindowHelper = DeferredWindowHelper()
   private(set) var retryAt60Executable: URL?
+  var wineObservation: ((PlanetStartupTrace, Duration) -> Void)?
+  var wineExit: ((Int32, Process.TerminationReason, Duration, Bool, URL) -> Void)?
   private var activeExperimentalFPS = false
   private var activeRunPaths: GameRuntimePaths?
   private var logHandle: FileHandle?
@@ -310,6 +312,8 @@ final class GameLaunchService: ObservableObject {
     process.executableURL = paths.wine
     process.currentDirectoryURL = paths.gameExecutable.deletingLastPathComponent()
     process.arguments = launchArguments(paths: paths, preferences: preferences)
+    var trace = !benchmark && wineObservation != nil ? PlanetStartupTrace() : nil
+    if let path = trace?.windowsPath { process.arguments?.append(contentsOf: ["-logFile", path]) }
 #if DEBUG
     if diagnostics != nil { process.arguments?.append(contentsOf: ["-logFile", "C:\\trial.log"]) }
 #endif
@@ -365,11 +369,18 @@ final class GameLaunchService: ObservableObject {
       })
     }
 
+    let observedStart = ContinuousClock.now
     monitorTask?.cancel()
     monitorTask = Task { [weak self] in
       var lastFPSStatus: GenshinFPSUnlockStatus?
       while !Task.isCancelled {
         guard process.isRunning else { break }
+        if let current = trace {
+          let elapsed = observedStart.duration(to: .now)
+          _ = current.sample(final: false)
+          if self?.state == .running { self?.wineObservation?(current, elapsed) }
+          if elapsed >= .seconds(1200) { trace = nil }
+        }
         if preferences.fpsUnlockMode.targetFPS != nil,
           let fpsStatus = await Task.detached(
             priority: .utility,
@@ -389,7 +400,11 @@ final class GameLaunchService: ObservableObject {
         try? await Task.sleep(for: .seconds(2))
       }
       guard let self, !Task.isCancelled, self.gameProcess === process, self.state != .stopping else { return }
+      _ = trace?.sample(final: true)
+      let elapsed = observedStart.duration(to: .now)
+      let retry = !benchmark && self.state == .running && process.terminationStatus != 0
       self.finishRun(exitStatus: process.terminationStatus, reason: process.terminationReason)
+      if retry { self.wineExit?(process.terminationStatus, process.terminationReason, elapsed, trace?.reachedLogin == true, logURL) }
     }
 
     if benchmark {

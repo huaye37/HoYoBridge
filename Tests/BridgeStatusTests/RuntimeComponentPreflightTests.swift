@@ -13,7 +13,7 @@ enum RuntimeLayoutFixture {
     for asset in RuntimeComponentPreflight.assets {
       let path = (asset.inPrefix ? prefix : runtime).appending(path: asset.path)
       try manager.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try (asset.needsX86 ? header : Data([0])).write(to: path)
+      try (asset.checkArchitecture ? header : Data([0])).write(to: path)
       let handle = try FileHandle(forWritingTo: path)
       defer { try? handle.close() }
       try handle.truncate(atOffset: asset.expected.byteSize)

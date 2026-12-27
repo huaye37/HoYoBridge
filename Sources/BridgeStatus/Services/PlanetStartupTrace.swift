@@ -14,6 +14,7 @@ final class PlanetStartupTrace {
   private var reported: String?
   private var playingAt: Duration?
   var sawCrash: Bool { seen.contains("crash") }
+  private(set) var hasLoginReport = false
   var reachedLogin: Bool { seen.contains("login") || seen.contains("playing") }
 
   enum TrialResult { case pending, playing, crash }
@@ -61,6 +62,7 @@ final class PlanetStartupTrace {
     while remaining > 0, let chunk = try? reader?.read(upToCount: min(remaining, 65_536)), !chunk.isEmpty {
       remaining -= chunk.count
       suffix.append(chunk)
+      if suffix.range(of: Data("FPS reportting :登录场景".utf8)) != nil { hasLoginReport = true }
       // Require an explicit in-world frame report, not a login FPS report,
       // a dispatch request or just the absence of an early exit.
       if suffix.range(of: Data("FPS reportting :大世界场景".utf8)) != nil ||

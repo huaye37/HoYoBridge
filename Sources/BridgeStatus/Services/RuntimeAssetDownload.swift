@@ -144,6 +144,14 @@ enum RuntimeDownloadCatalog {
     "https://github.com/yaagl/anime-game-wine/releases/download/wine-11.8-signed/wine-devel-11.8-osx64-signed.tar.xz",
     .init(byteSize: 417_187_260, sha256: "42430b7e8398642d7121e7cbac0aa03ce7312b4500e4ddf7eb75a7c8f2407a9c"))
   static let dxmt = asset("dxmt-v0.80-builtin.tar.gz", "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz", RuntimeAssetExpectations.pinned.dxmt)
+  static let armDXMT = asset("dxmt-v0.81.tar.gz", "https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz",
+    .init(byteSize: 35_092_578, sha256: "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3"))
+  static let arm1122 = asset("wine-11.22-alpha-1-arm64.tar.xz",
+    "https://github.com/yaagl/anime-game-wine/releases/download/wine-11-22-alpha1/wine-11.22-alpha-1-arm64.tar.xz",
+    .init(byteSize: 106_382_964, sha256: "45480533a1b4bb7cbf6d1dc2ae05dee4546b2e655dd064b661621c3efd506ba1"))
+  static let arm12 = asset("wine-12-0-rc3-arm64-v0-8-0-alpha-1.tar.xz",
+    "https://github.com/yaagl/anime-game-wine/releases/download/wine-12-0-rc3-alpha1/wine-12-0-rc3-arm64-v0-8-0-alpha-1.tar.xz",
+    .init(byteSize: 118_246_984, sha256: "81a013eb2bac72c5057af0f88727d2680c01c577a91b50a86701875de65b0413"))
   static let steam64 = asset("steam64.exe", upstream + "protonextras/steam64.exe", RuntimeAssetExpectations.pinned.steam64)
   static let steam32 = asset("steam32.exe", upstream + "protonextras/steam32.exe", RuntimeAssetExpectations.pinned.steam32)
   static let client64 = asset("lsteamclient64.dll", upstream + "protonextras/lsteamclient64.dll", RuntimeAssetExpectations.pinned.lsteamclient64)

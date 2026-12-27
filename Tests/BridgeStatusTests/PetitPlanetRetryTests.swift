@@ -4,7 +4,7 @@ import Testing
 
 struct PetitPlanetRetryTests {
 #if DEBUG
-  @Test(arguments: ["play", "both-fail", "login", "exit-five"])
+  @Test(arguments: ["play", "both-fail", "login", "exit-five", "fixed"])
   @MainActor func oneClickRetriesAndRemembersOnlyPlayback(_ scenario: String) async throws {
     let fm = FileManager.default
     let suite = "PlanetAuto.\(UUID())"
@@ -18,12 +18,19 @@ struct PetitPlanetRetryTests {
     try Data("game_biz=hyg_cn\ngame_version=1.0.0".utf8).write(to: game.appending(path: "config.ini"))
     try #require(MiHoYoGame.petitPlanet.saveDirectory(game, defaults: prefs))
     prefs.set(false, forKey: LauncherPreferenceKeys.hideAfterLaunch)
-    var attempts = [Bool]()
-    let makePlan: (URL, PlanetWineAttempt) -> MiHoYoLaunchPlan = { executable, attempt in
-      attempts.append(attempt.wine118)
+    let previous = root.appending(path: "Prefixes/custom-petitPlanet-generic-dxmt-r1")
+    try fm.createDirectory(at: previous, withIntermediateDirectories: true)
+    try Data().write(to: previous.appending(path: "system.reg"))
+    if scenario == "fixed" { prefs.set(WineRuntime.wine118.rawValue, forKey: WineRuntime.key(.petitPlanet)) }
+    var attempts = [WineRuntime]()
+    let available = WineRuntime.available(for: .petitPlanet)
+    let alternate: WineRuntime = available.contains(.wine12) ? .wine12 : .wine118
+    let makePlan: (URL, WineAttempt) -> MiHoYoLaunchPlan = { executable, attempt in
+      attempts.append(attempt.runtime)
       let script: String
-      if scenario == "exit-five" || attempts.count > 2 { script = "exit 5" }
-      else if !attempt.wine118 || scenario == "both-fail" {
+      if scenario == "exit-five" || scenario == "fixed" || attempts.count > available.count { script = "exit 5" }
+      else if scenario == "play" && attempts.count > 2 { script = "exit 0" }
+      else if attempt.runtime == .crossover || scenario == "both-fail" {
         script = "echo 'wine: Call from 0000 to unimplemented function test.dll.Func, aborting' >&2; exit 1"
       } else {
         let scene = scenario == "play" ? "游戏场景" : "登录场景"
@@ -37,22 +44,29 @@ struct PetitPlanetRetryTests {
       return MiHoYoLaunchPlan(game: .petitPlanet, wine: URL(fileURLWithPath: "/bin/sh"), prefix: root,
         executable: executable, arguments: ["-c", script, "fixture"], environment: [:],
         diagnosticsDirectory: root, dispatchScript: nil, windowHelperArguments: nil,
-        profileName: attempt.wine118 ? MiHoYoLaunchPlan.wine118Profile : "test")
+        profileName: attempt.runtime == .crossover ? "test" : "test-basic-r1")
     }
     let service = MiHoYoGameLaunchService(resourceURL: nil, defaults: prefs, clientStorage: root)
-    service.planetTestPlan = makePlan
+    service.testLaunchPlan = makePlan
     service.launch(.petitPlanet)
     let deadline = ContinuousClock.now + .seconds(25)
     while service.occupied && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
     #expect(!service.occupied)
-    #expect(attempts == (scenario == "exit-five" ? [false] : [false, true]))
+    let identity = WineHistory.identity(game: .petitPlanet, executable: exe)
+    let record = WineHistory.load(.petitPlanet, identity: identity, defaults: prefs)
+    if scenario == "both-fail" || scenario == "exit-five" {
+      #expect(attempts.count == available.count && Set(attempts) == Set(available))
+      #expect(record.order(.petitPlanet, baseline: .crossover).isEmpty)
+    } else if scenario == "fixed" { #expect(attempts == [.wine118]) }
+    else { #expect(attempts == [.crossover, alternate]) }
     let next = MiHoYoGameLaunchService(resourceURL: nil, defaults: prefs, clientStorage: root)
-    #expect(next.rememberedPlanetWine == (scenario == "play" ? PlanetWineSelection.fingerprint(exe) : nil))
+    #expect(record.preferred == (scenario == "play" ? alternate.rawValue : nil))
+    if scenario == "login" { #expect(record.results[alternate.rawValue] == .login) }
     if scenario == "play" {
-      next.planetTestPlan = makePlan
+      next.testLaunchPlan = makePlan
       next.launch(.petitPlanet)
       for _ in 0..<50 where next.occupied { try await Task.sleep(for: .milliseconds(100)) }
-      #expect(attempts == [false, true, true])
+      #expect(attempts == [.crossover, alternate, alternate])
     }
   }
 
@@ -247,29 +261,37 @@ struct PetitPlanetRetryTests {
     #expect(trace.trialResult(at: .seconds(91)) == .crash)
   }
 
-  @Test(arguments: [false, true])
-  func automaticRetryRequiresSpecificWineFailureAndStopsAtSecondAttempt(wine118: Bool) throws {
-    let first = PlanetWineAttempt(fingerprint: "test", wine118: wine118, isRetry: false)
+  @Test(arguments: WineRuntime.allCases)
+  func automaticRetryHandlesEarlyFailureAndDoesNotRepeat(runtime: WineRuntime) throws {
+    let first = WineAttempt(fingerprint: "test", runtime: runtime, remaining: WineRuntime.available(for: .petitPlanet))
     let log = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: log) }
-    func next(_ attempt: PlanetWineAttempt, code: Int32 = 5, login: Bool = false,
-      seconds: Int = 20, reason: Process.TerminationReason = .exit) -> PlanetWineAttempt? {
-      attempt.next(status: code, reason: reason, elapsed: .seconds(seconds), reachedLogin: login, log: log)
+    func next(_ attempt: WineAttempt, code: Int32 = 5, login: Bool = false,
+      seconds: Int = 20, reason: Process.TerminationReason = .exit) -> WineAttempt? {
+      WineAttempt.isEarlyFailure(status: code, reason: reason, elapsed: .seconds(seconds),
+        reachedLogin: login, log: log) ? attempt.next() : nil
     }
-    for line in ["MGB_PLANET_STAGE observed=unity,graphics,dispatch,http,crash", "HTTP timeout",
-      "wine: version mismatch", "MHYPBase.dll + 0x183D5C8"] {
+    for line in ["HTTP timeout", "wine: version mismatch", "no space left on device"] {
       try Data(line.utf8).write(to: log)
       #expect(next(first) == nil)
     }
+    try Data("MGB_PLANET_STAGE observed=unity,graphics,dispatch,http,crash".utf8).write(to: log)
+    #expect(next(first) != nil)
     let error = "wine: Call from 0000 to unimplemented function test.dll.Func, aborting"
     try Data(error.utf8).write(to: log)
     #expect(next(first, code: 0) == nil)
     #expect(next(first, login: true) == nil)
     #expect(next(first, seconds: 90) == nil)
-    #expect(next(first, reason: .uncaughtSignal) == nil)
+    #expect(next(first, code: SIGTERM, reason: .uncaughtSignal) == nil)
     let second = try #require(next(first))
-    #expect(second.wine118 != first.wine118 && second.fingerprint == first.fingerprint)
-    #expect(next(second) == nil)
+    #expect(second.runtime != first.runtime && second.fingerprint == first.fingerprint)
+    var last = second
+    for _ in 0..<WineRuntime.allCases.count {
+      guard let candidate = next(last) else { break }
+      #expect(!last.previous.contains(candidate.runtime))
+      last = candidate
+    }
+    #expect(next(last) == nil)
     try Data((error + "\nerr:module:import_dll missing").utf8).write(to: log)
     #expect(next(first) == nil)
   }
@@ -318,7 +340,7 @@ struct PetitPlanetRetryTests {
     service.launch(.petitPlanet)
     for _ in 0..<150 where service.occupied { try await Task.sleep(for: .milliseconds(20)) }
     guard case .failed(let message) = service.state else { Issue.record("Unsafe profile accepted"); return }
-    #expect(message.contains("CrossOver"))
+    #expect(message.contains("运行环境") && message.contains("Wine 11.8"))
     #expect(service.rememberedPlanetWine == nil && prefs.object(forKey: PlanetWineSelection.preferenceKey) == nil)
     #expect(PetitPlanetEnvironment.preferred(in: prefs) == .backup)
     #expect(!fm.fileExists(atPath: root.appending(path: "Prefixes").path))
@@ -330,7 +352,7 @@ struct PetitPlanetRetryTests {
     for game in MiHoYoGame.allCases {
       for secondary in [true, false] where secondary || game != .petitPlanet {
         #expect(throws: MiHoYoLaunchError.unsupportedProfile) {
-          try MiHoYoLaunchPlan.resolve(game: game, executable: exe, secondaryInstance: secondary, wine118: true)
+          try MiHoYoLaunchPlan.resolve(game: game, executable: exe, secondaryInstance: secondary, isolatedRetry: true, runtime: .wine118)
         }
         #expect(throws: MiHoYoLaunchError.unsupportedProfile) {
           try MiHoYoLaunchPlan.resolve(game: game, executable: exe, secondaryInstance: secondary, basicPlanetWindow: true)

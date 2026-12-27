@@ -187,8 +187,9 @@ enum CustomGamePrefixPreparer {
     try FileManager.default.createDirectory(
       at: plan.prefix.deletingLastPathComponent(), withIntermediateDirectories: true)
     let process = Process()
-    process.executableURL = plan.wineboot
-    process.arguments = ["-u"]
+    let builtin = (try? FileManager.default.destinationOfSymbolicLink(atPath: plan.wineboot.path)) == "wine"
+    process.executableURL = builtin ? plan.wine : plan.wineboot
+    process.arguments = builtin ? ["wineboot", "-u"] : ["-u"]
     // Prefix setup only: do not wait for optional interactive Mono/Gecko installers.
     process.environment = plan.environment.merging(["WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="]) { _, new in new }
     process.standardOutput = FileHandle.nullDevice

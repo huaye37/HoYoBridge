@@ -42,7 +42,7 @@ struct RuntimePreflightFailure: LocalizedError, Equatable {
     let component = check.component.title
     switch check.status {
     case .accessDenied: return "无法读取、执行或写入\(component)。请检查当前用户对应用支持目录和组件的访问权限，然后重试。"
-    case .wrongArchitecture: return "\(component)不包含固定 Wine 所需的 x86_64 架构。请恢复星桥固定版本，不要替换为系统 Wine。"
+    case .wrongArchitecture: return "\(component)与所选 Wine 的架构不匹配。请在「设置 → 运行环境」选择其他版本。"
     case .invalidPath: return "\(component)不是预期的普通文件或独立目录，或路径经过符号链接。请恢复原目录结构后重试。"
     case .missing, .mismatch: return "\(component)缺失或与固定版本不符。已保留现有环境；请退出游戏和启动器，恢复已知正常的运行环境备份，或按 README 的步骤重新准备。"
     default: return "请在设置中导出本地诊断，检查\(component)。"
@@ -58,7 +58,7 @@ enum RuntimeComponentPreflight {
     let expected: RuntimeAssetExpectation
     var inPrefix: Bool { component == .steam }
     var executable: Bool { [.wine, .wineserver, .wineboot].contains(component) }
-    var needsX86: Bool { [.wine, .wineserver].contains(component) } // wineboot is a pinned shell wrapper
+    var checkArchitecture: Bool { [.wine, .wineserver].contains(component) }
   }
 
   // Installed members of the two SHA-256-pinned distribution archives; not hashes of the local installation.
@@ -137,12 +137,13 @@ enum RuntimeComponentPreflight {
     return checks
   }
 
-  static func checkAsset(_ url: URL, under root: URL, asset: Asset, verifyDigest: Bool) -> Check.Status {
+  static func checkAsset(_ url: URL, under root: URL, asset: Asset, verifyDigest: Bool, arm64: Bool = false) -> Check.Status {
     let result = entry(at: url, under: root, directory: false, executable: asset.executable)
     guard !result.blocksUse else { return result }
-    if asset.needsX86 {
+    if asset.checkArchitecture {
       let types = CFBundleCopyExecutableArchitecturesForURL(url as CFURL) as? [NSNumber]
-      guard types?.contains(NSNumber(value: kCFBundleExecutableArchitectureX86_64)) == true else { return .wrongArchitecture }
+      let required = arm64 ? kCFBundleExecutableArchitectureARM64 : kCFBundleExecutableArchitectureX86_64
+      guard types?.contains(NSNumber(value: required)) == true else { return .wrongArchitecture }
     }
     var st = stat()
     guard lstat(url.path, &st) == 0, st.st_size == Int64(asset.expected.byteSize) else { return .mismatch }

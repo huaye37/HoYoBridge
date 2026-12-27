@@ -28,13 +28,17 @@
 
 - 兼容构建参考来源：[yaagl/anime-game-wine](https://github.com/yaagl/anime-game-wine)，基础项目 [Wine](https://gitlab.winehq.org/wine/wine)；CodeWeavers / CrossOver 名称和产品属于相应权利人。
 - 固定本地资产：`wine-crossover-11.0-1-osx64-signed.tar.xz`，SHA-256 `89fa7e90fb626523a90d5867a03c6be785d017176739c6320a3b86c7838c3a35`。
-- 星布谷地国服的可选 [Wine 11.8 x86_64](https://github.com/yaagl/anime-game-wine/releases/tag/wine-11.8-signed) 由用户选择后从上游获取。`wine-devel-11.8-osx64-signed.tar.xz` 共 417,187,260 字节，SHA-256 `42430b7e8398642d7121e7cbac0aa03ce7312b4500e4ddf7eb75a7c8f2407a9c`。[Wine 11.8 源码许可](https://github.com/wine-mirror/wine/blob/wine-11.8/LICENSE)为 LGPL-2.1-or-later。上游预编译包包含补丁及另行许可的依赖，星桥安装包不包含此归档或其二进制文件。
+- 可选 [Wine 11.8 x86_64](https://github.com/yaagl/anime-game-wine/releases/tag/wine-11.8-signed)，`wine-devel-11.8-osx64-signed.tar.xz` 共 417,187,260 字节，SHA-256 `42430b7e8398642d7121e7cbac0aa03ce7312b4500e4ddf7eb75a7c8f2407a9c`。
+- [Wine 11.22 ARM64 Alpha](https://github.com/yaagl/anime-game-wine/releases/tag/wine-11-22-alpha1)，106,382,964 字节，SHA-256 `45480533a1b4bb7cbf6d1dc2ae05dee4546b2e655dd064b661621c3efd506ba1`。
+- [Wine 12.0-rc3 ARM64 Alpha](https://github.com/yaagl/anime-game-wine/releases/tag/wine-12-0-rc3-alpha1)，118,246,984 字节，SHA-256 `81a013eb2bac72c5057af0f88727d2680c01c577a91b50a86701875de65b0413`。
+- 可选版本从上游按需下载，不内嵌在星桥安装包。Wine 源码采用 LGPL-2.1-or-later，ARM64 包内 FEX Wine 采用 MIT 许可，组件的独立许可保存在各自 `wine/share/licenses` 内。未引入独立的 Apple Crossarch 组件。
 - 固定 YAAGL sidecar 中的 `steam64.exe`、`steam32.exe`、`lsteamclient64.dll`、`lsteamclient32.dll` 用于兼容，不是完整 Steam 客户端；哈希见 `script/build_and_run.sh`。
 - **待完成：** 实际预编译包的获取出处、构建对应源码、修改、传递库许可及适用的源码提供义务。不能把 Wine 的开源身份视为整个预编译包或商业 CrossOver 产品的分发授权。
 
 ## DXMT
 
-- [3Shain/dxmt](https://github.com/3Shain/dxmt)，固定 0.80，用于图形转换。
+- [3Shain/dxmt](https://github.com/3Shain/dxmt)，x86_64 使用 0.80，ARM64 使用 0.81，源码许可 LGPL-2.1-or-later。
+- [DXMT 0.81](https://github.com/3Shain/dxmt/releases/tag/v0.81) 的 `dxmt-v0.81.tar.gz` 共 35,092,578 字节，SHA-256 `476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3`。
 - 资产 `dxmt-v0.80-builtin.tar.gz`，SHA-256 `8f260e36b5739e68f3bad613381441385c4dc7b85b78ba8de653d5a6a264529d`。
 - 完整预编译包、对应修改源码及附带依赖许可清单仍待归档，不因致谢而标记为分发核对完成。
 

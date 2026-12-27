@@ -81,6 +81,9 @@ private struct MiHoYoGameDetailView: View {
   @ObservedObject var launcher: MiHoYoGameLaunchService
   @ObservedObject private var secondaryInstance = MiHoYoGameLaunchService.secondaryInstance
   @State private var confirmSecond = false
+  @AppStorage private var winePreference: String
+  @AppStorage private var wineHistory: Data
+  @State private var wineContext: WineHistory.Context?
   @Binding var selection: MiHoYoGame
   private let previewing: Bool
   init(game: MiHoYoGame, launcher: MiHoYoGameLaunchService, selection: Binding<MiHoYoGame>,
@@ -88,6 +91,8 @@ private struct MiHoYoGameDetailView: View {
     self.game = game
     self.launcher = launcher
     self._selection = selection
+    self._winePreference = AppStorage(wrappedValue: "", WineRuntime.key(game))
+    self._wineHistory = AppStorage(wrappedValue: Data(), WineHistory.key(game))
     self.officialInstaller = previewInstaller ?? OfficialGameInstaller.service(for: game)
     self.previewing = previewInstaller != nil
   }
@@ -189,7 +194,8 @@ private struct MiHoYoGameDetailView: View {
             ProgressView("正在清理下载…")
           } else if launcher.state == .running, launcher.activeGame == game {
             Button("退出游戏") { launcher.stop() }.buttonStyle(.bordered)
-          } else if game == .petitPlanet, launcher.stateGame == game, launcher.state == .preparing {
+          } else if launcher.stateGame == game, launcher.state == .preparing,
+            game == .petitPlanet || launcher.retryDetail != nil || launcher.selectedRuntime != .crossover {
             ProgressView().controlSize(.small).accessibilityLabel("正在准备启动")
             Button("取消启动") { launcher.stop() }
           } else if officialInstaller.checking.contains(game) {
@@ -307,7 +313,7 @@ private struct MiHoYoGameDetailView: View {
         HStack {
           Text(game.regionDescription + "官服")
           Spacer()
-          Text(usingPlanetWine ? "Wine 11.8 + DXMT 0.80" : "CrossOver 11 + DXMT 0.80")
+          Text(displayedWine?.description ?? "未找到可用版本 · 请查看运行环境")
         }
         .font(.system(size: 12))
         .foregroundStyle(.white.opacity(0.85))
@@ -319,6 +325,10 @@ private struct MiHoYoGameDetailView: View {
     }
     .id(refreshID)
     .task(id: versionTaskID) {
+      if !previewing && !launcher.occupied {
+        let context = await WineHistory.Context.current(game)
+        if !Task.isCancelled { wineContext = context }
+      }
       guard !previewing, !locating, !Task.isCancelled else { return }
       officialInstaller.refreshHome(game)
       while scenePhase == .active && !Task.isCancelled {
@@ -444,10 +454,12 @@ private struct MiHoYoGameDetailView: View {
     "\(game.rawValue):\(game.configuredDirectory?.path ?? game.defaultDirectory.path):\(scenePhase == .active):\(launcher.occupied):\(secondBlocksMaintenance):\(locating):\(refreshID)"
   }
 
-  private var usingPlanetWine: Bool {
-    guard game == .petitPlanet else { return false }
-    if launcher.stateGame == game && launcher.occupied { return launcher.runningPlanetWine118 }
-    return launcher.rememberedPlanetWine != nil
+  private var displayedWine: WineRuntime? {
+    if launcher.stateGame == game && launcher.occupied { return launcher.selectedRuntime }
+    if let fixed = WineRuntime(rawValue: winePreference), fixed.supports(game) { return fixed }
+    guard let ctx = wineContext else { return WineHistory.baseline(game) }
+    return WineHistory.decode(wineHistory, identity: ctx.identity)
+      .order(game, baseline: ctx.baseline, legacy: ctx.legacy).first
   }
 
   @ViewBuilder private var launchIssue: some View {
@@ -490,10 +502,8 @@ private struct MiHoYoGameDetailView: View {
   }
 
   private var statusTitle: String {
-    if game == .petitPlanet, launcher.retryingPlanet, launcher.state == .preparing {
-      return "正在自动重试启动"
-    }
-    if game == .petitPlanet, launcher.runningPlanetWine118, launcher.state == .preparing {
+    if launcher.stateGame == game, let retry = launcher.retryDetail, launcher.state == .preparing { return retry }
+    if launcher.stateGame == game, launcher.selectedRuntime != .crossover, launcher.state == .preparing {
       return "正在准备兼容环境"
     }
     if launcher.activeGame == game && launcher.state == .running { return "游戏运行中" }
@@ -506,8 +516,8 @@ private struct MiHoYoGameDetailView: View {
 
   private var statusSubtitle: String {
     if previewing { return "~/Games/HoYoBridge/" + game.defaultDirectory.lastPathComponent }
-    if game == .petitPlanet, launcher.runningPlanetWine118 {
-      if launcher.state == .preparing { return launcher.winePreparationDetail ?? "正在检查组件，首次使用需下载约 417 MB" }
+    if launcher.stateGame == game, launcher.selectedRuntime != .crossover, launcher.state == .preparing {
+      return launcher.winePreparationDetail ?? "正在检查 \(launcher.selectedRuntime.name) 组件…"
     }
     if game.installationDiskOffline {
       return "请重新连接磁盘后检查，安装记录已保留：\(game.configuredDirectory?.path ?? "")"

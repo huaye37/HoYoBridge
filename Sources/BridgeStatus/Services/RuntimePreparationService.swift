@@ -281,8 +281,9 @@ enum RuntimeAssetInstaller {
     }
   }
 
-  private static func installDXMT(from sourceRoot: URL, into wineRoot: URL) throws {
-    for asset in RuntimeComponentPreflight.assets where asset.component == .dxmt {
+  private static func installDXMT(from sourceRoot: URL, into wineRoot: URL, arm64: Bool = false) throws {
+    let assets = arm64 ? ARMRuntimeAssets.dxmt : RuntimeComponentPreflight.assets
+    for asset in assets where asset.component == .dxmt {
       let member = String(asset.path.dropFirst("wine/lib/wine/".count))
       try replaceFile(from: sourceRoot.appending(path: member),
         to: wineRoot.appending(path: "lib/wine/" + member))
@@ -292,7 +293,8 @@ enum RuntimeAssetInstaller {
   static func installBinaries(for owner: WineOwner, wine: URL, dxmt: URL,
     under storage: URL = GameRuntimePaths.userStorageRoot) throws -> URL {
     try verify(wine, expectation: .init(byteSize: owner.archive.size, sha256: owner.archive.sha256))
-    try verify(dxmt, expectation: RuntimeAssetExpectations.pinned.dxmt)
+    let graphics = owner.runtime.dxmt
+    try verify(dxmt, expectation: .init(byteSize: graphics.size, sha256: graphics.sha256))
     let manager = FileManager.default
     let target = owner.directory(under: storage), parent = target.deletingLastPathComponent()
     let state = RuntimeComponentPreflight.entry(at: parent, under: storage, directory: true, writable: true)
@@ -304,7 +306,8 @@ enum RuntimeAssetInstaller {
     defer { try? manager.removeItem(at: stage) }
     try run("/usr/bin/tar", ["-xf", wine.path, "-C", binaries.path])
     try run("/usr/bin/tar", ["-xf", dxmt.path, "-C", stage.path])
-    try installDXMT(from: stage.appending(path: "v0.80"), into: binaries.appending(path: "wine"))
+    try installDXMT(from: stage.appending(path: "v" + owner.runtime.dxmtVersion),
+      into: binaries.appending(path: "wine"), arm64: owner.runtime.isARM)
     try owner.validate(root: binaries, digests: true)
     guard renamex_np(binaries.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
       if errno == EEXIST { return try owner.checkedRoot(under: storage, verifyDigests: true) }
