@@ -4,41 +4,41 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.32</title>
-            <pubDate>Thu, 24 Dec 2026 14:12:38 +0800</pubDate>
-            <sparkle:version>0.1.32</sparkle:version>
-            <sparkle:shortVersionString>0.1.32</sparkle:shortVersionString>
+            <title>0.1.33</title>
+            <pubDate>Sun, 27 Dec 2026 18:38:47 +0800</pubDate>
+            <sparkle:version>0.1.33</sparkle:version>
+            <sparkle:shortVersionString>0.1.33</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.32
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.33
 
 ## 新增功能
 
-- 星布谷地国服主窗口以退出码 5 关闭时，可选「用简化窗口重试」。本次沿用发生问题的环境和分辨率，改为窗口模式、60 FPS 目标，关闭星桥窗口增强、窗口辅助程序和 Metal HUD。下次正常启动恢复原设置。
-- 简化窗口会在启动初期提取固定阶段标记。若仍然闪退，可点「查看启动日志」，只反馈最后的 `MGB_PLANET_STAGE` 和 `MGB_EXIT` 两行及是否看到登录画面。
+- 星布谷地国服主窗口遇到退出码 5，可点「用 Wine 11.8 重试…」，也可在「…」菜单试用。首次下载约 417 MB。沿用游戏文件，单独保存 Wine 配置，可能需要重新登录。
+- 可选「仅本次启动」或「到达登录页后记住」。星桥在启动后的 60 秒内检查登录场景报告，读到报告后还需在这段时间内稳定运行 10 秒才会记住。只出现窗口或进程仍在运行不会记为成功。
+- 「设置 → 运行环境」新增 Rosetta 2 运行检查、重新检测和系统软件更新入口。暂不可用时可查看 Apple 安装指引或复制安装命令。安装和更新由 macOS 处理。
 
 ## 改进与修复
 
-- 修复预下载后正式更新时，补丁空间返回零值或空值就直接报「安装空间无效」的问题。星桥会核对对应游戏、版本和安装目录，必要时用官方安装信息估算所需空间，再提交普通更新。
-- 保留预下载文件和原配置。空间不足、区服不符或无法取得有效估算时仍会停止提交。完整安装估算可能高于实际补丁需要的空间。
+- 试用 Wine 时显示组件下载量、进度和速度。使用简化窗口、60 FPS 目标和 DXMT 0.80，不覆盖 CrossOver 的原环境或备用环境。
+- 如 Wine 11.8 准备失败、检测到崩溃或进程异常退出，下次启动将使用之前的 CrossOver 环境。可在「…」中手动恢复。游戏版本、安装位置、系统版本或运行配置改变后，旧选择不再自动生效。
 
 ## 升级方式
 
-- 在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。星穹铁道已完成预下载的玩家可直接重试「更新游戏」，无需删除缓存或修改配置。
-- 适用于 Apple Silicon、macOS 26 或更新版本。使用 ad-hoc 签名，未经 Apple 公证。
+- 在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。升级星桥不会自动下载 Wine 11.8 或游戏更新。
+- 适用于 Apple Silicon、macOS 26 和 27。使用 ad-hoc 签名，未经 Apple 公证。
 
 ## 验证情况与已知问题
 
-- 星布谷地国服 1.0.0 在 M5 Pro、macOS 27.3、CrossOver Wine 11.0-1 与 DXMT 0.80 上使用隔离副本测试。模拟退出码 5 后，原环境和备用环境各实测一次简化窗口，再恢复正常启动一次，均记录到登录场景，每次观察 72 秒。未操作账号登录或持续游玩，未测试帧率。[M4 玩家反馈的登录前闪退](https://github.com/huaye37/HoYoBridge/discussions/1#discussioncomment-20680967)仍需在原设备上复测。
-- [星穹铁道国服 4.8.0 更新反馈](https://github.com/huaye37/HoYoBridge/issues/2)未保留当时的接口原文。已实测官方安装空间查询，并用模拟任务验证缓存保留、空间重新估算和异常拦截。未在报告者的原缓存上重现完整更新。
-- 构建、离线回归、窗口布局和安装包校验通过。
+- M5 Pro、macOS 27.3、星布谷地国服 1.0.0、1024 × 576 窗口。使用独立游戏副本验证首次试用 Wine 11.8、重开后沿用、恢复 CrossOver 11.0-1，三次均有登录场景记录。未操作账号登录，未验证持续游玩或性能。[M4 玩家反馈](https://github.com/huaye37/HoYoBridge/discussions/1#discussioncomment-20708381)仍需原设备复测。
+- 已实测 Wine 11.8 的下载、校验和进度回报。本机 Rosetta 可用，系统未列出独立 Rosetta 更新。未执行安装或系统升级。其他游戏、国际服和第二窗口继续使用原有启动配置。
 
-[查看 v0.1.31 → v0.1.32 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.31...v0.1.32)
+[查看 v0.1.32 → v0.1.33 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.32...v0.1.33)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.32/HoYoBridge-macOS-arm64.zip" length="8973499" type="application/octet-stream" sparkle:edSignature="O/3ukleSIlrkOAB/djIcf2QKV36FCU32xpQfcgnodIoxmHn3geOpx9H7AqVjQW28mi5dJS7lFCh2Vkt2zw68AQ=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.33/HoYoBridge-macOS-arm64.zip" length="9017052" type="application/octet-stream" sparkle:edSignature="E7Me2YJHXO7p7UhN8uVBkSXt6lNadjAFmwpeu9xLHoYD+46R/snXb2cBHEbuj3GlfxQ1maUBh1UlwD0QTNQTDw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: IL0i69Sv7mEDSOUwtTEIAsneWdfvuH0tGqUYVIT9CrIr2fyO2UmU9B7xl+RWEXOBiAt73FBIZ+UfdaWObSX1AA==
-length: 3499
+edSignature: sGvEU+CqCF+mtJx2KTKuYhzm0n99G/zjBnCZ9s9lpIPayGqPW6EFy04cBQ31PnHIeLQFHE+lnu5kI5+vcK7nDw==
+length: 3412
 -->
