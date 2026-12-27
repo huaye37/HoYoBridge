@@ -3,6 +3,15 @@ import Testing
 @testable import BridgeStatus
 
 struct OfficialTaskProgressTests {
+  @Test func stagedPatchUsesMergeCounterEvenWhenTheEngineResetsItsDownloadCounter() {
+    var meter = OfficialProgressTracker()
+    let sample = meter.update(["status":"progressing", "type":"update", "processedBytes":"0",
+      "totalBytes":"100", "writeBytes":"60", "totalWriteBytes":"100", "downloadSpeed":"0", "writeSpeed":"50"],
+      operation:.update, patchStaged:true)
+    #expect(sample.title == "正在合并更新" && sample.percentText == "60.00%")
+    #expect(sample.detail == "补丁已下载   合并 60 B / 100 B" && sample.rates == "写入 50 B/s")
+  }
+
   @Test func cacheAndRepairPreparationUseTheirOwnStages() {
     var meter = OfficialProgressTracker()
     let start = ContinuousClock.now
@@ -151,7 +160,8 @@ struct OfficialTaskProgressTests {
       "downloadSpeed":"0", "writeSpeed":"5566092"]
     let patch = meter.update(event, operation: .update, at: start)
     #expect(patch.percentText == "99.89%")
-    #expect(patch.title == "正在写入文件" && patch.detail == "已写入 10.98 GB / 10.99 GB")
+    #expect(patch.title == "正在合并更新" && patch.detail == "补丁已下载   合并 10.98 GB / 10.99 GB")
+    #expect(patch.rates == "写入 5.57 MB/s")
     event = ["status":"verifying", "processedBytes":"20695208770", "totalBytes":"20695208770",
       "totalWriteBytes":"157811833543", "writeBytes":"0", "writeSpeed":"0"]
     let check = meter.update(event, operation: .update, at: start + .seconds(1))

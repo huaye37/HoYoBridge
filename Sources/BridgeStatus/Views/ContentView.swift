@@ -97,6 +97,7 @@ private struct MiHoYoGameDetailView: View {
   @State private var locationError: String?
   @State private var locating = false
   @State private var storagePerformanceNotice: String?
+  @State private var networkInstallation = false
   @State private var showRepairConfirmation = false
   @State private var showAssociationConfirmation = false
   @State private var showMigration = false
@@ -293,6 +294,11 @@ private struct MiHoYoGameDetailView: View {
               .disabled(!canManage)
             Button("更新游戏") { officialInstaller.install(game, operation: .update) }
               .disabled(!canManage || !officialInstaller.updates.contains(game))
+            if game == .starRail, networkInstallation, officialInstaller.updates.contains(game) {
+              Button("直接更新（跳过本机缓存）") {
+                officialInstaller.install(game, operation: .update, direct: true)
+              }.disabled(!canManage)
+            }
             Button("校验并修复…") { showRepairConfirmation = true }
               .disabled(!canManage)
             Button("关联当前目录到更新服务…") { showAssociationConfirmation = true }
@@ -354,11 +360,13 @@ private struct MiHoYoGameDetailView: View {
     }
     .task(id: game.configuredDirectory?.path ?? game.defaultDirectory.path) {
       let directory = game.configuredDirectory ?? game.defaultDirectory
-      let notice = await Task.detached(priority: .utility) {
-        StoragePerformanceNotice.message(for: directory)
+      let (notice, network) = await Task.detached(priority: .utility) {
+        (StoragePerformanceNotice.message(for: directory),
+          (try? directory.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == false)
       }.value
       guard !Task.isCancelled else { return }
       storagePerformanceNotice = notice
+      networkInstallation = network
     }
     .task(id: diskUsageTaskID) {
       if !previewing, game == .petitPlanet, let saved = launcher.rememberedPlanetWine, !launcher.occupied,

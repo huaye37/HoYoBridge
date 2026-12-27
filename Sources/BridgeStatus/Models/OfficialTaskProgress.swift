@@ -65,7 +65,7 @@ struct OfficialProgressTracker {
     let written: UInt64?
   }
 
-  private struct ByteRate {
+  struct ByteRate {
     var samples: [(time: ContinuousClock.Instant, bytes: UInt64)] = []
 
     mutating func update(_ bytes: UInt64?, at now: ContinuousClock.Instant) -> UInt64? {
@@ -93,7 +93,7 @@ struct OfficialProgressTracker {
   private(set) var lastAdvance: ContinuousClock.Instant?
 
   mutating func update(_ event: [String: Any], operation: OfficialGameInstaller.Operation,
-    at now: ContinuousClock.Instant = .now) -> OfficialTaskProgress {
+    at now: ContinuousClock.Instant = .now, patchStaged: Bool = false) -> OfficialTaskProgress {
     let status = event["status"] as? String ?? ""
     let transferring = ["progressing", "cancelled", "repair_file_downloading", "repair_package_downloading"].contains(status)
     let preview = event["type"] as? String == "pre_download"
@@ -134,15 +134,25 @@ struct OfficialProgressTracker {
       case .update: "更新"
       case .repair: "修复文件"
       }
-      // Alternate network and patch bursts share a phase. Keep the same counter
-      // on screen until all download bytes have arrived, even during quiet polls.
+      // The engine's percentage can track patch application while the
+      // independent download counter is already a full batch ahead.
       var title = preview ? "正在预下载" : written == nil ? "正在下载\(resource)" : "正在下载并写入\(resource)"
       let downloadComplete = (total ?? 0) > 0 && total == received
-      if downloadComplete, let written, let writeTotal, writeTotal > 0, written <= writeTotal {
-        title = "正在写入文件"
-        detail = "已写入 \(Self.bytes(written)) / \(Self.bytes(writeTotal))"
+      var displayedDownload = downloadComplete ? 0 : downloadRate
+      if !preview, let written, let writeTotal, writeTotal > 0, written <= writeTotal {
+        if operation == .update && (downloadComplete || patchStaged) {
+          title = "正在合并更新"
+          detail = "补丁已下载   合并 \(Self.bytes(written)) / \(Self.bytes(writeTotal))"
+          if !downloadComplete { fraction = Self.fraction(fromPercent: event["percent"]) ?? Double(written) / Double(writeTotal) }
+          displayedDownload = nil
+        } else if downloadComplete {
+          title = "正在写入文件"
+          detail = "已写入 \(Self.bytes(written)) / \(Self.bytes(writeTotal))"
+        } else if operation == .update, let received, let total, total > 0, received <= total {
+          detail = "下载 \(Self.bytes(received)) / \(Self.bytes(total))   已处理 \(Self.bytes(written))"
+        }
       }
-      let rates = [(downloadComplete ? 0 : downloadRate).map { "下载 \(Self.bytes($0))/s" },
+      let rates = [displayedDownload.map { "下载 \(Self.bytes($0))/s" },
         writeRate.map { "写入 \(Self.bytes($0))/s" }].compactMap { $0 }
       return .init(title: title, fraction: fraction, detail: detail,
         rates: rates.isEmpty ? nil : rates.joined(separator: "   "), phaseStart: phaseStart, lastAdvance: lastAdvance)
@@ -187,7 +197,7 @@ struct OfficialProgressTracker {
     return percent / 100
   }
 
-  private static func bytes(_ value: UInt64) -> String {
+  static func bytes(_ value: UInt64) -> String {
     if value < 1_000 { return "\(value) B" }
     var count = Double(value)
     var unit = "B"

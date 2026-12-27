@@ -81,7 +81,8 @@ final class OfficialGameInstaller: ObservableObject {
   }
 
   func canEndTask(_ game: MiHoYoGame) -> Bool {
-    !preDownloadActive && game.region == region && taskGames.isSubset(of: [game])
+    if stagingPatch { return game == .starRail && paused.contains(game) && checking.isEmpty }
+    return !preDownloadActive && game.region == region && taskGames.isSubset(of: [game])
       && (busy.isEmpty || paused.contains(game)) && checking.isEmpty && cleaningDownloads.isEmpty
       && !defaults.bool(forKey: "games.\(game.rawValue).taskDetached") && (
       defaults.string(forKey: "games.\(game.rawValue).pendingInstall") != nil || hasPendingUninstall(game))
@@ -132,11 +133,12 @@ final class OfficialGameInstaller: ObservableObject {
 
   private func detachDownloadKeepingFiles(_ game: MiHoYoGame) async throws {
     let monitor = downloadTasks[game]
+    let beforeSubmission = stagingPatch && game == .starRail
     monitor?.cancel()
     resetConnection()
     await monitor?.value
     try await stopDownloadEngine()
-    defaults.set(true, forKey: "games.\(game.rawValue).taskDetached")
+    if !beforeSubmission { defaults.set(true, forKey: "games.\(game.rawValue).taskDetached") }
     busy.remove(game)
     paused.remove(game)
     controllableDownloads.remove(game)
@@ -373,6 +375,8 @@ final class OfficialGameInstaller: ObservableObject {
     }
   }
   private var toggleRequested = false
+  private var stagingPatch = false
+  private var patchDownload: Task<Void, Error>?
 
   static func uninstallCanBeRestored(_ record: [String: Any]?, gameBiz: String, path: String) -> Bool {
     record?["gameBiz"] as? String == gameBiz
@@ -401,6 +405,14 @@ final class OfficialGameInstaller: ObservableObject {
 
   func togglePause() {
     guard !changingDownloadState, !controllableDownloads.isEmpty else { return }
+    if stagingPatch {
+      if paused.remove(.starRail) == nil {
+        paused.insert(.starRail)
+        progress[.starRail] = progress[.starRail]?.paused()
+        patchDownload?.cancel()
+      }
+      return
+    }
     changingDownloadState = true
     toggleRequested = true
   }
@@ -1673,7 +1685,7 @@ final class OfficialGameInstaller: ObservableObject {
       voices.compactMap { $0["lang"] as? String })
   }
 
-  func install(_ game: MiHoYoGame, operation: Operation = .install) {
+  func install(_ game: MiHoYoGame, operation: Operation = .install, direct: Bool = false) {
     if defaults.string(forKey: "games.\(game.rawValue).pendingInstall") != nil {
       guard Self.pendingOperation(for: game, defaults: defaults) == operation else {
         messages[game] = "当前已有其他类型或无法识别的未完成任务，未覆盖任务记录。"
@@ -1682,7 +1694,7 @@ final class OfficialGameInstaller: ObservableObject {
       resume(game)
       return
     }
-    begin(game, operation: operation, approvedResume: false)
+    begin(game, operation: operation, approvedResume: false, direct: direct)
   }
 
   /// Noninteractive first installation at an explicitly selected, dedicated client directory.
@@ -1690,7 +1702,8 @@ final class OfficialGameInstaller: ObservableObject {
     begin(game, operation: .install, approvedResume: false, selectedTarget: selectedTarget)
   }
 
-  private func begin(_ game: MiHoYoGame, operation: Operation, approvedResume: Bool, selectedTarget: URL? = nil) {
+  private func begin(_ game: MiHoYoGame, operation: Operation, approvedResume: Bool,
+    selectedTarget: URL? = nil, direct: Bool = false) {
     guard canResume(game) else { return }
     let pendingPath = defaults.string(forKey: "games.\(game.rawValue).pendingInstall")
     guard pendingPath == nil || (approvedResume && Self.pendingOperation(for: game, defaults: defaults) == operation) else { return }
@@ -1786,6 +1799,7 @@ final class OfficialGameInstaller: ObservableObject {
         let action: String
         var knownLocal: [String: Any]?
         var knownUpdate: [String: Any]?
+        var patchStaged = false
         var newInstallWitness: String?
         var createdEmptyTarget = false
         var submitted = false
@@ -1815,6 +1829,7 @@ final class OfficialGameInstaller: ObservableObject {
             }
             let info: [String: Any]
             if let knownUpdate { info = knownUpdate } else { info = try await checkedUpdate(game) }
+            knownUpdate = info
             guard Self.updateStatus(info) == .available else {
               if Self.updateStatus(info) == .current, !resumingMaintenance {
                 try checkRequiredVersion(game, at: target)
@@ -1836,6 +1851,9 @@ final class OfficialGameInstaller: ObservableObject {
             }
           }
           try checkFreeSpace(target, required: required)
+          if game == .starRail, operation == .update, !approvedResume, !direct, let knownUpdate {
+            patchStaged = try await stageNetworkPatchIfAvailable(at: target, info: knownUpdate, required: required)
+          }
           action = operation == .repair ? "repairGame" : "startDownload"
           var values: [String: Any] = ["gameBiz": identity, "package": game.officialPackage]
           if resumingMaintenance && operation == .update { values["isInterrupted"] = true }
@@ -1986,7 +2004,7 @@ final class OfficialGameInstaller: ObservableObject {
             paused.remove(game)
             changingDownloadState = false
           }
-          let next = tracker.update(snapshot, operation: operation)
+          let next = tracker.update(snapshot, operation: operation, patchStaged: patchStaged)
           if !changingDownloadState, !paused.contains(game), let last = tracker.lastAdvance,
             ContinuousClock.now - last >= .seconds(360) {
             throw Failure("后台长时间未返回新进度。请继续原任务，已保留文件。")
@@ -2019,6 +2037,106 @@ final class OfficialGameInstaller: ObservableObject {
         messages[game] = "\(error.localizedDescription)"
       }
     }
+  }
+
+  private func waitForPatchResume() async throws {
+    while paused.contains(.starRail) { try await Task.sleep(for: .milliseconds(150)) }
+    try Task.checkCancellation()
+  }
+
+  private func stageNetworkPatchIfAvailable(at target: URL, info: [String: Any], required: UInt64) async throws -> Bool {
+    let game = MiHoYoGame.starRail
+    let cache = engineStorageRoot.appending(path: "PatchCache/hkrpg_cn", directoryHint: .isDirectory)
+    var st = stat()
+    guard commands == nil, region == .china,
+      let volume = try? InstallVolumeProbe.inspect(target, isDefaultPreview: false), volume.isNetwork,
+      lstat(target.appending(path: "ldiff").path, &st) != 0, errno == ENOENT,
+      let identity = Self.directoryIdentity(target), let current = OfficialGameVersion.installed(at: target, for: game),
+      let next = try? await latestVersion(game),
+      let selection = StarRailNetworkPatch.Selection(info: info, source: current, target: next, directory: target),
+      volume.freeDiskBytes >= required, volume.freeDiskBytes - required >= selection.total,
+      let local = try? InstallVolumeProbe.inspect(engineStorageRoot, isDefaultPreview: false), !local.isNetwork,
+      local.isWritable, local.freeDiskBytes >= selection.total + OfficialDownloadPolicy.reserve else { return false }
+    let prefix = enginePrefix
+    progress[game] = .init(title: "正在核对网络盘更新方案", lastAdvance: .now)
+    let lookup = Task.detached(priority: .utility) { try StarRailNetworkPatch.resolve(prefix: prefix, selection: selection) }
+    guard let plan = try await withTaskCancellationHandler(operation: { try await lookup.value },
+      onCancel: { lookup.cancel() }) else { return false }
+
+    func validate() throws {
+      try Task.checkCancellation()
+      try checkTarget(target, game: game)
+      guard updateDirectory(game)?.path == target.path, Self.directoryIdentity(target) == identity,
+        OfficialGameVersion.installed(at: target, for: game) == current,
+        knownTarget(game, at: target).map({ $0 == next }) ?? true else { throw StarRailNetworkPatch.Failure.directory }
+    }
+    try validate()
+    stagingPatch = true
+    controllableDownloads.insert(game)
+    defer {
+      stagingPatch = false
+      patchDownload = nil
+      controllableDownloads.remove(game)
+    }
+    func reporter(_ meter: StarRailNetworkPatch.Meter, copying: Bool) -> StarRailNetworkPatch.Report {
+      return { @MainActor [weak self] name, bytes in
+        guard let self else { throw CancellationError() }
+        try await self.waitForPatchResume()
+        if let next = meter.sample(name: name, bytes: bytes, total: plan.total, copying: copying) {
+          self.progress[game] = next
+        }
+      }
+    }
+    while true {
+      try await waitForPatchResume()
+      let meter = StarRailNetworkPatch.Meter()
+      let report = reporter(meter, copying: false)
+      progress[game] = .init(title: "正在检查本机补丁缓存", lastAdvance: .now)
+      let reused: @Sendable (UInt64) async throws -> Void = { @MainActor [weak self] bytes in
+        guard let self else { throw CancellationError() }
+        try await self.waitForPatchResume()
+        self.progress[game] = meter.reuse(bytes, total: plan.total)
+      }
+      let task = Task.detached(priority: .userInitiated) {
+        try await plan.download(to: cache, reuse: reused, report: report)
+      }
+      patchDownload = task
+      do {
+        try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+        break
+      } catch {
+        try Task.checkCancellation()
+        if !task.isCancelled { throw error }
+      }
+    }
+    patchDownload = nil
+    try await waitForPatchResume()
+    controllableDownloads.remove(game)
+    try validate()
+    try await requireLinkedDirectory(game, target: target, automaticallyAssociate: false)
+    guard try await latestVersion(game) == next else { throw StarRailNetworkPatch.Failure.directory }
+    try validate()
+    try checkFreeSpace(target, required: required + selection.total)
+    controllableDownloads.insert(game)
+    progress[game] = .init(title: "正在将补丁传到网络盘", lastAdvance: .now)
+    let report = reporter(.init(), copying: true)
+    let copy = Task.detached(priority: .userInitiated) {
+      try await plan.publish(from: cache, to: target, identity: identity, report: report)
+    }
+    try await withTaskCancellationHandler(operation: { try await copy.value }, onCancel: { copy.cancel() })
+    try await waitForPatchResume()
+    controllableDownloads.remove(game)
+    try validate()
+    progress[game] = .init(title: "正在确认网络盘补丁", lastAdvance: .now)
+    let fresh = try await checkedUpdate(game)
+    guard StarRailNetworkPatch.Selection(info: fresh, source: current, target: next, directory: target) == selection
+    else { throw StarRailNetworkPatch.Failure.directory }
+    try validate()
+    try checkFreeSpace(target, required: required)
+    await Task.detached(priority: .utility) { plan.clearLocalCache(cache) }.value
+    try validate()
+    diagnostics.record("starrail_network_patch_published")
+    return true
   }
 
   // Never switch engines when polling, resuming or reconciling a previous job.
