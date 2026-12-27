@@ -4,41 +4,40 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>HoYoBridge</title>
         <item>
-            <title>0.1.33</title>
-            <pubDate>Sun, 27 Dec 2026 18:38:47 +0800</pubDate>
-            <sparkle:version>0.1.33</sparkle:version>
-            <sparkle:shortVersionString>0.1.33</sparkle:shortVersionString>
+            <title>0.1.34</title>
+            <pubDate>Sun, 27 Dec 2026 20:02:29 +0800</pubDate>
+            <sparkle:version>0.1.34</sparkle:version>
+            <sparkle:shortVersionString>0.1.34</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.33
+            <description sparkle:format="markdown"><![CDATA[# 星桥 HoYoBridge 0.1.34
 
 ## 新增功能
 
-- 星布谷地国服主窗口遇到退出码 5，可点「用 Wine 11.8 重试…」，也可在「…」菜单试用。首次下载约 417 MB。沿用游戏文件，单独保存 Wine 配置，可能需要重新登录。
-- 可选「仅本次启动」或「到达登录页后记住」。星桥在启动后的 60 秒内检查登录场景报告，读到报告后还需在这段时间内稳定运行 10 秒才会记住。只出现窗口或进程仍在运行不会记为成功。
-- 「设置 → 运行环境」新增 Rosetta 2 运行检查、重新检测和系统软件更新入口。暂不可用时可查看 Apple 安装指引或复制安装命令。安装和更新由 macOS 处理。
+- 星铁国服装在网络盘时，点「更新游戏」可先把正式补丁下载到 Mac，逐包校验后传到网络盘，再由官方组件合并。仅在中文语音、官方清单和补丁大小都匹配，且两端空间充足时启用。
+- 可暂停或继续。重试会复用已校验的本机补丁包。需要跳过本机缓存时，选「… → 直接更新（跳过本机缓存）」。
 
 ## 改进与修复
 
-- 试用 Wine 时显示组件下载量、进度和速度。使用简化窗口、60 FPS 目标和 DXMT 0.80，不覆盖 CrossOver 的原环境或备用环境。
-- 如 Wine 11.8 准备失败、检测到崩溃或进程异常退出，下次启动将使用之前的 CrossOver 环境。可在「…」中手动恢复。游戏版本、安装位置、系统版本或运行配置改变后，旧选择不再自动生效。
+- 本机下载、网络盘传输、补丁合并和文件校验分别显示进度与速度。合并期间不再把下载速度为零当成主要提示。
+- 已有预下载目录、进行中的更新和续传任务继续走原流程。其他游戏和国际服的下载方式保持不变。
 
 ## 升级方式
 
-- 在「设置 → 应用更新 → 检查更新…」中安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。升级星桥不会自动下载 Wine 11.8 或游戏更新。
+- 在「设置 → 应用更新 → 检查更新…」安装，或下载本页的 `HoYoBridge-macOS-arm64.zip`。如果游戏正在更新，建议等更新和校验结束后再升级星桥。
 - 适用于 Apple Silicon、macOS 26 和 27。使用 ad-hoc 签名，未经 Apple 公证。
 
 ## 验证情况与已知问题
 
-- M5 Pro、macOS 27.3、星布谷地国服 1.0.0、1024 × 576 窗口。使用独立游戏副本验证首次试用 Wine 11.8、重开后沿用、恢复 CrossOver 11.0-1，三次均有登录场景记录。未操作账号登录，未验证持续游玩或性能。[M4 玩家反馈](https://github.com/huaye37/HoYoBridge/discussions/1#discussioncomment-20708381)仍需原设备复测。
-- 已实测 Wine 11.8 的下载、校验和进度回报。本机 Rosetta 可用，系统未列出独立 Rosetta 更新。未执行安装或系统升级。其他游戏、国际服和第二窗口继续使用原有启动配置。
+- 星铁国服 4.7.0 → 4.8.0，中文语音。独立下载并校验共 71 个补丁，约 4.53 GB。星桥将已下载的补丁传到独立 SMB 目录，服务端逐包校验通过。HoYoPlay 1.18 独立环境识别到全部缓存。
+- 已验证取消、损坏文件、路径变化和已有缓存保护。未在原游戏上用新流程完成整轮合并、校验和启动。网络盘读取旧文件及全量校验仍可能耗时较长。
 
-[查看 v0.1.32 → v0.1.33 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.32...v0.1.33)
+[查看 v0.1.33 → v0.1.34 的变更](https://github.com/huaye37/HoYoBridge/compare/v0.1.33...v0.1.34)
 ]]></description>
-            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.33/HoYoBridge-macOS-arm64.zip" length="9017052" type="application/octet-stream" sparkle:edSignature="E7Me2YJHXO7p7UhN8uVBkSXt6lNadjAFmwpeu9xLHoYD+46R/snXb2cBHEbuj3GlfxQ1maUBh1UlwD0QTNQTDw=="></enclosure>
+            <enclosure url="https://github.com/huaye37/HoYoBridge/releases/download/v0.1.34/HoYoBridge-macOS-arm64.zip" length="9079871" type="application/octet-stream" sparkle:edSignature="cX8aOTEygKZhHcbcf7VDPXBZOBKSNWwKIkpL3rWI7T/uMPhL972cwY6k/wzX5M3NbetLzx9dZPTaXlTgwAy4Dw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: sGvEU+CqCF+mtJx2KTKuYhzm0n99G/zjBnCZ9s9lpIPayGqPW6EFy04cBQ31PnHIeLQFHE+lnu5kI5+vcK7nDw==
-length: 3412
+edSignature: FiU7CBIGvw24GB19zfxYPG/QTHldwgd17bR8/JL1sp2f0wONAsttTnLGUI3rPzwS/fNu5baj6xVOvXfoNJ10Dw==
+length: 2853
 -->
