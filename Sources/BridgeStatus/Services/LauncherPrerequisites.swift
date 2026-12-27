@@ -1,7 +1,19 @@
 import Foundation
 
 enum LauncherPrerequisites {
-  enum Translation { case available, unavailable, probeFailed }
+  enum Translation: Sendable {
+    case available, unavailable, probeFailed
+    var title: String {
+      switch self {
+      case .available: "可用"
+      case .unavailable: "暂不可用"
+      case .probeFailed: "未能完成检查"
+      }
+    }
+  }
+
+  static let rosettaGuide = URL(string: "https://support.apple.com/zh-cn/102527")!
+  static let softwareUpdate = URL(string: "x-apple.systempreferences:com.apple.Software-Update-Settings.extension")!
 
   static func issue() -> String? {
     #if arch(arm64)
@@ -23,7 +35,7 @@ enum LauncherPrerequisites {
     }
   }
 
-  private static func probeTranslation() -> Translation {
+  static func probeTranslation() -> Translation {
     let probe = Process()
     probe.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
     probe.arguments = ["-x86_64", "/usr/bin/true"]

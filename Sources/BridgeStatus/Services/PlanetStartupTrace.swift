@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// The game launched through Steam may not inherit the launcher's stdout.
-/// During a basic-window retry only, keep a few known startup milestones.
+/// During a basic-window or Wine trial, keep a few known startup milestones.
 /// Do not copy any free-form Unity text, URLs, paths or player data to diagnostics.
 final class PlanetStartupTrace {
   private let directory: URL
@@ -12,6 +12,22 @@ final class PlanetStartupTrace {
   private var suffix = Data()
   private var seen = Set<String>()
   private var reported: String?
+  private var loginAt: Duration?
+  var sawCrash: Bool { seen.contains("crash") }
+
+  enum TrialResult { case pending, login, crash }
+
+  /// Only accept the game's own scene report in this launch's private stream.
+  /// A window, HTTP setup, or a surviving Steam wrapper alone are inconclusive.
+  func trialResult(at elapsed: Duration) -> TrialResult {
+    if sawCrash { return .crash }
+    guard seen.isSuperset(of: ["unity", "graphics", "login"]), sceneReported else { return .pending }
+    if loginAt == nil { loginAt = elapsed }
+    guard let loginAt, elapsed - loginAt >= .seconds(10) else { return .pending }
+    return .login
+  }
+
+  private var sceneReported = false
 
   init?() {
     directory = FileManager.default.temporaryDirectory.appending(path: "hb-planet-\(UUID())")
@@ -45,6 +61,7 @@ final class PlanetStartupTrace {
     while remaining > 0, let chunk = try? reader?.read(upToCount: min(remaining, 65_536)), !chunk.isEmpty {
       remaining -= chunk.count
       suffix.append(chunk)
+      if !sceneReported, suffix.range(of: Data("FPS reportting :登录场景".utf8)) != nil { sceneReported = true }
       for (label, marker) in Self.markers where !seen.contains(label) {
         if suffix.range(of: Data(marker.utf8)) != nil { seen.insert(label) }
       }

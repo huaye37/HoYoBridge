@@ -291,7 +291,7 @@ enum RuntimeAssetInstaller {
 
   static func installBinaries(for owner: WineOwner, wine: URL, dxmt: URL,
     under storage: URL = GameRuntimePaths.userStorageRoot) throws -> URL {
-    try verify(wine, expectation: RuntimeAssetExpectations.pinned.wine)
+    try verify(wine, expectation: .init(byteSize: owner.archive.size, sha256: owner.archive.sha256))
     try verify(dxmt, expectation: RuntimeAssetExpectations.pinned.dxmt)
     let manager = FileManager.default
     let target = owner.directory(under: storage), parent = target.deletingLastPathComponent()
@@ -305,7 +305,7 @@ enum RuntimeAssetInstaller {
     try run("/usr/bin/tar", ["-xf", wine.path, "-C", binaries.path])
     try run("/usr/bin/tar", ["-xf", dxmt.path, "-C", stage.path])
     try installDXMT(from: stage.appending(path: "v0.80"), into: binaries.appending(path: "wine"))
-    try WineOwner.validate(root: binaries, digests: true)
+    try owner.validate(root: binaries, digests: true)
     guard renamex_np(binaries.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
       if errno == EEXIST { return try owner.checkedRoot(under: storage, verifyDigests: true) }
       throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

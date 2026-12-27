@@ -25,6 +25,20 @@ private final class RuntimeDownloadProtocol: URLProtocol, @unchecked Sendable {
 }
 
 struct RuntimeAssetDownloadTests {
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_LIVE_WINE118"] == "1"))
+  func downloadsPinnedPlanetWineWithProgress() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let downloader = RuntimeAssetDownload(cache: root)
+    let samples = Mutex<[(Int64, Double)]>([])
+    let asset = RuntimeDownloadCatalog.planetWine
+    _ = try await downloader.obtain(asset) { bytes, rate in samples.withLock { $0.append((bytes, rate)) } }
+    let values = samples.withLock { $0 }
+    print("WINE_DOWNLOAD samples=\(values.count) bytes=\(values.last?.0 ?? 0)")
+    #expect(values.contains { $0.0 > 0 && $0.0 < asset.size && $0.1 > 0 })
+    #expect(values.last?.0 == Int64(asset.size))
+  }
+
   @Test func transientStatusRetriesOnceWithoutLeavingPartialFiles() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

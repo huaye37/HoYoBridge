@@ -22,6 +22,28 @@ struct DownloadableRuntimeAsset: Sendable {
   var executable = false
 }
 
+/// Sample the current transfer, including intervals with no incoming data.
+/// URLSession retains ownership of the temporary file and handles cancellation.
+private final class RuntimeTransferMonitor: NSObject, URLSessionTaskDelegate {
+  let report: @Sendable (Int64, Double) -> Void
+  init(_ report: @escaping @Sendable (Int64, Double) -> Void) { self.report = report }
+
+  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+    Task { [weak task, report] in
+      var previous: Int64 = 0
+      var last = ProcessInfo.processInfo.systemUptime
+      while let current = task, current.state != .completed && current.state != .canceling {
+        try? await Task.sleep(for: .milliseconds(500))
+        guard current.state == .running else { continue }
+        let now = ProcessInfo.processInfo.systemUptime
+        let bytes = max(0, current.countOfBytesReceived)
+        report(bytes, Double(max(0, bytes - previous)) / max(0.001, now - last))
+        (previous, last) = (bytes, now)
+      }
+    }
+  }
+}
+
 actor RuntimeAssetDownload {
   static let shared = RuntimeAssetDownload()
   private let cache: URL
@@ -35,7 +57,7 @@ actor RuntimeAssetDownload {
     self.session = session
   }
 
-  func obtain(_ asset: DownloadableRuntimeAsset) async throws -> URL {
+  func obtain(_ asset: DownloadableRuntimeAsset, progress: (@Sendable (Int64, Double) -> Void)? = nil) async throws -> URL {
     let manager = FileManager.default
     try Task.checkCancellation()
     guard !asset.name.isEmpty, asset.name != ".", asset.name != "..",
@@ -57,9 +79,10 @@ actor RuntimeAssetDownload {
     let (required, overflow) = asset.size.multipliedReportingOverflow(by: 2)
     guard !overflow, let volume = try? InstallVolumeProbe.inspect(cache, isDefaultPreview: false),
       volume.isWritable, volume.freeDiskBytes >= required else { throw RuntimeAssetDownloadError.storage }
-    let temporary = try await download(asset.url)
+    let temporary = try await download(asset.url, monitor: progress.map(RuntimeTransferMonitor.init))
     defer { try? manager.removeItem(at: temporary) }
     guard try Self.matches(temporary, asset: asset) else { throw RuntimeAssetDownloadError.integrity }
+    progress?(Int64(clamping: asset.size), 0)
     try Task.checkCancellation()
     let staging = cache.appending(path: ".\(asset.name).\(UUID().uuidString)")
     defer { try? manager.removeItem(at: staging) }
@@ -74,11 +97,11 @@ actor RuntimeAssetDownload {
     return destination
   }
 
-  private func download(_ url: URL) async throws -> URL {
+  private func download(_ url: URL, monitor: RuntimeTransferMonitor?) async throws -> URL {
     for attempt in 0...1 {
       try Task.checkCancellation()
       do {
-        let (file, response) = try await session.download(from: url)
+        let (file, response) = try await session.download(from: url, delegate: monitor)
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 200 { return file }
         try? FileManager.default.removeItem(at: file)
@@ -117,6 +140,9 @@ enum RuntimeDownloadCatalog {
     DownloadableRuntimeAsset(name: name, url: URL(string: url)!, size: expectation.byteSize, sha256: expectation.sha256, executable: executable)
   }
   static let wine = asset("wine-crossover-11.0-1-osx64-signed.tar.xz", "https://github.com/yaagl/anime-game-wine/releases/download/wine-crossover-11.0-1-signed/wine-crossover-11.0-1-osx64-signed.tar.xz", RuntimeAssetExpectations.pinned.wine)
+  static let planetWine = asset("wine-devel-11.8-osx64-signed.tar.xz",
+    "https://github.com/yaagl/anime-game-wine/releases/download/wine-11.8-signed/wine-devel-11.8-osx64-signed.tar.xz",
+    .init(byteSize: 417_187_260, sha256: "42430b7e8398642d7121e7cbac0aa03ce7312b4500e4ddf7eb75a7c8f2407a9c"))
   static let dxmt = asset("dxmt-v0.80-builtin.tar.gz", "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz", RuntimeAssetExpectations.pinned.dxmt)
   static let steam64 = asset("steam64.exe", upstream + "protonextras/steam64.exe", RuntimeAssetExpectations.pinned.steam64)
   static let steam32 = asset("steam32.exe", upstream + "protonextras/steam32.exe", RuntimeAssetExpectations.pinned.steam32)

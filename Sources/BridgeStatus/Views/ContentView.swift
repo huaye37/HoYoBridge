@@ -58,7 +58,7 @@ struct ContentView: View {
       set: { if !$0 { prerequisiteIssue = nil } }
     )) {
       Button("Apple 安装指引") {
-        NSWorkspace.shared.open(URL(string: "https://support.apple.com/zh-cn/102527")!)
+        NSWorkspace.shared.open(LauncherPrerequisites.rosettaGuide)
       }
       Button("关闭", role: .cancel) {}
     } message: {
@@ -82,6 +82,7 @@ private struct MiHoYoGameDetailView: View {
   @ObservedObject private var secondaryInstance = MiHoYoGameLaunchService.secondaryInstance
   @State private var confirmSecond = false
   @State private var environmentRequest: PlanetEnvironmentRequest?
+  @State private var wineTrial: URL?
   @Binding var selection: MiHoYoGame
   private let previewing: Bool
   init(game: MiHoYoGame, launcher: MiHoYoGameLaunchService, selection: Binding<MiHoYoGame>,
@@ -201,6 +202,9 @@ private struct MiHoYoGameDetailView: View {
             ProgressView("正在清理下载…")
           } else if launcher.state == .running, launcher.activeGame == game {
             Button("退出游戏") { launcher.stop() }.buttonStyle(.bordered)
+          } else if game == .petitPlanet, launcher.runningPlanetWine118, launcher.state == .preparing {
+            ProgressView().controlSize(.small).accessibilityLabel("正在准备 Wine 11.8")
+            Button("取消启动") { launcher.stop() }
           } else if officialInstaller.checking.contains(game) {
             ProgressView().controlSize(.small).accessibilityLabel("正在检查游戏状态")
           } else if officialInstaller.busy.contains(game) {
@@ -257,6 +261,13 @@ private struct MiHoYoGameDetailView: View {
           }
           Menu {
             if game == .petitPlanet, isInstalled {
+              if launcher.rememberedPlanetWine != nil {
+                Button("恢复 CrossOver · \(launcher.defaultPlanetEnvironment.title)") { launcher.restorePlanetCrossOver() }
+                  .disabled(launcher.occupied)
+              } else {
+                Button("试用 Wine 11.8…") { wineTrial = game.displayExecutableURL?.resolvingSymlinksInPath() }
+                  .disabled(!canChoosePlanetEnvironment)
+              }
               Button("用\(launcher.defaultPlanetEnvironment.other.title)启动…") {
                 guard let executable = game.displayExecutableURL?.resolvingSymlinksInPath() else { return }
                 environmentRequest = PlanetEnvironmentRequest(
@@ -322,7 +333,7 @@ private struct MiHoYoGameDetailView: View {
         HStack {
           Text(game.regionDescription + "官服")
           Spacer()
-          Text("CrossOver 11 + DXMT 0.80")
+          Text(usingPlanetWine ? "Wine 11.8 + DXMT 0.80" : "CrossOver 11 + DXMT 0.80")
         }
         .font(.system(size: 12))
         .foregroundStyle(.white.opacity(0.85))
@@ -350,6 +361,16 @@ private struct MiHoYoGameDetailView: View {
       storagePerformanceNotice = notice
     }
     .task(id: diskUsageTaskID) {
+      if !previewing, game == .petitPlanet, let saved = launcher.rememberedPlanetWine, !launcher.occupied,
+        !officialInstaller.busy.contains(game), let executable = game.displayExecutableURL {
+        let identity = await Task.detached(priority: .utility) { PlanetWineSelection.fingerprint(executable) }.value
+        guard !Task.isCancelled else { return }
+        if let identity, identity != saved, !launcher.occupied, launcher.rememberedPlanetWine == saved {
+          launcher.restorePlanetCrossOver()
+        }
+      }
+    }
+    .task(id: diskUsageTaskID) {
       diskUsage = nil
       guard !previewing else { return }
       guard let root = installationDirectory else { measuringDiskUsage = false; return }
@@ -374,6 +395,15 @@ private struct MiHoYoGameDetailView: View {
     .preferredColorScheme(.dark)
     .sheet(isPresented: $showMigration) {
       GameMigrationView(game: game, installer: officialInstaller, launcher: launcher)
+    }
+    .alert("用 Wine 11.8 启动星布谷地国服？",
+      isPresented: Binding(get: { wineTrial != nil }, set: { if !$0 { wineTrial = nil } }),
+      presenting: wineTrial) { executable in
+      Button("到达登录页后记住") { startWineTrial(executable, remember: true) }
+      Button("仅本次启动") { startWineTrial(executable, remember: false) }
+      Button("取消", role: .cancel) {}
+    } message: { _ in
+      Text("首次需下载约 417 MB 的 Wine 组件。使用独立环境和简化窗口，可能需要重新登录。游戏文件和原环境会保留。可在「…」恢复 CrossOver。")
     }
     .alert("用\(environmentRequest?.environment.title ?? "备用环境")启动星布谷地国服？",
       isPresented: Binding(get: { environmentRequest != nil }, set: { if !$0 { environmentRequest = nil } }),
@@ -484,6 +514,18 @@ private struct MiHoYoGameDetailView: View {
     launcher.launchPetitPlanet(in: request.environment, makeDefault: makeDefault, expectedExecutable: request.executable)
   }
 
+  private var usingPlanetWine: Bool {
+    guard game == .petitPlanet else { return false }
+    if launcher.stateGame == game && launcher.occupied { return launcher.runningPlanetWine118 }
+    return launcher.rememberedPlanetWine != nil
+  }
+
+  private func startWineTrial(_ executable: URL, remember: Bool) {
+    guard canChoosePlanetEnvironment else { return }
+    locationError = nil
+    launcher.tryPlanetWine(expectedExecutable: executable, remember: remember)
+  }
+
   @ViewBuilder private var launchIssue: some View {
     if let message = issueMessage {
       VStack(alignment: .leading, spacing: 8) {
@@ -502,18 +544,25 @@ private struct MiHoYoGameDetailView: View {
         if game == .petitPlanet, locationError == nil, case .failed = launcher.state,
           let exit = launcher.petitPlanetExit {
           HStack(spacing: 12) {
-            if !exit.basicWindow {
-              Button("用简化窗口重试") { launcher.retryPetitPlanetInBasicWindow() }
+            if !exit.wine118 {
+              Button("用 Wine 11.8 重试…") { wineTrial = exit.executable }
                 .buttonStyle(.borderedProminent).tint(LauncherTheme.accent)
                 .disabled(!canChoosePlanetEnvironment)
             }
-            Button("用\(exit.environment.other.title)重试") { launcher.retryPetitPlanetInSeparateEnvironment() }
-              .disabled(!canChoosePlanetEnvironment)
+            if !exit.basicWindow {
+              Button("用简化窗口重试") { launcher.retryPetitPlanetInBasicWindow() }
+                .disabled(!canChoosePlanetEnvironment)
+            }
+            if !exit.wine118 {
+              Button("用\(exit.environment.other.title)重试") { launcher.retryPetitPlanetInSeparateEnvironment() }
+                .disabled(!canChoosePlanetEnvironment)
+            }
             Button("查看启动日志") { launcher.openLatestLog() }
           }
-          Text(exit.basicWindow ? "切换环境后可能需要重新登录，不改变默认环境。" :
-            "简化窗口沿用当前环境，仅本次关闭窗口增强和 Metal HUD，目标 60 FPS。")
-            .font(.caption).fixedSize(horizontal: false, vertical: true)
+          if !exit.wine118 {
+            Text("Wine 11.8 使用独立环境，可能需要重新登录。简化窗口沿用当前环境。")
+              .font(.caption).fixedSize(horizontal: false, vertical: true)
+          }
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -537,6 +586,10 @@ private struct MiHoYoGameDetailView: View {
   }
 
   private var statusTitle: String {
+    if game == .petitPlanet, launcher.runningPlanetWine118 {
+      if launcher.state == .running { return "游戏运行中 · Wine 11.8" }
+      if launcher.state == .preparing { return "正在准备 Wine 11.8" }
+    }
     if game == .petitPlanet, launcher.stateGame == game, let running = launcher.currentPlanetEnvironment {
       if launcher.state == .running { return "游戏运行中 · \(running.title)" }
       if launcher.state == .preparing { return "正在准备启动 · \(running.title)" }
@@ -546,6 +599,7 @@ private struct MiHoYoGameDetailView: View {
     if game.installationDiskOffline { return "安装磁盘未连接" }
     if let pending = OfficialGameInstaller.pendingOperation(for: game) { return "\(pending.label)尚未完成 · 文件已保留" }
     if isInstalled && officialInstaller.updates.contains(game) { return "发现新版本" }
+    if usingPlanetWine && isInstalled { return "已安装 · 已记住 Wine 11.8" }
     if game == .petitPlanet, isInstalled, launcher.defaultPlanetEnvironment == .backup {
       return "已安装 · 默认使用备用环境"
     }
@@ -554,6 +608,13 @@ private struct MiHoYoGameDetailView: View {
 
   private var statusSubtitle: String {
     if previewing { return "~/Games/HoYoBridge/" + game.defaultDirectory.lastPathComponent }
+    if game == .petitPlanet, launcher.runningPlanetWine118 {
+      if launcher.state == .preparing { return launcher.winePreparationDetail ?? "正在检查组件，首次使用需下载约 417 MB" }
+      if launcher.state == .running {
+        if let detail = launcher.wineTrialDetail { return detail }
+        return launcher.rememberedPlanetWine == nil ? "仅本次使用 · 简化窗口" : "已记住 Wine 11.8，可在「…」恢复 CrossOver"
+      }
+    }
     if game.installationDiskOffline {
       return "请重新连接磁盘后检查，安装记录已保留：\(game.configuredDirectory?.path ?? "")"
     }

@@ -4,6 +4,58 @@ import Testing
 
 struct PetitPlanetRetryTests {
 #if DEBUG
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_PLANET_WINE118"] != nil))
+  @MainActor func isolatedWineTrialRemembersLoginAndCanRestoreCrossOver() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let fm = FileManager.default
+    let temp = fm.temporaryDirectory.resolvingSymlinksInPath()
+    let copy = URL(fileURLWithPath: try #require(env["MGB_TEST_PLANET_RETRY_COPY"])).resolvingSymlinksInPath()
+    try #require(copy.path.hasPrefix(temp.path + "/"))
+    try PetitPlanetReceipt.requireSupportedGame(at: copy)
+    let resources = URL(fileURLWithPath: try #require(env["MGB_TEST_PLANET_APP_RESOURCES"]))
+    let archive = URL(fileURLWithPath: try #require(env["MGB_TEST_PLANET_WINE118"]))
+    let dxmt = URL(fileURLWithPath: try #require(env["MGB_TEST_PLANET_DXMT"]))
+    let suite = "PlanetWine.\(UUID())"
+    let prefs = try #require(UserDefaults(suiteName: suite))
+    let storage = temp.appending(path: suite)
+    try fm.createDirectory(at: storage, withIntermediateDirectories: false)
+    var launcher = MiHoYoGameLaunchService(resourceURL: resources, defaults: prefs, clientStorage: storage)
+    defer {
+      prefs.removePersistentDomain(forName: suite)
+      if !launcher.occupied { try? fm.removeItem(at: storage) }
+    }
+    try #require(MiHoYoGame.petitPlanet.saveDirectory(copy, defaults: prefs))
+    prefs.set("1024x576", forKey: LauncherPreferenceKeys.resolution)
+    prefs.set(false, forKey: LauncherPreferenceKeys.hideAfterLaunch)
+    let installed = try RuntimeAssetInstaller.installBinaries(for: .planetWine118, wine: archive, dxmt: dxmt, under: storage)
+    try #require(installed == WineOwner.planetWine118.directory(under: storage))
+    let exe = copy.appending(path: "PetitPlanet.exe")
+    for pass in 1...3 {
+      launcher = MiHoYoGameLaunchService(resourceURL: resources, defaults: prefs, clientStorage: storage)
+      if pass == 1 { launcher.tryPlanetWine(expectedExecutable: exe, remember: true) }
+      else {
+        if pass == 3 { launcher.restorePlanetCrossOver() }
+        launcher.capturePlanetTestLog = pass == 3
+        launcher.launch(.petitPlanet)
+      }
+      for _ in 0..<90 where launcher.state == .preparing { try await Task.sleep(for: .seconds(1)) }
+      #expect(launcher.runningPlanetWine118 == (pass != 3))
+      for _ in 0..<62 where launcher.state == .running { try await Task.sleep(for: .seconds(1)) }
+      let log = launcher.latestLogURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+      let saved = prefs.string(forKey: PlanetWineSelection.preferenceKey)
+      let unity = storage.appending(path: "Prefixes/custom-petitPlanet-generic-dxmt-r1/drive_c/planet-test.log")
+      let trace = pass == 3 ? (try? String(contentsOf: unity, encoding: .utf8)) ?? "" : log
+      let login = trace.contains(pass == 3 ? "登录场景" : "graphics,dispatch,http,login")
+      print("WINE_TRIAL pass=\(pass) running=\(launcher.state == .running) saved=\(saved != nil) login=\(login)")
+      #expect(launcher.state == .running && login && !trace.contains("Crash!!!") && !log.contains(",crash"))
+      #expect(log.contains(pass == 3 ? "MGB_PREFIX mode=original" : "MGB_PREFIX mode=wine118"))
+      #expect(saved == (pass == 3 ? nil : PlanetWineSelection.fingerprint(exe)))
+      if launcher.occupied { launcher.stop() }
+      for _ in 0..<60 where launcher.occupied { try await Task.sleep(for: .milliseconds(250)) }
+      try #require(launcher.state == .ready)
+    }
+  }
+
   // Only an explicitly prepared, disposable game copy is eligible for this test.
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MGB_TEST_PLANET_RETRY_COPY"] != nil))
   @MainActor func normalLaunchAndRelaunchFromTestCopy() async throws {
@@ -114,12 +166,89 @@ struct PetitPlanetRetryTests {
     try writer.write(contentsOf: Data("patch\nHTTP interceptors initialized\n登录场景\n".utf8))
     #expect(trace.sample(final: true) == "MGB_PLANET_STAGE observed=dispatch,http,login\n")
     #expect(trace.sample(final: true) == nil)
+    #expect(trace.trialResult(at: .seconds(55)) == .pending)
+  }
+
+  @Test func trialNeedsFreshSceneEvidenceAndCrashOverridesLogin() throws {
+    let trace = try #require(PlanetStartupTrace())
+    let path = String(trace.windowsPath.dropFirst(2)).replacingOccurrences(of: "\\", with: "/")
+    let url = URL(fileURLWithPath: path)
+    try Data("Initialize engine version:\nGfxDevice: creating device\nHTTP interceptors initialized\n登录场景\n".utf8).write(to: url)
+    let writer = try FileHandle(forWritingTo: url)
+    defer { try? writer.close() }
+    try writer.seekToEnd()
+    _ = trace.sample(final: false)
+    #expect(trace.trialResult(at: .seconds(15)) == .pending)
+    try writer.write(contentsOf: Data("FPS reportting :登录".utf8))
+    _ = trace.sample(final: false)
+    try writer.write(contentsOf: Data("场景\n".utf8))
+    _ = trace.sample(final: false)
+    #expect(trace.trialResult(at: .seconds(30)) == .pending)
+    #expect(trace.trialResult(at: .seconds(39)) == .pending)
+    #expect(trace.trialResult(at: .seconds(40)) == .login)
+    try writer.write(contentsOf: Data("Crash!!!".utf8))
+    _ = trace.sample(final: true)
+    #expect(trace.trialResult(at: .seconds(41)) == .crash)
+  }
+
+  @Test func rememberedWineIsBoundToClientVersionLocationAndSystem() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    func identity(_ folder: String, _ version: String, _ biz: String = "hyg_cn", _ os: Int = 26) throws -> String? {
+      let dir = root.appending(path: folder)
+      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      try Data("game_biz=\(biz)\ngame_version=\(version)".utf8).write(to: dir.appending(path: "config.ini"))
+      return PlanetWineSelection.fingerprint(dir.appending(path: "PetitPlanet.exe"),
+        system: .init(majorVersion: os, minorVersion: 6, patchVersion: 2))
+    }
+    let key = try #require(try identity("one", "1.0.0"))
+    #expect(try identity("one", "1.0.0") == key)
+    #expect(try identity("two", "1.0.0") != key)
+    #expect(try identity("one", "1.1.0") != key)
+    #expect(try identity("one", "1.0.0", "hyg_cn", 27) != key)
+    #expect(try identity("one", "1.0.0", "hyg_global") == nil)
+    #expect(try identity("one", "unknown") == nil)
+    #expect(WineOwner.planetWine118.directory(under: root) != WineOwner.client(.petitPlanet).directory(under: root))
+    #expect(WineOwner.planetWine118.archive.sha256 != WineOwner.client(.petitPlanet).archive.sha256)
+  }
+
+  @Test @MainActor func failedWinePreparationRestoresPreviousChoiceWithoutRetrying() async throws {
+    let fm = FileManager.default
+    let suite = "PlanetRejected.\(UUID())"
+    let prefs = try #require(UserDefaults(suiteName: suite))
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appending(path: suite)
+    defer { prefs.removePersistentDomain(forName: suite); try? fm.removeItem(at: root) }
+    let dir = root.appending(path: "Game")
+    try fm.createDirectory(at: dir.appending(path: "PetitPlanet_Data"), withIntermediateDirectories: true)
+    let exe = dir.appending(path: "PetitPlanet.exe")
+    try Data("test".utf8).write(to: exe)
+    try Data("game_biz=hyg_cn\ngame_version=1.0.0".utf8).write(to: dir.appending(path: "config.ini"))
+    try #require(MiHoYoGame.petitPlanet.saveDirectory(dir, defaults: prefs))
+    let key = try #require(PlanetWineSelection.fingerprint(exe))
+    prefs.set(key, forKey: PlanetWineSelection.preferenceKey)
+    prefs.set("backup", forKey: PetitPlanetEnvironment.preferenceKey)
+    let target = WineOwner.planetWine118.directory(under: root)
+    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try fm.createSymbolicLink(at: target, withDestinationURL: dir)
+    let service = MiHoYoGameLaunchService(resourceURL: nil, defaults: prefs, clientStorage: root)
+    service.launch(.petitPlanet)
+    for _ in 0..<150 where service.occupied { try await Task.sleep(for: .milliseconds(20)) }
+    guard case .failed(let message) = service.state else { Issue.record("Unsafe profile accepted"); return }
+    #expect(message.contains("CrossOver"))
+    #expect(service.rememberedPlanetWine == nil && prefs.object(forKey: PlanetWineSelection.preferenceKey) == nil)
+    #expect(PetitPlanetEnvironment.preferred(in: prefs) == .backup)
+    #expect(!fm.fileExists(atPath: root.appending(path: "Prefixes").path))
+    #expect(try Data(contentsOf: exe) == Data("test".utf8))
   }
 
   @Test func basicWindowIsOptInAndOnlyForTheMainChinesePlanetClient() throws {
     let exe = URL(fileURLWithPath: "/unavailable/PetitPlanet.exe")
     for game in MiHoYoGame.allCases {
       for secondary in [true, false] where secondary || game != .petitPlanet {
+        #expect(throws: MiHoYoLaunchError.unsupportedProfile) {
+          try MiHoYoLaunchPlan.resolve(game: game, executable: exe, secondaryInstance: secondary, wine118: true)
+        }
         #expect(throws: MiHoYoLaunchError.unsupportedProfile) {
           try MiHoYoLaunchPlan.resolve(game: game, executable: exe, secondaryInstance: secondary, basicPlanetWindow: true)
         }

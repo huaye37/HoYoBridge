@@ -28,6 +28,7 @@
 
 - 兼容构建参考来源：[yaagl/anime-game-wine](https://github.com/yaagl/anime-game-wine)，基础项目 [Wine](https://gitlab.winehq.org/wine/wine)；CodeWeavers / CrossOver 名称和产品属于相应权利人。
 - 固定本地资产：`wine-crossover-11.0-1-osx64-signed.tar.xz`，SHA-256 `89fa7e90fb626523a90d5867a03c6be785d017176739c6320a3b86c7838c3a35`。
+- 星布谷地国服的可选 [Wine 11.8 x86_64](https://github.com/yaagl/anime-game-wine/releases/tag/wine-11.8-signed) 由用户选择后从上游获取。`wine-devel-11.8-osx64-signed.tar.xz` 共 417,187,260 字节，SHA-256 `42430b7e8398642d7121e7cbac0aa03ce7312b4500e4ddf7eb75a7c8f2407a9c`。[Wine 11.8 源码许可](https://github.com/wine-mirror/wine/blob/wine-11.8/LICENSE)为 LGPL-2.1-or-later。上游预编译包包含补丁及另行许可的依赖，星桥安装包不包含此归档或其二进制文件。
 - 固定 YAAGL sidecar 中的 `steam64.exe`、`steam32.exe`、`lsteamclient64.dll`、`lsteamclient32.dll` 用于兼容，不是完整 Steam 客户端；哈希见 `script/build_and_run.sh`。
 - **待完成：** 实际预编译包的获取出处、构建对应源码、修改、传递库许可及适用的源码提供义务。不能把 Wine 的开源身份视为整个预编译包或商业 CrossOver 产品的分发授权。
 
