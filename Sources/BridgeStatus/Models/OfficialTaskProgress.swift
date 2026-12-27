@@ -46,6 +46,10 @@ struct OfficialTaskProgress: Equatable, Sendable {
     return seconds >= 3600 ? "\(seconds / 3600):\(clock)" : clock
   }
 
+  static func confirming(operation: OfficialGameInstaller.Operation) -> Self {
+    Self(title: "正在确认\(operation.label)结果")
+  }
+
   static func reviewing(operation: OfficialGameInstaller.Operation) -> Self {
     Self(title: "正在复核本地文件", detail: "正在确认\(operation.label)结果")
   }
@@ -164,10 +168,14 @@ struct OfficialProgressTracker {
       "repair_package_merging", "merging":
       let action = verifying || status.contains("validation") || status.hasSuffix("checking") ? "校验"
         : status.hasSuffix("merging") ? "合并" : "解压"
-      return .init(title: "正在\(action)文件", fraction: fraction, detail: detail,
+      if verifying, fraction == 1, writeTotal == nil || writeTotal == written {
+        return .init(title: "正在等待官方确认\(operation.label)结果", fraction: fraction, detail: detail,
+          phaseStart: phaseStart, lastAdvance: lastAdvance)
+      }
+      return .init(title: verifying ? "官方正在校验文件" : "正在\(action)文件", fraction: fraction, detail: detail,
         rates: writeRate.map { "\(action) \(Self.bytes($0))/s" }, phaseStart: phaseStart, lastAdvance: lastAdvance)
     case "success":
-      return .reviewing(operation: operation)
+      return .confirming(operation: operation)
     case "failed":
       return .init(title: "\(operation.label)失败")
     default:

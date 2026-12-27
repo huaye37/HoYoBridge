@@ -2,32 +2,31 @@ import Darwin
 import Foundation
 
 /// The game launched through Steam may not inherit the launcher's stdout.
-/// During a basic-window or Wine trial, keep a few known startup milestones.
+/// Keep only known startup milestones from this launch.
 /// Do not copy any free-form Unity text, URLs, paths or player data to diagnostics.
 final class PlanetStartupTrace {
   private let directory: URL
   private let url: URL
   private var reader: FileHandle?
-  private var remaining = 4 * 1_024 * 1_024
+  private var remaining = 16 * 1_024 * 1_024
   private var suffix = Data()
   private var seen = Set<String>()
   private var reported: String?
-  private var loginAt: Duration?
+  private var playingAt: Duration?
   var sawCrash: Bool { seen.contains("crash") }
+  var reachedLogin: Bool { seen.contains("login") || seen.contains("playing") }
 
-  enum TrialResult { case pending, login, crash }
+  enum TrialResult { case pending, playing, crash }
 
   /// Only accept the game's own scene report in this launch's private stream.
   /// A window, HTTP setup, or a surviving Steam wrapper alone are inconclusive.
   func trialResult(at elapsed: Duration) -> TrialResult {
     if sawCrash { return .crash }
-    guard seen.isSuperset(of: ["unity", "graphics", "login"]), sceneReported else { return .pending }
-    if loginAt == nil { loginAt = elapsed }
-    guard let loginAt, elapsed - loginAt >= .seconds(10) else { return .pending }
-    return .login
+    guard seen.isSuperset(of: ["unity", "graphics", "playing"]) else { return .pending }
+    if playingAt == nil { playingAt = elapsed }
+    guard let playingAt, elapsed - playingAt >= .seconds(10) else { return .pending }
+    return .playing
   }
-
-  private var sceneReported = false
 
   init?() {
     directory = FileManager.default.temporaryDirectory.appending(path: "hb-planet-\(UUID())")
@@ -43,7 +42,8 @@ final class PlanetStartupTrace {
   private static let markers = [
     ("unity", "Initialize engine version:"), ("graphics", "GfxDevice: creating device"),
     ("dispatch", "GetFirstDispatch"),
-    ("http", "HTTP interceptors initialized"), ("login", "登录场景"), ("crash", "Crash!!!"),
+    ("http", "HTTP interceptors initialized"), ("login", "登录场景"),
+    ("playing", "FPS reportting :游戏场景"), ("crash", "Crash!!!"),
   ]
 
   func sample(final: Bool) -> String? {
@@ -61,7 +61,10 @@ final class PlanetStartupTrace {
     while remaining > 0, let chunk = try? reader?.read(upToCount: min(remaining, 65_536)), !chunk.isEmpty {
       remaining -= chunk.count
       suffix.append(chunk)
-      if !sceneReported, suffix.range(of: Data("FPS reportting :登录场景".utf8)) != nil { sceneReported = true }
+      // Require an explicit in-world frame report, not a login FPS report,
+      // a dispatch request or just the absence of an early exit.
+      if suffix.range(of: Data("FPS reportting :大世界场景".utf8)) != nil ||
+        suffix.range(of: Data("FPS reportting :星球场景".utf8)) != nil { seen.insert("playing") }
       for (label, marker) in Self.markers where !seen.contains(label) {
         if suffix.range(of: Data(marker.utf8)) != nil { seen.insert(label) }
       }

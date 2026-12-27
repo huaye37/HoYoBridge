@@ -16,6 +16,7 @@ struct OfficialDownloadStateTests {
     var calls: [String] = [], writes: [[String: Any]] = [], events: [[String: Any]] = []
     var stopCount = 0, clearCount = 0
     var overrideRecord: [String: Any]?
+    var association: ((String) -> Any?)?
     var onWrite: (() throws -> [String: Any]?)?
     var onControl: ((String) -> Void)?
     var onStop: (() throws -> Void)?
@@ -27,12 +28,17 @@ struct OfficialDownloadStateTests {
     private func makeService() -> OfficialGameInstaller {
       OfficialGameInstaller(resourceURL: nil, region: client.region, storageRoot: root, defaults: defaults,
       commands: OfficialEngineCommands(query: { [unowned self] action, args in
-        #expect(args["gameBiz"] as? String == client.officialBiz)
-        #expect(args["package"] as? String == client.officialPackage)
+        let scope = action == "linkGame" ? (args["games"] as? [[String: Any]])?.first : args
+        #expect(scope?["gameBiz"] as? String == client.officialBiz)
+        #expect(scope?["package"] as? String == client.officialPackage)
+        if action == "linkGame" { #expect(scope?["path"] as? String == windows) }
         calls.append(action)
         switch action {
         case "getLocalGameInfo": return overrideRecord ?? record
         case "getGameInstallInfo": return info
+        case "findGame", "linkGame", "updateGameSettings":
+          guard let association else { Issue.record("Unexpected directory change"); return nil }
+          return association(action)
         case "checkGameUpdate": return update
         case "startDownload", "repairGame":
           writes.append(args)
@@ -56,7 +62,7 @@ struct OfficialDownloadStateTests {
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     }
     func clean() {
-      onWrite = nil; onControl = nil; onWait = nil; onStop = nil; onClear = nil
+      onWrite = nil; onControl = nil; onWait = nil; onStop = nil; onClear = nil; association = nil
       defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root)
     }
     var windows: String { "Z:" + directory.path.replacingOccurrences(of: "/", with: "\\") }
@@ -255,6 +261,40 @@ struct OfficialDownloadStateTests {
     #expect(f.service.messages[f.client]?.contains("7.3.0") == true)
   }
 
+  @Test(arguments: ["unregistered", "old-path", "busy", "wrong-client", "stale", "already-linked"])
+  func associatesOnlyTheSelectedIdleClientBeforeMaintenance(_ scenario: String) async throws {
+    let f = try Fixture(.starRail)
+    defer { f.clean() }
+    try f.installed("4.7.0")
+    f.latestVersion = { _ in throw OfficialGameVersion.Failure.unavailable }
+    f.update = ["result":"success", "status":"ready"]
+    if scenario == "unregistered" {
+      f.status = "need_get_game"
+      f.registered = false
+    } else if scenario != "already-linked" {
+      f.overrideRecord = f.record
+      f.overrideRecord?["installPath"] = "Z:\\Old"
+      if scenario == "busy" { f.overrideRecord?["status"] = "updating" }
+    }
+    f.association = { action in
+      switch action {
+      case "findGame":
+        return [["gameBiz": scenario == "wrong-client" ? "hkrpg_global" : f.client.officialBiz,
+          "package":"", "path":f.windows, "isFindDir":true, "pathAvailable":true, "errorCode":0]]
+      case "linkGame":
+        if scenario != "stale" { f.overrideRecord = nil; f.registered = true; f.status = "ready" }
+        return [["gameBiz":f.client.officialBiz, "package":"", "isLinked":true]]
+      default: return nil
+      }
+    }
+    f.service.checkForUpdates(f.client)
+    try await f.idle()
+    let linked = ["unregistered", "old-path", "stale"].contains(scenario)
+    #expect(f.calls.filter { $0 == "linkGame" }.count == (linked ? 1 : 0))
+    #expect(f.calls.contains("checkGameUpdate") == ["unregistered", "old-path", "already-linked"].contains(scenario))
+    #expect(f.writes.isEmpty)
+  }
+
   @Test(arguments: ["rejected", "paused", "running", "same-version"])
   func automaticReviewLeavesUnconfirmedTasksAlone(scenario: String) async throws {
     let f = try Fixture(.genshin)
@@ -330,6 +370,8 @@ struct OfficialDownloadStateTests {
     f.status = "need_update"
     f.onWrite = {
       try f.installed("7.3.0")
+      // A normal update must not even open the package list after official verification.
+      try FileManager.default.removeItem(at: f.directory.appending(path: "pkg_version"))
       f.update = ["result": "success", "status":"ready"]
       var transfer = f.event("progressing")
       transfer["percent"] = 30
@@ -347,11 +389,60 @@ struct OfficialDownloadStateTests {
     f.service.install(f.client, operation: .update)
     try await f.idle()
     #expect(states.contains { $0.title == "正在下载更新" && $0.fraction == 0.3 && $0.rates == "下载 3.00 MB/s" })
-    #expect(states.contains { $0.title == "正在校验文件" && $0.fraction == 0.04 })
+    #expect(states.contains { $0.title == "官方正在校验文件" && $0.fraction == 0.04 })
     #expect(f.service.updates.isEmpty && f.service.progress.isEmpty && f.service.activeOperations.isEmpty)
     #expect(f.service.messages[f.client] == "更新完成" && f.writes.count == 1)
     #expect(f.writes.first?["gameBiz"] as? String == client.officialBiz)
     #expect(f.writes.first?["package"] as? String == client.officialPackage)
+  }
+
+  @Test(arguments: ["install", "repair", "reopen", "lost", "wrong-version", "wrong-directory", "wrong-client",
+    "no-executable", "no-data", "not-ready"])
+  func officialConfirmationAndRecoveryHaveSeparateChecks(_ scenario: String) async throws {
+    let f = try Fixture(.starRail)
+    defer { f.clean() }
+    f.latestVersion = { _ in "4.8.0" }
+    if scenario != "install" { try f.installed("4.7.0") }
+    func completedFiles() throws {
+      try f.installed("4.8.0")
+      try FileManager.default.removeItem(at: f.directory.appending(path: "pkg_version"))
+      f.update = ["result":"success", "status":"ready", "version":"4.8.0", "installPath":f.windows]
+      f.overrideRecord = f.record
+      f.overrideRecord?["version"] = "4.8.0"
+    }
+    if scenario == "reopen" || scenario == "lost" {
+      try completedFiles()
+      f.remember("update")
+      f.defaults.set(["path":f.directory.path, "source":"4.7.0", "target":"4.8.0",
+        "confirmed":scenario == "reopen"] as [String:Any], forKey:f.key + "updateVersion")
+      await f.service.reviewPendingUpdateIfReady(f.client)
+      #expect(f.writes.isEmpty)
+    } else {
+      f.onWrite = {
+        try completedFiles()
+        switch scenario {
+        case "wrong-version": f.overrideRecord?["version"] = "4.7.0"
+        case "wrong-directory": f.update["installPath"] = f.windows + "-other"
+        case "wrong-client": f.update["gameBiz"] = "hkrpg_global"
+        case "not-ready": f.overrideRecord?["status"] = "need_update"
+        case "no-executable": try FileManager.default.removeItem(at: f.directory.appending(path: "StarRail.exe"))
+        case "no-data": try FileManager.default.removeItem(at: f.directory.appending(path: "StarRail_Data"))
+        default: break
+        }
+        f.events = [f.event("verifying"), f.event("success")]
+        return nil
+      }
+      if scenario == "install" { f.service.install(f.client, at:f.directory) }
+      else { f.service.install(f.client, operation: scenario == "repair" ? .repair : .update) }
+      try await f.idle()
+      #expect(f.writes.count == 1)
+    }
+    let done = scenario == "install" || scenario == "reopen"
+    #expect(f.service.blocksLaunch(for: f.client) == !done)
+    #expect((OfficialGameInstaller.pendingOperation(for: f.client, defaults: f.defaults) == nil) == done)
+    if scenario == "repair" || scenario == "lost" {
+      #expect(f.service.messages[f.client]?.contains("复核未通过") == true)
+    }
   }
 
   @Test func failedDownloadRetainsChunksAndRebuildsOnlyItsExactTask() async throws {

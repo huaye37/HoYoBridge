@@ -13,6 +13,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
   // Steam's child process doesn't inherit stdout. Opt-in integration tests use a
   // new log inside their temporary prefix to distinguish login from a live wrapper.
   var capturePlanetTestLog = false
+  var planetTestPlan: ((URL, PlanetWineAttempt) -> MiHoYoLaunchPlan)?
 
   func presentPlanetExitForTesting(_ exit: PetitPlanetExit) {
     guard !occupied, !isSecondary else { return }
@@ -33,7 +34,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
   @Published private(set) var currentPlanetEnvironment: PetitPlanetEnvironment?
   @Published private(set) var runningPlanetWine118 = false
   @Published private(set) var winePreparationDetail: String?
-  @Published private(set) var wineTrialDetail: String?
+  @Published private(set) var retryingPlanet = false
   @Published private(set) var rememberedPlanetWine: String?
   private var launchID = UUID()
 
@@ -70,13 +71,8 @@ final class MiHoYoGameLaunchService: ObservableObject {
       wineChoice: game == .petitPlanet && !isSecondary ? .automatic : .crossover)
   }
 
-  private enum WineChoice { case automatic, crossover, trial(remember: Bool) }
+  private enum WineChoice { case automatic, crossover, retry(PlanetWineAttempt) }
 
-  func tryPlanetWine(expectedExecutable: URL, remember: Bool) {
-    guard !isSecondary else { return }
-    launch(.petitPlanet, environment: defaultPlanetEnvironment, makeDefault: false,
-      expectedExecutable: expectedExecutable, wineChoice: .trial(remember: remember))
-  }
 
   func restorePlanetCrossOver() {
     guard !isSecondary else { return }
@@ -122,7 +118,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
     petitPlanetExit = nil
     runningPlanetWine118 = false
     winePreparationDetail = nil
-    wineTrialDetail = nil
+    retryingPlanet = false
     currentPlanetEnvironment = nil
     stateGame = game
     let generation = UUID()
@@ -139,26 +135,28 @@ final class MiHoYoGameLaunchService: ObservableObject {
       return
     }
     if let expectedExecutable, expectedExecutable != executable {
-      state = .unavailable("游戏位置已改变，请核对安装目录后重新选择启动环境。")
+      state = .unavailable("游戏位置已改变，请核对安装目录后重新启动。")
       return
     }
-    let wine118: Bool, remember: String?
+    let attempt: PlanetWineAttempt?
     switch wineChoice {
     case .crossover:
-      wine118 = false
-      remember = nil
+      attempt = nil
     case .automatic:
-      wine118 = rememberedPlanetWine != nil && rememberedPlanetWine == PlanetWineSelection.fingerprint(executable)
-      if !wine118, rememberedPlanetWine != nil { restorePlanetCrossOver() }
-      remember = nil
-    case .trial(let save):
-      wine118 = true
-      remember = save ? PlanetWineSelection.fingerprint(executable) : nil
-      if save, remember == nil {
-        state = .unavailable("无法确认星布谷地国服版本。请核对安装目录，或选择「仅本次启动」。")
+      let key = PlanetWineSelection.fingerprint(executable)
+      if let key, rememberedPlanetWine != nil, rememberedPlanetWine != key { restorePlanetCrossOver() }
+      attempt = key.map { PlanetWineAttempt(fingerprint: $0, wine118: $0 == rememberedPlanetWine, isRetry: false) }
+    case .retry(let next):
+      guard game == .petitPlanet, !isSecondary, next.isRetry,
+        next.fingerprint == PlanetWineSelection.fingerprint(executable),
+        !OfficialGameInstaller.service(for: game).updates.contains(game) else {
+        state = .unavailable("游戏版本或安装位置已改变，请检查更新后重新启动。")
         return
       }
+      retryingPlanet = true
+      attempt = next
     }
+    let wine118 = attempt?.wine118 == true
     let isolatedRetry = !wine118 && environment == .backup
     if game == .petitPlanet && !isSecondary {
       runningPlanetWine118 = wine118
@@ -169,6 +167,14 @@ final class MiHoYoGameLaunchService: ObservableObject {
       guard let self else { return }
       defer { launchTask = nil }
       do {
+#if DEBUG
+        if let attempt, let planetTestPlan, game == .petitPlanet, !isSecondary,
+          executable.path.hasPrefix(FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/") {
+          try Task.checkCancellation()
+          try start(planetTestPlan(executable, attempt), isolatedRetry: isolatedRetry, attempt: attempt)
+          return
+        }
+#endif
         if game == .genshin && !isSecondary {
           do { try await SharedRuntimePreparation.ensureReady() }
           catch let error as RuntimePreflightFailure where error.check == .init(component: .dxmt, status: .mismatch) {
@@ -226,21 +232,23 @@ final class MiHoYoGameLaunchService: ObservableObject {
           try await StarRailStartupHelper.activate()
         }
         try Task.checkCancellation()
-        if wine118, let key = remember ?? rememberedPlanetWine, key != PlanetWineSelection.fingerprint(executable) {
-          throw GameLaunchLocationError(reason: "游戏版本或安装位置已改变，请重新选择启动环境。")
+        if let attempt, attempt.fingerprint != PlanetWineSelection.fingerprint(executable) {
+          throw GameLaunchLocationError(reason: "游戏版本或安装位置已改变，请重新启动。")
         }
-        try start(plan, isolatedRetry: isolatedRetry, remember: remember)
+        try start(plan, isolatedRetry: isolatedRetry, attempt: attempt)
         if makeDefault, game == .petitPlanet, !isSecondary {
           restorePlanetCrossOver()
           clientDefaults.set(environment.rawValue, forKey: PetitPlanetEnvironment.preferenceKey)
           defaultPlanetEnvironment = environment
         }
       } catch is CancellationError {
+        retryingPlanet = false
         runningPlanetWine118 = false
         currentPlanetEnvironment = nil
         state = .ready
         stateGame = nil
       } catch {
+        retryingPlanet = false
         if wine118 { restorePlanetCrossOver() }
         runningPlanetWine118 = false
         currentPlanetEnvironment = nil
@@ -309,13 +317,13 @@ final class MiHoYoGameLaunchService: ObservableObject {
     NSWorkspace.shared.open(latestLogURL)
   }
 
-  private func start(_ plan: MiHoYoLaunchPlan, isolatedRetry: Bool, remember: String?) throws {
+  private func start(_ plan: MiHoYoLaunchPlan, isolatedRetry: Bool, attempt: PlanetWineAttempt?) throws {
     try FileManager.default.createDirectory(
       at: plan.diagnosticsDirectory, withIntermediateDirectories: true)
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyyMMdd-HHmmss"
     let logURL = plan.diagnosticsDirectory.appending(
-      path: "\(plan.game.rawValue)-\(formatter.string(from: Date())).log")
+      path: "\(plan.game.rawValue)-\(formatter.string(from: Date()))-\(launchID.uuidString.prefix(8)).log")
     guard FileManager.default.createFile(atPath: logURL.path, contents: nil) else {
       throw MiHoYoLaunchError.cannotCreateLog
     }
@@ -343,14 +351,15 @@ final class MiHoYoGameLaunchService: ObservableObject {
     let windowMode: GameWindowMode = basic ? .windowed : preferences.windowMode
     let frameRate: GameFPSUnlockMode = basic ? .disabled : preferences.fpsUnlockMode
     launched.arguments = NativeGameWindowSupport.applyingResolution(preferences.resolution, to: plan.arguments)
-    var trace = basic ? PlanetStartupTrace() : nil
-    if let path = trace?.windowsPath { launched.arguments?.append(contentsOf: ["-logFile", path]) }
+    var trace = basic || attempt != nil ? PlanetStartupTrace() : nil
 #if DEBUG
     if capturePlanetTestLog, !basic, plan.game == .petitPlanet,
       plan.prefix.resolvingSymlinksInPath().path.hasPrefix(FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/") {
+      trace = nil
       launched.arguments?.append(contentsOf: ["-logFile", "C:\\planet-test.log"])
     }
 #endif
+    if let path = trace?.windowsPath { launched.arguments?.append(contentsOf: ["-logFile", path]) }
     environment["MTL_HUD_ENABLED"] = !basic && preferences.metalHUDEnabled ? "1" : "0"
     if !basic { NativeGameWindowSupport.applyDisplayMode(windowMode, to: &environment, resolution: preferences.resolution) }
     NativeGameWindowSupport.applyFrameRate(frameRate, to: &environment)
@@ -390,8 +399,8 @@ final class MiHoYoGameLaunchService: ObservableObject {
     started = true
     gameProcess = launched
     runningPlan = plan
-    if remember != nil {
-      wineTrialDetail = trace == nil ? "无法读取启动阶段，本次不记住" : "正在确认是否到达登录页…"
+    if attempt?.isRetry == true {
+      try? handle.write(contentsOf: Data("MGB_WINE automatic_retry=1\n".utf8))
     }
     logHandle = handle
     latestLogURL = logURL
@@ -423,32 +432,35 @@ final class MiHoYoGameLaunchService: ObservableObject {
         try? await Task.sleep(for: .seconds(1))
         if trace != nil {
           let elapsed = startedAt.duration(to: .now)
-          let final = elapsed >= .seconds(60)
+          let final = elapsed >= (attempt?.isRetry == true ? .seconds(1_200) : .seconds(60))
           if let line = trace?.sample(final: final) { try? handle.write(contentsOf: Data(line.utf8)) }
-          if plan.isWine118, let self, self.gameProcess === launched, self.state == .running {
-            switch trace?.trialResult(at: elapsed) {
-            case .login:
-              if launched.isRunning, let remember, self.rememberedPlanetWine != remember,
-                PlanetWineSelection.fingerprint(plan.executable) == remember {
-                self.clientDefaults.set(remember, forKey: PlanetWineSelection.preferenceKey)
-                self.rememberedPlanetWine = remember
-                self.wineTrialDetail = nil
-                try? handle.write(contentsOf: Data("MGB_WINE saved=11.8 evidence=login_scene\n".utf8))
-              }
-            case .crash:
-              if self.rememberedPlanetWine != nil { self.restorePlanetCrossOver() }
-              self.wineTrialDetail = "检测到崩溃记录，下次启动将使用 CrossOver"
-            default:
-              if final, remember != nil { self.wineTrialDetail = "未确认到达登录页，本次不记住" }
+          if let attempt, attempt.isRetry, let self, self.gameProcess === launched, self.state == .running,
+            launched.isRunning, trace?.trialResult(at: elapsed) == .playing,
+            PlanetWineSelection.fingerprint(plan.executable) == attempt.fingerprint {
+            if attempt.wine118 {
+              self.clientDefaults.set(attempt.fingerprint, forKey: PlanetWineSelection.preferenceKey)
+              self.rememberedPlanetWine = attempt.fingerprint
+            } else {
+              self.restorePlanetCrossOver()
             }
+            try? handle.write(contentsOf: Data("MGB_WINE saved=\(attempt.wine118 ? "11.8" : "crossover") evidence=play_scene\n".utf8))
+            trace = nil
           }
-          if final || (plan.isWine118 && trace?.sawCrash == true) { trace = nil }
+          if final { trace = nil }
         }
       }
       if let line = trace?.sample(final: true) { try? handle.write(contentsOf: Data(line.utf8)) }
       guard let self, self.state != .stopping, self.gameProcess === launched else { return }
-      if plan.isWine118, trace?.sawCrash == true || launched.terminationStatus != 0 || launched.terminationReason != .exit {
-        self.restorePlanetCrossOver()
+      let elapsed = startedAt.duration(to: .now)
+      if self.state == .running, let attempt, let trace,
+        let next = attempt.next(status: launched.terminationStatus, reason: launched.terminationReason,
+          elapsed: elapsed, reachedLogin: trace.reachedLogin, log: logURL) {
+        try? handle.write(contentsOf: Data("MGB_WINE retry_reason=unimplemented_function\n".utf8))
+        if preferences.hideAfterLaunch { NSApp?.unhideWithoutActivation() }
+        self.finish()
+        self.launch(.petitPlanet, environment: self.defaultPlanetEnvironment, makeDefault: false,
+          expectedExecutable: plan.executable, wineChoice: .retry(next))
+        return
       }
       trace = nil
       // A stop that timed out may already have transitioned from .stopping to .failed.
@@ -474,6 +486,7 @@ final class MiHoYoGameLaunchService: ObservableObject {
     try? logHandle?.close()
     logHandle = nil
     activeGame = nil
+    retryingPlanet = false
     runningPlanetWine118 = false
     currentPlanetEnvironment = nil
     if let exitStatus, exitStatus != 0 {

@@ -95,7 +95,7 @@ struct OfficialTaskProgressTests {
     event["status"] = "verifying"
     event["percent"] = 0
     let verification = OfficialTaskProgress(event: event, operation: .update)
-    #expect(verification.title == "正在校验文件")
+    #expect(verification.title == "官方正在校验文件")
     #expect(verification.fraction == 0)
     #expect(verification.detail == nil)
     event.removeValue(forKey: "percent")
@@ -114,10 +114,10 @@ struct OfficialTaskProgressTests {
     #expect(paused.rates == nil && paused.lastAdvance == nil)
     event["status"] = "success"
     event["percent"] = 99.0448
-    let reviewing = OfficialTaskProgress(event: event, operation: .repair)
-    #expect(reviewing == .reviewing(operation: .repair))
-    #expect(reviewing.fraction == nil)
-    #expect(reviewing.title.contains("复核"))
+    let confirming = OfficialTaskProgress(event: event, operation: .repair)
+    #expect(confirming == .confirming(operation: .repair))
+    #expect(confirming.fraction == nil)
+    #expect(confirming.title == "正在确认修复结果")
     for status in ["failed", "unknown", ""] {
       event["status"] = status
       let pending = OfficialTaskProgress(event: event, operation: .repair)
@@ -174,6 +174,12 @@ struct OfficialTaskProgressTests {
     event["writeBytes"] = "1000"
     event.removeValue(forKey: "writeSpeed")
     #expect(meter.update(event, operation: .update, at: start + .seconds(4)).rates == nil)
+    event["writeBytes"] = event["totalWriteBytes"]
+    event["percent"] = 100
+    let waiting = meter.update(event, operation: .update, at: start + .seconds(5))
+    #expect(waiting.title == "正在等待官方确认更新结果" && waiting.rates == nil)
+    let confirmed = meter.update(["status":"success"], operation: .update, at: start + .seconds(6))
+    #expect(confirmed.title == "正在确认更新结果" && confirmed.fraction == nil)
   }
 
   @Test func localReviewMeasuresActualElapsedTimeAndExpiresWithoutCallbacks() {
